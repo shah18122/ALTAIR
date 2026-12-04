@@ -15,6 +15,7 @@
 #   altair-cpuset-*.timer      08:45 / 15:50 IST  ops/linux/cpuset.sh hours / open (and at boot)
 #   altair-nic-tune            at boot            ops/linux/nic_tune.sh, before the recorder
 #   altair-boot-check.timer    3 min after boot   ops/linux/boot_check.sh -> data/logs/boot-*.txt
+#   altair-tsdb.timer          Mon-Fri 16:20 IST  ops/linux/tsdb.py: ClickHouse copy of the day (only once clickhouse_setup.sh ran)
 #
 # BOOT ORDER: network-online -> chrony-wait (time-sync.target) -> nic-tune ->
 # dpdk-bind -> callback -> webhook; then the timers: login (catch-up at boot),
@@ -51,7 +52,7 @@ done
 
 dest=/etc/systemd/system
 timers=(altair-fyers-login altair-recorder altair-chain-open altair-chain-close altair-fyers-chain altair-push altair-nightly
-        altair-engine altair-s3-sync altair-cpuset-hours altair-cpuset-open altair-boot-check)
+        altair-engine altair-s3-sync altair-cpuset-hours altair-cpuset-open altair-boot-check altair-tsdb)
 boot_units=(altair-nic-tune altair-cpuset-boot altair-core-qos)
 units=("$here"/systemd/*.service "$here"/systemd/*.timer "$here"/systemd/*.slice)
 
