@@ -162,7 +162,7 @@ struct PairKalman { double alpha = std::numeric_limits<double>::quiet_NaN(), bet
     return k;
 }
 
-struct PairStats {
+struct BankPairStats {
     double eg_t = std::numeric_limits<double>::quiet_NaN(), eg_crit = eg_t, beta = eg_t, mu = eg_t, sigma = eg_t,
            half_life = eg_t, z = eg_t;
     bool eg_pass = false, ou_pass = false;
@@ -177,9 +177,9 @@ struct PairStats {
 };
 
 /// Rule N's statistics on the closes up to yesterday (oldest first).
-[[nodiscard]] inline PairStats pair_stats(const std::vector<double>& ca, const std::vector<double>& cb, const PairStatsRule& r = {}) {
+[[nodiscard]] inline BankPairStats pair_stats(const std::vector<double>& ca, const std::vector<double>& cb, const PairStatsRule& r = {}) {
     namespace cs = altair;
-    PairStats st;
+    BankPairStats st;
     const std::size_t n = std::min(ca.size(), cb.size());
     if (n < std::max(r.eg_window, r.kalman_init) + 1) return st;
     std::vector<double> y(n), x(n);
@@ -222,7 +222,7 @@ struct PairShadow {
 
 /// Rule N's decision this morning (`since`: closes from the entry day on). Updates `sh`.
 [[nodiscard]] inline BankPairAction pair_shadow_decide(const std::vector<double>& ca, const std::vector<double>& cb,
-                                                       PairShadow& sh, int since, const PairStats& st,
+                                                       PairShadow& sh, int since, const BankPairStats& st,
                                                        const PairStatsRule& r = {}) {
     BankPairAction a;
     char b[200];
@@ -384,7 +384,7 @@ public:
             for (const auto d : days) since += d >= entry_day ? 1 : 0;
         }
         auto act = bank_pair_decide(ca, cb, in, since, r_);
-        const PairStats st = pair_stats(ca, cb);
+        const BankPairStats st = pair_stats(ca, cb);
         act.why += " | N: " + st.text();
         z_ = act.z;
         std::string what = "none";
@@ -416,7 +416,7 @@ public:
 private:
     /// Rule N, no orders: what it would do, logged as a "SHADOW" row of pair "A/B N".
     void shadow(const LiveEngine& e, const std::vector<double>& ca, const std::vector<double>& cb,
-                const std::vector<std::int64_t>& days, const PairStats& st) {
+                const std::vector<std::int64_t>& days, const BankPairStats& st) {
         int since = 0;
         if (sh_.side != 0)
             for (const auto d : days) since += d >= sh_.entry_day ? 1 : 0;
