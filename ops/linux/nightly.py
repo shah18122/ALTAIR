@@ -73,6 +73,58 @@ def series(day: dt.date) -> list[tuple[str, str, bool]]:
             ("fut/banknifty", near_future("BANKNIFTY", day), True)]
 
 
+def _swap_in(src: Path, dst: Path) -> None:
+    """Replace dst with a copy of src in one rename: a reader never sees half of it."""
+    tmp = dst.with_name(dst.name + ".new")
+    shutil.rmtree(tmp, ignore_errors=True)
+    if src.is_dir():
+        shutil.copytree(src, tmp)
+    else:
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, tmp)
+    old = dst.with_name(dst.name + ".old")
+    shutil.rmtree(old, ignore_errors=True)
+    if dst.exists():
+        dst.rename(old)
+    tmp.rename(dst)
+    if old.is_dir():
+        shutil.rmtree(old, ignore_errors=True)
+    elif old.exists():
+        old.unlink()
+
+
+def publish_run(run: Path, day: str) -> list[str]:
+    """Point data/verified/ at a promoted (leak-clean) run. Returns what it did, for the log."""
+    out: list[str] = []
+    ver = ROOT / "data" / "verified"
+    ver.mkdir(parents=True, exist_ok=True)
+    fl = run / "forecast_log"
+    if fl.is_dir() and any(fl.iterdir()):
+        # File by file, each in one rename: a log the run did not write stays.
+        n = 0
+        for f in sorted(p for p in fl.rglob("*") if p.is_file()):
+            _swap_in(f, ver / "forecast_log" / f.relative_to(fl))
+            n += 1
+        out.append(f"published {n} forecast log(s) from runs/{day} -> data/verified/forecast_log (Daily findings, trade reasons)")
+    ok: set[str] = set()
+    summ = run / "train_all" / "summary.json"
+    if summ.is_file():
+        try:
+            ok = {j["job"] for j in json.loads(summ.read_text()).get("jobs", []) if j.get("status") == "ok"}
+        except (ValueError, KeyError):
+            ok = set()
+    tr = run / "train_all" / "trader"
+    if "trader" in ok and (tr / "days.csv").is_file():
+        _swap_in(tr, ver / "altair_trader")
+        out.append(f"published runs/{day}/train_all/trader -> data/verified/altair_trader (Desk trader's call)")
+    vp = run / "train_all" / "vol_premium" / "signals.csv"
+    if "vol_premium" in ok and vp.is_file():
+        _swap_in(vp, ver / "vol_premium" / "signals.csv")
+        out.append(f"published vol_premium signals -> data/verified/vol_premium/signals.csv (Desk trader)")
+    (ver / "PUBLISHED.txt").write_text(f"{day} {run}\n" + "\n".join(out) + "\n")
+    return out or [f"publish: nothing in runs/{day} to publish"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--go", action="store_true")
@@ -232,6 +284,12 @@ def main() -> int:
                 rc = subprocess.run([sys.executable, str(Path(__file__).with_name("train_all.py")), "--go", "--day", day_s],
                                     cwd=ROOT).returncode
                 status["train_all"] = rc
+            # The promoted run is what the desktop and the models read from tomorrow
+            # (DATA_FLOW problems 2-3): its forecast logs, altair_trader's call and the
+            # vol-premium signals, each only when its own job ended clean.
+            if status.get("retrain") == 0:
+                for line in publish_run(run, day_s):
+                    log("nightly", "INFO", line)
 
     # ---- 6. the day's trades, with their reasons ---------------------------------
     for path, kind in ((ROOT / "data/live/paper/trades.csv", "paper"), (ROOT / "data/live_orders/strategy_trades.csv", "LIVE")):
@@ -261,6 +319,20 @@ def main() -> int:
                          "--copy", str(store / "runs" / day_s / "scoreboard.csv")], cwd=ROOT, capture_output=True, text=True)
     log("nightly", "INFO" if sb.returncode == 0 else "ERROR",
         (sb.stdout.strip().splitlines() or [f"scoreboard exit {sb.returncode}"])[-1])
+
+    # ---- 6c. S1's forward test, scored as fixed (research/strategy/s1_scorer.py) ----
+    cfg = ROOT / "config" / "data_push.local.toml"
+    repo = None
+    if cfg.is_file():
+        import re as _re
+        m = _re.search(r"""(?m)^\s*repo\s*=\s*['"](.+)['"]\s*$""", cfg.read_text())
+        repo = m.group(1) if m else None
+    if repo:
+        s1 = subprocess.run([sys.executable, str(ROOT / "research" / "strategy" / "s1_scorer.py"), "--data", repo,
+                             "--days-file", str(store / "recorded_days.csv"),
+                             "--out", str(store / "runs" / day_s / "s1_verdict.json")], cwd=ROOT, capture_output=True, text=True)
+        log("nightly", "INFO" if s1.returncode == 0 else "ERROR",
+            (s1.stdout.strip().splitlines() or [f"S1 scorer exit {s1.returncode}: {s1.stderr.strip()[-200:]}"])[-1])
 
     # ---- 7. tidy -----------------------------------------------------------------
     snaps = sorted(p for p in (store / "snapshots").glob("????-??-??") if p.is_dir()) if (store / "snapshots").is_dir() else []

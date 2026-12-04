@@ -329,6 +329,9 @@ void usage(const char* exe) {
         "    --max-positions N    held or working, all models (default 80)\n"
         "    --max-gross RUPEES   gross notional of everything held or working (default 1e8)\n"
         "    --max-daily-loss RUPEES  no new entries past this loss today (default 2e5)\n"
+        "    --max-model-loss RUPEES  one model's entries stop past this loss today (default 5e4; 0 off).\n"
+        "                         On a config/scheduled_events.csv day no model opens an option sale\n"
+        "                         but S1's straddles (fixed rules)\n"
         "    --max-margin RUPEES  estimated margin of everything held or working (default 1e7; a\n"
         "                         conservative estimate, not SPAN: live/margin.hpp)\n"
         "    --monthly-halt RS    the books straddle stops selling for the month once its closed trades lose RS\n"
@@ -396,6 +399,7 @@ int main(int argc, char** argv) {
         if (a == "--max-gross" && has) { limits.max_gross_notional = std::atof(argv[++i]); continue; }
         if (a == "--max-daily-loss" && has) { limits.max_daily_loss = std::atof(argv[++i]); continue; }
         if (a == "--max-margin" && has) { limits.max_margin = std::atof(argv[++i]); continue; }
+        if (a == "--max-model-loss" && has) { limits.max_model_daily_loss = std::atof(argv[++i]); continue; }
         if (a == "--gate-z" && has) { gate_z = std::atof(argv[++i]); continue; }
         if (a == "--monthly-halt" && has) { monthly_halt = std::max(0.0, std::atof(argv[++i])); continue; }
         if (a == "--straddle-max-risk" && has) { straddle_max_risk = std::max(0.0, std::atof(argv[++i])); continue; }
@@ -446,6 +450,7 @@ int main(int argc, char** argv) {
             else if (k == "max_gross_notional") limits.max_gross_notional = std::strtod(v.c_str(), nullptr);
             else if (k == "max_daily_loss") limits.max_daily_loss = std::strtod(v.c_str(), nullptr);
             else if (k == "max_margin") limits.max_margin = std::strtod(v.c_str(), nullptr);
+            else if (k == "max_model_daily_loss") limits.max_model_daily_loss = std::strtod(v.c_str(), nullptr);
             else if (k == "gate_z") gate_z = std::strtod(v.c_str(), nullptr);
             else if (k == "straddle_leg_stop") straddle_leg_stop = std::strtod(v.c_str(), nullptr);
             else if (k == "unverified_costs") unverified_costs = v == "1";
@@ -614,8 +619,10 @@ int main(int argc, char** argv) {
             if (const std::int64_t d = lv::parse_day(line.substr(0, 10)); d > 0) news_days.insert(d);
         }
         std::printf("  scheduled news days: %zu (config/scheduled_events.csv)%s\n", news_days.size(),
-                    news_days.contains(today) ? " -- TODAY is one: the books straddle sits out" : "");
+                    news_days.contains(today) ? " -- TODAY is one: no new option sale but S1's fixed straddles" : "");
     }
+    limits.event_days = news_days;
+    limits.event_exempt = {"Straddle IV>=RV"};   // S1 and its copies: rules fixed until the verdict
     // This month's closed P&L of a model, from the ledger (not on a replay:
     // the tape's day is judged on its own).
     const auto month_pnl = [&](const std::string& model) {
@@ -728,6 +735,14 @@ int main(int argc, char** argv) {
                     altair::latency::apply_thread(plan, "engine", plan.spin).c_str());
     }
     lv::LiveEngine engine(universe, cost, policy);
+    {   // roadmap 3E: the HAR forecast goes with every decision the models log
+        char hb[96];
+        if (nv.sigma_day > 0.0 || bv.sigma_day > 0.0)
+            std::snprintf(hb, sizeof hb, "sigma/day NIFTY %.3f %%, BANKNIFTY %.3f %%", 100 * nv.sigma_day, 100 * bv.sigma_day);
+        else
+            std::snprintf(hb, sizeof hb, "none (no FYERS history)");
+        engine.set_har_note(hb);
+    }
     engine.set_limits(limits);
     engine.add_model(std::make_unique<lv::LiveVolBandModel>(std::vector<lv::LiveVolInputs>{nv, bv}, rmean, rsd));
     engine.add_model(std::make_unique<lv::LiveStrangleModel>(nv, 0.0));
@@ -972,6 +987,8 @@ int main(int argc, char** argv) {
                       static_cast<long long>(policy.entry_timeout_ns), limits.max_positions, limits.max_per_model,
                       limits.max_gross_notional, limits.max_daily_loss, limits.max_margin, gate_z, unverified_costs ? 1 : 0);
         args_text = text;
+        std::snprintf(text, sizeof text, "max_model_daily_loss=%.17g\n", limits.max_model_daily_loss);
+        args_text += text;
         std::snprintf(text, sizeof text, "straddle_leg_stop=%.17g\n", straddle_leg_stop);
         args_text += text;
         args_text += tuned_text;

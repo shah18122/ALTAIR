@@ -273,9 +273,9 @@ The desktop opens by itself in the DCV session `altair` after every boot.
 | # | Problem | Effect | Fix |
 |---|---|---|---|
 | 1 | The server has only 6 days of FYERS history (the nightly backfills 7 days; the one-time full fetch was never run there) | Vol band, strangles, every straddle seller, direction, pairs, stat-arb cannot start; the retrain trains on a week | Once, after login and outside market hours: `python3 ops/linux/fetch.py history --go` (FYERS 1m since 2018/2019, 1d since 2005, VIX 1d since 2010). The next nightly snapshot picks it up |
-| 2 | `runs/LATEST.txt` ("promotion") is read by nothing | The retrain changes nothing live | Point the engine / Daily findings at the promoted run, or drop the word "promoted" |
-| 3 | The retrain writes `runs/<day>/forecast_log/`, the desktop reads `data/verified/forecast_log/` | Daily findings and the trade "why" show old forecasts | Same as 2 |
-| 4 | Desk trader reads `altair_trader` and `vol_premium` outputs that nothing on the server writes | Desk trader has no call of its own | Schedule those two after the nightly, or drop them from the Desk trader |
+| 2 | `runs/LATEST.txt` ("promotion") is read by nothing | The retrain changes nothing live | **Fixed 2026-12-04:** `nightly.py publish_run()` copies a promoted (leak-clean) run into `data/verified/` |
+| 3 | The retrain writes `runs/<day>/forecast_log/`, the desktop reads `data/verified/forecast_log/` | Daily findings and the trade "why" show old forecasts | **Fixed 2026-12-04:** the promoted run's forecast logs are published there, file by file |
+| 4 | Desk trader reads `altair_trader` and `vol_premium` outputs that nothing on the server writes | Desk trader has no call of its own | **Fixed 2026-12-04:** train_all runs both; when each job ends ok its output is published to `data/verified/altair_trader/` and `data/verified/vol_premium/signals.csv` |
 | 5 | The paper ledger mixes SIM and real-feed trades; the nightly summed them together | 11-04's "net −11,270" looked like a result | **Fixed in this change:** the nightly lists and totals SIM rows apart |
 | 6 | The models engine runs only while the desktop session is up | A desktop crash or a closed DCV session stops every model | A systemd unit for `altair_live_engine` |
 | 7 | The DPDK card is bound but unused | No latency gain from it | The feed would need a DPDK path in the price service; see the latency thread |

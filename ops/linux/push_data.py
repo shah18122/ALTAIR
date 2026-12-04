@@ -134,7 +134,7 @@ def main() -> int:
         plain(snap / "_snapshot.json", f"reports/{day}/snapshot.json")
     if (snap / "_conflicts.csv").is_file():
         gz(snap / "_conflicts.csv", f"reports/{day}/conflicts.csv.gz")
-    for f in ("run.json", "forecast_curriculum.txt", "leak_check.csv", "vol_forecast.txt"):
+    for f in ("run.json", "forecast_curriculum.txt", "leak_check.csv", "vol_forecast.txt", "s1_verdict.json"):
         if (s / "runs" / day / f).is_file():
             plain(s / "runs" / day / f, f"reports/{day}/{f}")
     ta = s / "runs" / day / "train_all"

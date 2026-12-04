@@ -9,6 +9,23 @@ status to 2026-09-28) and [archive/change_by_codex.txt](archive/change_by_codex.
 (change ledger to the same date). Later changes are in the pull request
 descriptions and `git log`.
 
+## Built 2026-12-04 (planned work from ROADMAP.md and OBI_OPTION_SIM_PLAN.md)
+
+- **Recorded days:** `ops/linux/session_check.py` judges each day (clean decode, VIX and
+  futures every minute, spot to 15:14, ATM +-5 chains every minute) into `recorded_days.csv`.
+  06, 11 and 12 Nov are complete. 09 Nov started at 10:38, 04/05 Nov had disconnects and
+  10 Nov is broken. The nightly pushes it, plus the paper ledger's day rows.
+- **Scoreboard:** `research/scoreboard/RULES.md` (pre-registered), with a nightly
+  `data/live/scoreboard.csv` and a Status column in the Terminal's Models table.
+- **Simulator:** `altair_price_service --replay-tape` and the Simulator tab on Order Book.
+- **OBI option-sell:** the sale was judged on the future's costs, so it never traded. It is
+  now judged on the option's own premium and costs (`docs/research/obi_no_trade_2026-11-13.md`).
+- **S1 scorer:** `research/strategy/s1_scorer.py`, nightly, gives `s1_verdict.json`.
+- **HAR on every decision:** each logged decision ends with the day's HAR sigma.
+- **Retrain feeds the desktop:** a promoted run is published to `data/verified/`.
+- **Tail controls:** a per-model day-loss stop (Rs 50,000, `--max-model-loss`), and no new
+  option sale on `config/scheduled_events.csv` days (S1's fixed straddles exempt).
+
 ## What works
 
 | Area | State |

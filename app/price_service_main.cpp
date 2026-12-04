@@ -1584,6 +1584,12 @@ int main(int argc, char** argv) {
             { std::ofstream o(tmp, std::ios::trunc); o << b; }
             fs::rename(tmp, status_path, ec);
         };
+        // Wait (up to 15 s) for the pages to connect: a fast replay would
+        // otherwise be over before anyone is listening.
+        for (int i = 0; i < 300 && bus.clients() == 0 && !g_stop.load(); ++i) {
+            bus.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         std::size_t ti = 0;
         auto frames = std::make_unique<altair::live::TapeFrames>(tapes[ti]);
         altair::live::TapeFrame f;
