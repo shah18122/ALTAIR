@@ -82,6 +82,7 @@
 #include <QSysInfo>
 #include <QMessageBox>
 #include <QProcess>
+#include <QPointer>
 #include <QDir>
 #include <QHeaderView>
 #include <QLineEdit>
@@ -99,6 +100,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <utility>
 #include <memory>
 #if !defined(_WIN32)
@@ -360,12 +362,7 @@ public:
         toast_->setMinimumWidth(1);
         h->addWidget(toast_);
         // The market watch is home; Enter on a scrip opens its option chain.
-        // Models toggles the live models over it (Ctrl+M; F4 back).
-        models_btn_ = new QPushButton(QStringLiteral("Models"), strip);
-        models_btn_->setCheckable(true);
-        models_btn_->setToolTip(QStringLiteral(
-            "Ctrl+M · live models and their paper trades. F4: the market watch."));
-        ctl->addWidget(models_btn_);
+        // The live models have a page of their own (Models > Live Models, Ctrl+M).
         // Simple / Advanced, for the watch, the chain and the models alike.
         ctl->addWidget(simple_mode::button(strip));
         rule_in(ctl);
@@ -400,8 +397,12 @@ public:
         client_->set_read_buffer(1024 * 1024);
         live_ = new LiveMarketWatch(client_, {}, surface_);
         surface_->addWidget(live_);
-        models_ = new LiveModelsPanel(client_, {}, surface_);
-        surface_->addWidget(models_);
+        // The live models run off this stream, but are shown on their own
+        // page: MainWindow moves the panel there (page 47). Alone (tests), it
+        // stays a hidden child.
+        models_ = new LiveModelsPanel(client_, {}, this);
+        models_->hide();
+        models_guard_ = models_;
         account_surface_ = new QWidget(surface_);
         account_surface_->setObjectName(QStringLiteral("accountSurface"));
         auto* account_layout = new QVBoxLayout(account_surface_);
@@ -577,9 +578,6 @@ public:
         // models' DEMO fills, RMS refusals -- a few lines, newest last.
         msg_bar_ = new MessageBar(this);
         v->addWidget(msg_bar_);
-        connect(models_btn_, &QPushButton::clicked, this, [this](bool on) {
-            show_view(on ? QStringLiteral("models") : QStringLiteral("watch"));
-        });
         live_->on_order_key = [this](bool buy) { open_order(buy); };
         // Greek Watch: Enter or double-click on a CE / PE in the chain.
         greek_ = new GreekWatchWindow(client_, this);
@@ -669,7 +667,7 @@ public:
         key(QKeySequence(Qt::Key_F2), [this] { open_order(false); });
         key(QKeySequence(Qt::Key_F3), [this] { show_book(order_book_); });
         key(QKeySequence(Qt::Key_F4), [this] { show_view(QStringLiteral("watch")); });
-        key(QKeySequence(Qt::CTRL | Qt::Key_M), [this] { show_view(QStringLiteral("models")); });
+        key(QKeySequence(Qt::CTRL | Qt::Key_M), [this] { (void)show_view(QStringLiteral("models")); });
         key(QKeySequence(Qt::Key_F5), [this] { show_market_picture(); });
         key(QKeySequence(Qt::Key_F6), [this] { show_market_picture(); });
         key(QKeySequence(Qt::SHIFT | Qt::Key_F9), [this] { show_market_picture(); });
@@ -696,6 +694,9 @@ public:
     }
 
     ~TerminalPage() override {
+        // The models panel may outlive this page (it sits on its own page):
+        // its Mode buttons must not call back into a dead Terminal.
+        if (models_guard_ != nullptr) { models_guard_->mode_of = {}; models_guard_->on_mode = {}; }
         // Let the router finish a pass rather than die mid-send; it resumes
         // from its files when it next starts.
         if (router_ != nullptr && router_->state() != QProcess::NotRunning) {
@@ -719,24 +720,29 @@ public:
     [[nodiscard]] OptionChainPanel* chain() const noexcept { return chain_; }
     [[nodiscard]] LiveMarketWatch* market_watch() const noexcept { return live_; }
     [[nodiscard]] LiveModelsPanel* live_models() const noexcept { return models_; }
+    /// Opens the Live Models page (MainWindow sets it).
+    std::function<void()> open_models;
     [[nodiscard]] MessageBar* message_bar() const noexcept { return msg_bar_; }
-    /// Show a view by name: watch, chain, models; positions opens the net
-    /// position window (Alt+F6) and operations the operations window.
+    /// Show a view by name: watch, chain; models opens the Live Models page
+    /// (open_models, set by MainWindow); positions opens the net position
+    /// window (Alt+F6) and operations the operations window.
     bool show_view(const QString& v) {
         if (v == QLatin1String("watch")) {
             surface_->setCurrentWidget(live_);
             live_->set_view(LiveMarketWatch::View::Watch);
-            models_btn_->setChecked(false);
             return true;
         }
         if (v == QLatin1String("chain")) {
             // The chain of the selected scrip (Enter does the same).
             surface_->setCurrentWidget(live_);
             if (!live_->open_chain()) live_->set_view(LiveMarketWatch::View::Chain);
-            models_btn_->setChecked(false);
             return true;
         }
-        if (v == QLatin1String("models")) { surface_->setCurrentWidget(models_); models_btn_->setChecked(true); return true; }
+        if (v == QLatin1String("models")) {
+            if (!open_models) return false;
+            open_models();
+            return true;
+        }
         if (v == QLatin1String("positions")) { show_net_position(); return true; }
         if (v == QLatin1String("operations")) { show_window(ops_window_); return true; }
         return false;
@@ -1892,7 +1898,7 @@ private:
     PriceClient* client_ = nullptr;
     LiveMarketWatch* live_ = nullptr;
     LiveModelsPanel* models_ = nullptr;
-    QPushButton* models_btn_ = nullptr;
+    QPointer<LiveModelsPanel> models_guard_;
     QTimer reconnect_;
     bool auto_connect_ = true;
     QLabel* stream_state_ = nullptr;
