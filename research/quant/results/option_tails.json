@@ -1,0 +1,56 @@
+{
+ "crash": {
+  "horizon": "5 trading days (chain: to expiry 2026-11-17, 6.1 days)",
+  "drop": "> 5 %",
+  "historical_freq_2005_on": 0.03766617429837518,
+  "risk_neutral_lognormal_at_VIX": 0.019634427090715098,
+  "risk_neutral_chain_breeden_litzenberger": 0.0173937224133929,
+  "real_world_GJR_t_sim": 0.0085,
+  "vix": 17.56,
+  "as_of": "2026-11-11"
+ },
+ "bell_curve_nu": 2.9108580561693773,
+ "smile_flatness": {
+  "strikes": 50,
+  "black76_iv_cv": 0.06212410701734654,
+  "bachelier_normal_vol_cv": 0.07044350525954618
+ },
+ "carry": [
+  {
+   "underlying": "NIFTY",
+   "expiry": "2026-11-17",
+   "days": 6.1,
+   "implied_carry_pct": 8.22
+  },
+  {
+   "underlying": "NIFTY",
+   "expiry": "2026-11-23",
+   "days": 12.1,
+   "implied_carry_pct": 6.51
+  },
+  {
+   "underlying": "NIFTY",
+   "expiry": "2026-12-01",
+   "days": 20.1,
+   "implied_carry_pct": 6.16
+  },
+  {
+   "underlying": "BANKNIFTY",
+   "expiry": "2026-11-23",
+   "days": 12.1,
+   "implied_carry_pct": 1.84
+  },
+  {
+   "underlying": "BANKNIFTY",
+   "expiry": "2026-12-29",
+   "days": 48.1,
+   "implied_carry_pct": 5.19
+  },
+  {
+   "underlying": "BANKNIFTY",
+   "expiry": "2027-01-25",
+   "days": 75.1,
+   "implied_carry_pct": 6.18
+  }
+ ]
+}
