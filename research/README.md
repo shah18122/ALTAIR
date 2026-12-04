@@ -12,6 +12,7 @@ in this folder sends an order.
 | `tests/` | One test per replication; `ctest -R` by its name |
 | `tools/` | Python helpers (bar ingest, feature cards, threshold workbook extract) |
 | `equity/` | Pre-registered stock-data study (cross-sectional reversal and momentum, basket lead and mispricing vs BANKNIFTY/NIFTY futures, stocks in the vol forecast): all fail dev and 2023 holdout ([equity/RESULTS.md](equity/RESULTS.md)) |
+| `pairs_stats/` | Pre-registered bank pairs upgrade (Engle-Granger, Ornstein-Uhlenbeck, Kalman hedge, z entry) on FYERS daily: fails vs the live z rule, runs as a no-order shadow; live rule lost money 2024-26 ([pairs_stats/RESULTS.md](pairs_stats/RESULTS.md)) |
 | `strategy/` | Pre-registered futures rules (intraday momentum, shock reversal, opening range breakout, gap fade, overnight drift) on the Drive ticks: all fail dev and 2023 holdout; S1 straddle forward-test plan ([strategy/README.md](strategy/README.md)) |
 
 Each replication's result, and why it is here and not in production, is in

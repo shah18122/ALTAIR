@@ -102,6 +102,47 @@ void expiry_roll() {
     fs::remove_all(dir);
 }
 
+// Rule N: a cointegrated pair with a known hedge ratio and a fast OU spread.
+void shadow_rule() {
+    std::vector<double> ca, cb;
+    double lb = std::log(500.0), sp = 0.0;
+    std::uint64_t seed = 12345;
+    auto u = [&seed] { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return ((seed >> 11) * 0x1.0p-53) - 0.5; };
+    for (int i = 0; i < 400; ++i) {
+        lb += 0.02 * u();
+        sp = 0.7 * sp + 0.01 * u();            // AR(1) b 0.7: half-life ~1.9 d
+        cb.push_back(std::exp(lb));
+        ca.push_back(std::exp(0.3 + 0.8 * lb + sp));
+    }
+    const auto k = pair_kalman(std::vector<double>(ca.size()), std::vector<double>(cb.size()));
+    need(std::isnan(k.beta));                 // a flat leg has no hedge ratio: refused, not 0
+    std::vector<double> y, x;
+    for (std::size_t i = 0; i < ca.size(); ++i) { y.push_back(std::log(ca[i])); x.push_back(std::log(cb[i])); }
+    need(std::fabs(pair_kalman(y, x).beta - 0.8) < 0.1);
+    auto st = pair_stats(ca, cb);
+    need(st.eg_pass && st.ou_pass && st.half_life > 1.0 && st.half_life < 5.0);
+    need(!pair_stats(std::vector<double>(ca.begin(), ca.begin() + 100), std::vector<double>(cb.begin(), cb.begin() + 100)).tradeable());
+    // push A rich on the last close -> rule N sells A, then exits when the spread is back
+    ca.back() *= std::exp(0.05);
+    st = pair_stats(ca, cb);
+    need(st.tradeable() && st.z > 2.0);
+    PairShadow sh;
+    auto act = pair_shadow_decide(ca, cb, sh, 0, st);
+    need(act.kind == BankPairAction::Enter && act.side_a == -1 && sh.side == -1 && sh.beta > 0.0);
+    sh.entry_day = 1;
+    act = pair_shadow_decide(ca, cb, sh, 1, st);
+    need(act.kind == BankPairAction::None && sh.side == -1);
+    ca.back() /= std::exp(0.05);
+    ca.back() = std::exp(sh.mu + sh.beta * std::log(cb.back()));   // spread exactly at its mean
+    act = pair_shadow_decide(ca, cb, sh, 2, st);
+    need(act.kind == BankPairAction::Exit && sh.side == 0);
+    // time stop
+    sh = PairShadow{1, 1, 0.8, 0.0, 1.0};
+    ca.back() = std::exp(5.0 + 0.8 * std::log(cb.back()));
+    act = pair_shadow_decide(ca, cb, sh, 11, st);
+    need(act.kind == BankPairAction::Exit);
+}
+
 }  // namespace
 
 int main() {
@@ -140,6 +181,7 @@ int main() {
     act = bank_pair_decide(a, b, true, 11);
     need(act.kind == BankPairAction::Exit);
     expiry_roll();
+    shadow_rule();
     std::puts("pair trading: ok");
     return 0;
 }

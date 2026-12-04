@@ -23,9 +23,17 @@
 // goes to <live dir>/pair_trading/decisions.csv; an open pair's side and entry day to
 // <live dir>/pair_trading/state_<A>_<B>.csv. On the futures' expiry day the engine's 15:15 roll
 // closes the legs and the model reopens them in the next month (the research held through).
+//
+// SHADOW RULE N (research/pairs_stats/, pre-registered 2026-12-04): Engle-Granger gate (250 closes,
+// MacKinnon 10 %), Kalman hedge ratio, Ornstein-Uhlenbeck fit (60 closes, half-life 1..20 d),
+// z-score entry |z| > 2, exit |z| < 0.5 (hedge, mean, sd frozen at entry) or 11 closes. It FAILED
+// its bar against the rule above (RESULTS.md), so it places no orders: each morning it writes
+// what it would do as a "SHADOW ..." row (pair "A/B N") in decisions.csv, and its statistics go
+// into the live rule's reason, so the forward test compares both.
 #pragma once
 
 #include <live/engine.hpp>
+#include <strategies/cointegration.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -112,6 +120,142 @@ struct BankPairAction {
     a.side_a = a.z > 0.0 ? -1 : 1;   // A rich against B: sell A, buy B
     std::snprintf(b, sizeof b, "z %+.2f beyond %.1f: %s", a.z, r.entry_z, a.side_a < 0 ? "A rich, sell A / buy B" : "A cheap, buy A / sell B");
     a.why = b;
+    return a;
+}
+
+/// Rule N (research/pairs_stats/HYPOTHESES.md). Same numbers as pairs_stats.py.
+struct PairStatsRule {
+    std::size_t eg_window = 250, ou_window = 60, kalman_init = 60;
+    double ve = 1e-3, delta = 1e-4, hl_min = 1.0, hl_max = 20.0;
+    double entry_z = 2.0, exit_z = 0.5;
+    int max_closes = 11;
+};
+
+/// Kalman filter on log A = alpha + beta log B: (alpha, beta) a random walk, started from OLS on
+/// the first `kalman_init` closes with P = I. Returns the filtered state after the last close.
+struct PairKalman { double alpha = std::numeric_limits<double>::quiet_NaN(), beta = alpha; };
+[[nodiscard]] inline PairKalman pair_kalman(const std::vector<double>& y, const std::vector<double>& x, const PairStatsRule& r = {}) {
+    PairKalman k;
+    const std::size_t n = std::min(y.size(), x.size());
+    if (n < r.kalman_init) return k;
+    const auto o = altair::ols(y.data(), x.data(), r.kalman_init);
+    if (!o) return k;
+    double a = o->alpha, b = o->beta;
+    double p00 = 1.0, p01 = 0.0, p11 = 1.0;
+    const double w = r.delta / (1.0 - r.delta);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double r00 = p00 + w, r01 = p01, r11 = p11 + w;
+        const double xi = x[i];
+        const double q = r00 + 2.0 * xi * r01 + xi * xi * r11 + r.ve;
+        const double k0 = (r00 + xi * r01) / q, k1 = (r01 + xi * r11) / q;
+        const double err = y[i] - (a + b * xi);
+        a += k0 * err;
+        b += k1 * err;
+        // P = R - K F R, F = (1, x)
+        const double fr0 = r00 + xi * r01, fr1 = r01 + xi * r11;
+        p00 = r00 - k0 * fr0;
+        p01 = r01 - k0 * fr1;
+        p11 = r11 - k1 * fr1;
+    }
+    k.alpha = a;
+    k.beta = b;
+    return k;
+}
+
+struct BankPairStats {
+    double eg_t = std::numeric_limits<double>::quiet_NaN(), eg_crit = eg_t, beta = eg_t, mu = eg_t, sigma = eg_t,
+           half_life = eg_t, z = eg_t;
+    bool eg_pass = false, ou_pass = false;
+    [[nodiscard]] bool tradeable() const noexcept { return eg_pass && ou_pass && beta > 0.0 && std::isfinite(z); }
+    [[nodiscard]] std::string text() const {
+        char b[200];
+        std::snprintf(b, sizeof b, "EG t %.2f vs %.2f %s; Kalman beta %.3f; OU half-life %s; zN %+.2f", eg_t, eg_crit,
+                      eg_pass ? "cointegrated" : "not cointegrated", beta,
+                      ou_pass ? (std::to_string(half_life).substr(0, 4) + "d").c_str() : "out of 1-20d", z);
+        return b;
+    }
+};
+
+/// Rule N's statistics on the closes up to yesterday (oldest first).
+[[nodiscard]] inline BankPairStats pair_stats(const std::vector<double>& ca, const std::vector<double>& cb, const PairStatsRule& r = {}) {
+    namespace cs = altair;
+    BankPairStats st;
+    const std::size_t n = std::min(ca.size(), cb.size());
+    if (n < std::max(r.eg_window, r.kalman_init) + 1) return st;
+    std::vector<double> y(n), x(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!(ca[i] > 0.0) || !(cb[i] > 0.0)) return st;
+        y[i] = std::log(ca[i]);
+        x[i] = std::log(cb[i]);
+    }
+    const std::size_t s0 = n - r.eg_window;
+    if (const auto eg = cs::engle_granger(y.data() + s0, x.data() + s0, r.eg_window, 1)) {
+        st.eg_t = eg->residual_test.t_stat;
+        st.eg_crit = cs::eg_critical(r.eg_window, 10.0);
+        st.eg_pass = st.eg_t < st.eg_crit;
+    }
+    st.beta = pair_kalman(y, x, r).beta;
+    if (!(st.beta > 0.0)) return st;
+    const std::size_t o0 = n - r.ou_window;
+    std::vector<double> sp(r.ou_window);
+    for (std::size_t k = 0; k < r.ou_window; ++k) sp[k] = y[o0 + k] - st.beta * x[o0 + k];
+    // AR(1): s[k+1] = a + b s[k] + e
+    if (const auto ar = cs::ols(sp.data() + 1, sp.data(), r.ou_window - 1); ar && ar->beta > 0.0 && ar->beta < 1.0) {
+        const double hl = std::log(2.0) / -std::log(ar->beta);
+        st.half_life = hl;
+        if (hl >= r.hl_min && hl <= r.hl_max) {
+            st.ou_pass = true;
+            st.mu = ar->alpha / (1.0 - ar->beta);
+            st.sigma = ar->residual_sd / std::sqrt(1.0 - ar->beta * ar->beta);
+            st.z = (sp.back() - st.mu) / st.sigma;
+        }
+    }
+    return st;
+}
+
+/// Rule N's frozen position: side on A and the hedge, mean and sd from the entry morning.
+struct PairShadow {
+    int side = 0;
+    std::int64_t entry_day = -1;
+    double beta = 0.0, mu = 0.0, sigma = 0.0;
+};
+
+/// Rule N's decision this morning (`since`: closes from the entry day on). Updates `sh`.
+[[nodiscard]] inline BankPairAction pair_shadow_decide(const std::vector<double>& ca, const std::vector<double>& cb,
+                                                       PairShadow& sh, int since, const BankPairStats& st,
+                                                       const PairStatsRule& r = {}) {
+    BankPairAction a;
+    char b[200];
+    if (sh.side != 0) {
+        const std::size_t n = std::min(ca.size(), cb.size());
+        a.z = n > 0 && sh.sigma > 0.0 ? (std::log(ca[n - 1]) - sh.beta * std::log(cb[n - 1]) - sh.mu) / sh.sigma
+                                      : std::numeric_limits<double>::quiet_NaN();
+        if (since >= r.max_closes) {
+            a.kind = BankPairAction::Exit;
+            std::snprintf(b, sizeof b, "held %d closes (max %d), frozen z %+.2f", since, r.max_closes, a.z);
+        } else if (std::isfinite(a.z) && std::fabs(a.z) < r.exit_z) {
+            a.kind = BankPairAction::Exit;
+            std::snprintf(b, sizeof b, "spread back: frozen |z| %.2f < %.2f", std::fabs(a.z), r.exit_z);
+        } else {
+            std::snprintf(b, sizeof b, "holding: frozen z %+.2f, %d of %d closes", a.z, since, r.max_closes);
+        }
+        a.side_a = sh.side;
+        a.why = b;
+        if (a.kind == BankPairAction::Exit) sh = PairShadow{};
+        return a;
+    }
+    a.z = st.z;
+    if (!st.tradeable()) { a.why = "gate shut: " + st.text(); return a; }
+    if (std::fabs(st.z) <= r.entry_z) { a.why = "flat: " + st.text(); return a; }
+    a.kind = BankPairAction::Enter;
+    a.side_a = st.z > 0.0 ? -1 : 1;
+    std::snprintf(b, sizeof b, "%s; weights A %.2f / B %.2f -- ", a.side_a < 0 ? "A rich, sell A / buy B" : "A cheap, buy A / sell B",
+                  1.0 / (1.0 + st.beta), st.beta / (1.0 + st.beta));
+    a.why = b + st.text();
+    sh.side = a.side_a;
+    sh.beta = st.beta;
+    sh.mu = st.mu;
+    sh.sigma = st.sigma;
     return a;
 }
 
@@ -212,6 +356,7 @@ public:
     LiveBankPairModel(std::string a, std::string b, const BankPairsCloses* closes, std::string dir, BankPairRule r = {})
         : a_(std::move(a)), b_(std::move(b)), closes_(closes), dir_(std::move(dir)), r_(r) {
         load_state();
+        load_shadow();
     }
 
     [[nodiscard]] std::string name() const override { return "Pair trading " + a_ + "/" + b_; }
@@ -238,7 +383,9 @@ public:
                     if (p.model == name()) entry_day = std::min(entry_day, live_day_of(live_ist_minute_index(p.decided_ns ? p.decided_ns : p.entry_ns)));
             for (const auto d : days) since += d >= entry_day ? 1 : 0;
         }
-        const auto act = bank_pair_decide(ca, cb, in, since, r_);
+        auto act = bank_pair_decide(ca, cb, in, since, r_);
+        const BankPairStats st = pair_stats(ca, cb);
+        act.why += " | N: " + st.text();
         z_ = act.z;
         std::string what = "none";
         if (act.kind == BankPairAction::Exit) {
@@ -253,6 +400,7 @@ public:
         note_ = act.why + (what == "ENTRY refused" ? " -- " + refused_ : "");
         e.note_decision(name(), what + ": " + note_);
         log(e, act, what);
+        shadow(e, ca, cb, days, st);
     }
 
     [[nodiscard]] LiveModelView view(const LiveEngine& e) const override {
@@ -266,6 +414,55 @@ public:
     }
 
 private:
+    /// Rule N, no orders: what it would do, logged as a "SHADOW" row of pair "A/B N".
+    void shadow(const LiveEngine& e, const std::vector<double>& ca, const std::vector<double>& cb,
+                const std::vector<std::int64_t>& days, const BankPairStats& st) {
+        int since = 0;
+        if (sh_.side != 0)
+            for (const auto d : days) since += d >= sh_.entry_day ? 1 : 0;
+        const bool was_in = sh_.side != 0;
+        const auto act = pair_shadow_decide(ca, cb, sh_, since, st);
+        if (act.kind == BankPairAction::Enter) sh_.entry_day = e.today();
+        const std::string what = act.kind == BankPairAction::Enter ? "SHADOW ENTRY"
+                                 : act.kind == BankPairAction::Exit ? "SHADOW EXIT"
+                                 : was_in ? "SHADOW hold" : "SHADOW none";
+        if (act.kind != BankPairAction::None) save_shadow();
+        if (dir_.empty()) return;
+        std::ofstream o(std::filesystem::path(dir_) / "decisions.csv", std::ios::app);
+        std::string why = act.why;
+        for (auto& ch : why) if (ch == ',' || ch == '\n') ch = ';';
+        o << day_text(e.today()) << ',' << a_ << '/' << b_ << " N," << live_fmt::num(act.z, 3) << ',' << what << ','
+          << act.side_a << ',' << why << '\n';
+    }
+    [[nodiscard]] std::filesystem::path shadow_path() const {
+        return std::filesystem::path(dir_) / ("shadow_" + a_ + "_" + b_ + ".csv");
+    }
+    void load_shadow() {
+        if (dir_.empty()) return;
+        std::ifstream in(shadow_path());
+        PairShadow s;
+        long long d = -1;
+        char c1 = 0, c2 = 0, c3 = 0, c4 = 0;
+        if (in >> d >> c1 >> s.side >> c2 >> s.beta >> c3 >> s.mu >> c4 >> s.sigma && c4 == ',' && (s.side == 1 || s.side == -1)
+            && d > 0 && s.sigma > 0.0) {
+            s.entry_day = d;
+            sh_ = s;
+        }
+    }
+    void save_shadow() const {
+        if (dir_.empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(dir_, ec);
+        const auto tmp = shadow_path().string() + ".tmp";
+        {
+            std::ofstream o(tmp, std::ios::trunc);
+            char b[160];
+            std::snprintf(b, sizeof b, "%lld,%d,%.17g,%.17g,%.17g\n", static_cast<long long>(sh_.entry_day), sh_.side, sh_.beta, sh_.mu, sh_.sigma);
+            o << b;
+        }
+        std::filesystem::rename(tmp, shadow_path(), ec);
+    }
+
     /// The 15:15 expiry roll closes legs in a future that expires today; the pair is still open
     /// by the rule, so reopen both legs in the next month's futures (once filled flat, by 15:29).
     void reopen_after_roll(LiveEngine& e, int m) {
@@ -355,6 +552,7 @@ private:
     std::string dir_;
     BankPairRule r_;
     std::int64_t decided_day_ = -1, entry_day_ = -1, rolling_day_ = -1, reopened_day_ = -1;
+    PairShadow sh_;  ///< rule N's paper-of-paper position (no orders)
     int side_ = 0;   ///< the open pair's side on A (saved: survives restarts and the expiry roll)
     double z_ = std::numeric_limits<double>::quiet_NaN();
     std::string note_, refused_, sizing_;
