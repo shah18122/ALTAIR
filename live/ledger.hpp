@@ -136,7 +136,7 @@ public:
     /// Queue what the engine produced since the last call. Returns the fills
     /// taken (the CLI times them).
     std::vector<LivePaperFill> collect(LiveEngine& e) {
-        const std::string src = e.simulated() ? "SIM" : "LIVE";
+        const std::string src = e.simulated() || e.replayed() ? "SIM" : "LIVE";   // a replayed tape is never the market's result
         auto new_fills = e.take_new_fills();
         for (const auto& f : new_fills) {
             journal.add(live_journal_row(f));

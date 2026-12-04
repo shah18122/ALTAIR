@@ -18,7 +18,8 @@ the rest go on:
               trainer (ops/linux/train_all.py; --no-train-all skips it), into
               data/store/runs/<day>/. Promoted to data/store/runs/LATEST.txt only if
               the leak check is clean.
-  6. TRADES   the day's paper and live round trips, with their reasons, into the log.
+  6. TRADES   the day's paper and live round trips, with their reasons, into the log;
+              then the scoreboard (research/scoreboard/scoreboard.py -> data/live/scoreboard.csv).
   7. TIDY     old snapshots (runs are kept), logs past 30 days, a disk-space line.
   8. PUSH     only when config/data_push.local.toml names a data repo (push_data.py).
 
@@ -254,6 +255,12 @@ def main() -> int:
                 f"{r.get('entry')}->{r.get('exit')} net {r.get('net')}; in: {r.get('why_in')}; out: {r.get('why_out')}")
         for label in sorted(count) or [kind]:
             log("trades", "INFO", f"{label}: {count.get(label, 0)} round trip(s) on {day_s}, net {net.get(label, 0.0):,.0f}")
+
+    # ---- 6b. the scoreboard: every model's status (research/scoreboard/RULES.md) --
+    sb = subprocess.run([sys.executable, str(ROOT / "research" / "scoreboard" / "scoreboard.py"),
+                         "--copy", str(store / "runs" / day_s / "scoreboard.csv")], cwd=ROOT, capture_output=True, text=True)
+    log("nightly", "INFO" if sb.returncode == 0 else "ERROR",
+        (sb.stdout.strip().splitlines() or [f"scoreboard exit {sb.returncode}"])[-1])
 
     # ---- 7. tidy -----------------------------------------------------------------
     snaps = sorted(p for p in (store / "snapshots").glob("????-??-??") if p.is_dir()) if (store / "snapshots").is_dir() else []

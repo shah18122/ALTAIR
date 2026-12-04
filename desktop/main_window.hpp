@@ -41,6 +41,7 @@
 #include "work_log_page.hpp"
 #include "server_page.hpp"
 #include "pipeline_page.hpp"
+#include "simulator_page.hpp"
 #include "help_text.hpp"
 #include "command_palette.hpp"
 #include "saved_layouts.hpp"
@@ -1830,6 +1831,8 @@ private:
         // 45: Option Chain. show_page() turns it into the Terminal's live
         // chain; the placeholder keeps the page count equal to the names.
         pages_->addWidget(new QWidget);
+        // 46: Simulator -- a recorded session on the bus, and the batch scorer (desktop/simulator_page.hpp).
+        pages_->addWidget(new SimulatorPage(source_root()));
 
         // NAV ROWS AND PAGES MUST BE THE SAME NUMBER, and this is checked
         // rather than trusted.

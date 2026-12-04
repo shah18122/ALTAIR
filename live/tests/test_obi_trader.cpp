@@ -324,6 +324,43 @@ int main() {
         check(p != nullptr && p->side < 0, "NYKAA option mode: the long signal SELLS a put, never buys");
     }
     {
+        // 2026-12-04: an option sale is judged on the OPTION's costs and premium,
+        // not the future's. Rs 6 a unit a fill makes the future's round trip 12
+        // points, above its 10-point target -- the old check blocked every sale.
+        // The put's 200-rupee premium: 15 % = 30 covers 12 + spread + safety.
+        Spec sp;
+        sp.cost_per_unit = 6.0;
+        ObiTraderRules r = nifty_rules();
+        r.passive_options = false;
+        {
+            Rig g(ObiMode::SellOptions, r, sp);
+            const std::uint32_t pe = g.token_of("NIFTY26OCT23950PE"), ce = g.token_of("NIFTY26OCT24050CE");
+            for (std::int64_t t = 100; t <= 20'000; t += 1'000) {
+                g.book(pe, 20000, 20010, 500, 700, t);
+                g.book(ce, 20000, 20010, 500, 700, t);
+            }
+            g.long_setup(true);
+            const LivePosition* p = g.e->book().position(g.m->name(), pe);
+            check(p != nullptr && p->side < 0 && p->why_in.find("option target 30.01 (15% of 200.05)") != std::string::npos,
+                  "option sale passes on its own premium and costs, though the future's would not");
+        }
+        {
+            Rig g(ObiMode::SellOptions, r, sp);   // a 50-rupee premium: 7.5 does not cover 12
+            const std::uint32_t pe = g.token_of("NIFTY26OCT23950PE"), ce = g.token_of("NIFTY26OCT24050CE");
+            for (std::int64_t t = 100; t <= 20'000; t += 1'000) {
+                g.book(pe, 5000, 5010, 500, 700, t);
+                g.book(ce, 5000, 5010, 500, 700, t);
+            }
+            g.long_setup(true);
+            check(g.e->book().position(g.m->name(), pe) == nullptr, "a premium too small for its costs is not sold");
+        }
+        {
+            Rig g(ObiMode::Futures, r, sp);
+            g.long_setup(true);
+            check(g.e->book().position(g.m->name(), kFut) == nullptr, "the future still needs its own target to cover its costs");
+        }
+    }
+    {
         // obi_decide() -- the per-tick gate, no text -- gives obi_signal()'s
         // answer on every edge: OBI at, just inside and outside +/- entry
         // (and NaN), persistence at and around the minimum in updates and in

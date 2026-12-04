@@ -24,6 +24,14 @@ if(ALTAIR_BUILD_TESTS)
     target_link_libraries(altair_live_instrument_master_test PRIVATE altair_live)
     add_test(NAME live_instrument_master COMMAND altair_live_instrument_master_test)
 
+    add_executable(altair_live_tape_player_test tests/test_tape_player.cpp)
+    target_link_libraries(altair_live_tape_player_test PRIVATE altair_live)
+    add_test(NAME live_tape_player COMMAND altair_live_tape_player_test)
+
+    add_executable(altair_live_scoreboard_test tests/test_scoreboard.cpp)
+    target_link_libraries(altair_live_scoreboard_test PRIVATE altair_live)
+    add_test(NAME live_scoreboard COMMAND altair_live_scoreboard_test)
+
     add_executable(altair_live_sim_test tests/test_sim.cpp)
     target_link_libraries(altair_live_sim_test PRIVATE altair_live)
     add_test(NAME live_sim COMMAND altair_live_sim_test)

@@ -30,8 +30,8 @@ void registry_contract() {
         "Forecast", "Strategies", "Overnight Gap", "Options", "Basis", "Flagging",
         "Microstructure", "Sizing & Limits", "Cointegration", "Memory", "Link Broker",
         "Neural", "Features", "Arbitrage", "Scoreboard", "FYERS Primary", "Broker",
-        "Demo Trading", "Threshold", "About", "Today", "Trades", "Daily findings", "Work log", "Order Book", "Server", "Data & Recorder", "Option Chain"};
-    check(nav_page_names() == expected, "46 stable pages with the 2026-11-13 screen names");
+        "Demo Trading", "Threshold", "About", "Today", "Trades", "Daily findings", "Work log", "Order Book", "Server", "Data & Recorder", "Option Chain", "Simulator"};
+    check(nav_page_names() == expected, "47 stable pages: the 2026-11-13 screen names and the Simulator");
     // Old labels still resolve (CLI, saved links).
     const std::pair<const char*, int> legacy[]{{"Start here", 38}, {"Order Book Imbalance", 42},
         {"Model Atlas", 32}, {"Backtests", 39}, {"Volatility", 13}, {"Portfolio", 15}, {"Who Does What", 44}, {"Brokers", 34}};
@@ -45,8 +45,8 @@ void registry_contract() {
               "label and stable ID resolve to the same legacy page");
     }
     for (const int i : kNavigationOrder) order.insert(i);
-    check(ids.size() == 46 && order.size() == 27 && !ids.contains(QString{}),
-          "46 identities and 27 sidebar destinations (11 main + 16 Lab)");
+    check(ids.size() == 47 && order.size() == 27 && !ids.contains(QString{}),
+          "47 identities and 27 sidebar destinations (11 main + 16 Lab)");
     check(kNavigationOrder.front() == 38, "Today heads the sidebar");
     int main_screens = 0;
     for (const int i : kNavigationOrder)
@@ -54,7 +54,7 @@ void registry_contract() {
     check(main_screens == 11, "eleven main screens; everything else is in the Lab");
     for (const int kept : {38, 2, 45, 42, 32, 39, 13, 15, 44, 34, 41})
         check(nav_listed(kept) && kNavigationPages[static_cast<std::size_t>(kept)].group < 5, "a roadmap screen is in a main group");
-    for (int i = 0; i < 46; ++i)
+    for (int i = 0; i < 47; ++i)
         if (nav_visible(i)) check(nav_listed(i) != (nav_screen_of(i) >= 0 && nav_screen_of(i) != i),
                                   "nothing is lost: every live page is in the sidebar or is a tab of one main screen");
     for (const auto& screen : kNavigationScreens)
@@ -74,7 +74,7 @@ void registry_contract() {
           nav_page_index(QStringLiteral("not a page")) == -1 &&
           nav_page_index(QStringLiteral("market.order-book-imbalance")) == 42 &&
           nav_page_index(QStringLiteral("market.order-flow")) == 42 &&
-          nav_page_id(-1).isEmpty() && nav_page_id(46).isEmpty(), "lookup boundary behavior");
+          nav_page_id(-1).isEmpty() && nav_page_id(47).isEmpty() && nav_screen_of(46) == 42, "lookup boundary behavior");
 }
 void tree_and_menu() {
     WorkspaceNavigation nav;
@@ -228,7 +228,7 @@ void search_keyboard() {
     search.show();
     auto* query = search.findChild<QLineEdit*>();
     auto* results = search.findChild<QListWidget*>();
-    check(results->count() == 40, "search exposes every canonical destination, model pages included");
+    check(results->count() == 41, "search exposes every canonical destination, model pages and the Simulator included");
     for (const auto& alias : {QStringLiteral("Broker Account"), QStringLiteral("FYERS"), QStringLiteral("Link Broker")}) {
         query->setText(alias);
         check(results->count() == 1 && results->item(0)->data(Qt::UserRole).toInt() == 34,

@@ -1372,7 +1372,7 @@ int main(int argc, char** argv) {
             const std::string* recorded_id = lv::tape_section(start, "bundle_id");
             const bool bundle_match = recorded_id != nullptr && *recorded_id == bundle_id;
             std::string verdict = "{\"tape\": " + lb::str(replay_path.string()) + ", \"date\": " + lb::str(date) + ", \"source\": \""
-                                + (engine.simulated() ? "SIM" : "LIVE") + "\", \"bundle_match\": " + (bundle_match ? "true" : "false")
+                                + (engine.simulated() || engine.replayed() ? "SIM" : "LIVE") + "\", \"bundle_match\": " + (bundle_match ? "true" : "false")
                                 + ", \"identical\": " + (identical ? "true" : "false") + ", \"feed_from_ns\": " + std::to_string(lo)
                                 + ", \"feed_to_ns\": " + std::to_string(hi) + ", \"rows\": {" + counts + "}, \"first_difference\": "
                                 + lb::str(first_diff) + ", \"checked_unix\": " + std::to_string(unix_now()) + "}\n";
@@ -1425,7 +1425,7 @@ int main(int argc, char** argv) {
                                 "open_positions,working_orders,tape,tape_complete,bundle,exit_code");
         const auto us = [](std::uint64_t ns) { return lv::live_fmt::num(static_cast<double>(ns) / 1e3, 1); };
         sessions.add(date + "," + std::to_string(started_unix) + "," + std::to_string(unix_now()) + ","
-                     + (engine.simulated() ? "SIM" : "LIVE") + "," + (replaying ? "1" : "0") + "," + std::to_string(frames) + ","
+                     + (engine.simulated() || engine.replayed() ? "SIM" : "LIVE") + "," + (replaying ? "1" : "0") + "," + std::to_string(frames) + ","
                      + std::to_string(consumer.missed(altair::kTopicTrades)) + "," + std::to_string(engine.trade_gaps()) + ","
                      + std::to_string(engine.late_prints()) + "," + std::to_string(halts) + "," + (kill_seen ? "1" : "0") + ","
                      + us(lat_frame.quantile(0.5)) + "," + us(lat_frame.quantile(0.99)) + "," + us(lat_frame.quantile(0.999)) + ","

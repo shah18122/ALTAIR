@@ -29,7 +29,7 @@ inline constexpr std::array<RetiredNavigationGroup, 6> kRetiredNavigationGroups{
     {"market", "trade"}, {"trades", "models"}, {"strategies", "models"}, {"data", "system"},
 }};
 inline constexpr std::array<int, 6> kNavigationGroupOrder{{0, 1, 2, 3, 4, 5}};
-inline constexpr std::array<NavigationPage, 46> kNavigationPages{{
+inline constexpr std::array<NavigationPage, 47> kNavigationPages{{
     {"market.grid", "Live Grid", 5},
     {"market.chart", "Chart", 5},
     {"market.terminal", "Terminal", 1},
@@ -76,6 +76,7 @@ inline constexpr std::array<NavigationPage, 46> kNavigationPages{{
     {"system.server", "Server", 4},
     {"data.pipeline", "Data & Recorder", 4},
     {"trade.option-chain", "Option Chain", 1},   // 45: the Terminal's live chain
+    {"trade.simulator", "Simulator", 1},         // 46: recorded-tape player + batch (OBI sim plan)
 }};
 /// Labels before the 2026-11-13 tidy; the CLI and saved links still accept them.
 inline constexpr std::array<std::pair<const char*, int>, 8> kLegacyNavigationLabels{{
@@ -106,7 +107,7 @@ struct NavigationScreen { int page; const char* first_tab; std::array<int, 4> ta
 inline constexpr std::array<NavigationScreen, 8> kNavigationScreens{{
     {38, "Status", {38, 40, -1, -1}},            // Today: Start here, Daily findings
     {45, "Live chain", {45, 21, 7, -1}},         // Option Chain: chain, Options pricer, Analytics
-    {42, "OBI", {42, 24, -1, -1}},               // Order Book: OBI, Microstructure
+    {42, "OBI", {42, 24, 46, -1}},               // Order Book: OBI, Microstructure, Simulator
     {32, "All models", {32, 3, 19, -1}},         // Scoreboard: Atlas, Models, Strategies
     {39, "Trade logs", {39, 11, 12, -1}},        // Trades: Backtests, Audit Trail, Execution
     {15, "Portfolio", {15, 14, 6, 25}},          // Risk: Portfolio, VaR, Cost, Sizing & Limits

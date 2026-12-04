@@ -45,6 +45,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <limits>
 #include <fstream>
 #include <sstream>
@@ -66,6 +67,7 @@
 #include <live/obi_underlyings.hpp>
 #include <live/instrument_master.hpp>
 #include <live/universe.hpp>
+#include <live/tape_player.hpp>
 #include <models/tick_forecast.hpp>
 
 #include <atomic>
@@ -121,6 +123,14 @@ void usage(const char* exe) {
         "                      dataset/ holds that day's 1-minute bars, NIFTY,\n"
         "                      BANKNIFTY and INDIA VIX follow them.\n"
         "  --replay nifty 1m   serve bars from dataset/spot/<symbol>/<iv>/\n"
+        "  --replay-tape PATH  play a recorded session tape (a .tape file, or a day's folder of\n"
+        "                      them: data/store/tapes/<day>/) onto the bus, every frame flagged\n"
+        "                      REPLAY, so the Terminal, Order Book and Option Chain show the\n"
+        "                      session as it was. --speed and --from as below; the desktop's\n"
+        "                      Simulator drives play / pause / step / speed / jump through\n"
+        "                      data/live/replay_control.json and reads replay_status.json.\n"
+        "                      The tape's universe.csv stands in for data/live/universe.csv\n"
+        "                      while it plays and the old one is put back after.\n"
         "  --replay-ticks FILE replay a tick file trade by trade at its own clock\n"
         "                      (Smit's Drive ticks, NOT FYERS: rows\n"
         "                      YYYYMMDD,HH:MM:SS,price,qty[,oi]). --speed: session\n"
@@ -1149,6 +1159,9 @@ int main(int argc, char** argv) {
         } else if (a == "--replay-ticks" && i + 1 < argc) {
             mode = "ticks";
             sym = argv[++i];
+        } else if (a == "--replay-tape" && i + 1 < argc) {
+            mode = "tape";
+            sym = argv[++i];
         } else if (a == "--go") {
             mode = "live";
         } else if (a == "--bypass" && i + 1 < argc) {
@@ -1506,6 +1519,117 @@ int main(int argc, char** argv) {
         return std::chrono::steady_clock::now() - started
                >= std::chrono::seconds(seconds);
     };
+
+    if (mode == "tape") {
+        // A recorded session tape, frame by frame (live/tape_player.hpp).
+        namespace fs = std::filesystem;
+        std::vector<std::string> tapes;
+        std::error_code ec;
+        if (fs::is_directory(sym, ec)) {
+            for (const auto& de : fs::directory_iterator(sym, ec))
+                if (de.path().extension() == ".tape") tapes.push_back(de.path().string());
+            std::sort(tapes.begin(), tapes.end());
+        } else {
+            tapes.push_back(sym);
+        }
+        if (tapes.empty() || !altair::live::TapeFrames(tapes.front()).ok()) {
+            std::printf("%s is not a session tape (or a folder of them)\n", sym.c_str());
+            return 1;
+        }
+        const std::string ldir = live_dir_arg.empty() ? std::string(ALTAIR_SOURCE_DIR) + "/data/live" : live_dir_arg;
+        const std::string control = ldir + "/replay_control.json", status_path = ldir + "/replay_status.json";
+        // The tape names its own instruments: put its universe in place while it plays.
+        const std::string uni = ldir + "/universe.csv", saved = uni + ".before_replay";
+        bool swapped = false;
+        {
+            altair::live::TapeReader r(tapes.front());
+            altair::live::TapeRecord rec;
+            altair::live::TapeSections sec;
+            if (r.next(rec) && rec.kind == altair::live::TapeKind::Start && altair::live::tape_unpack(rec.text(), sec))
+                if (const auto* u = altair::live::tape_section(sec, "universe.csv"); u && !u->empty()) {
+                    if (fs::exists(uni, ec) && !fs::exists(saved, ec)) fs::copy_file(uni, saved, ec);
+                    std::ofstream(uni, std::ios::trunc) << *u;
+                    swapped = true;
+                }
+        }
+        const auto restore = [&] {
+            if (swapped && fs::exists(saved, ec)) { fs::rename(saved, uni, ec); }
+        };
+        {   // a fresh start: play at --speed from --from
+            std::ofstream c(control, std::ios::trunc);
+            char b[160];
+            std::snprintf(b, sizeof b, "{\"seq\": 1, \"speed\": %g, \"paused\": false%s}\n", speed,
+                          from_min > 9 * 60 + 15 ? (",\"jump\": \"" + std::to_string(from_min / 60) + ":" +
+                                                    std::to_string(from_min % 60) + "\"").c_str() : "");
+            c << b;
+        }
+        std::printf("replaying %zu tape(s) from %s, flagged REPLAY\n", tapes.size(), sym.c_str());
+        std::fflush(stdout);
+        const auto wall = [] {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+        altair::live::ReplayClock clock;
+        clock.control(altair::live::read_replay_control(control), wall());
+        std::int64_t next_control = 0, next_status = 0, eng_now = 0;
+        std::uint64_t sent = 0;
+        const auto write_status = [&](bool done) {
+            const int sod = altair::live::ist_second_of_day(eng_now);
+            char b[512];
+            std::snprintf(b, sizeof b,
+                          "{\"tape\": \"%s\", \"time\": \"%02d:%02d:%02d\", \"speed\": %g, \"paused\": %s, "
+                          "\"frames\": %llu, \"done\": %s}\n",
+                          sym.c_str(), sod / 3600, sod / 60 % 60, sod % 60, clock.speed(), clock.paused() ? "true" : "false",
+                          static_cast<unsigned long long>(sent), done ? "true" : "false");
+            const std::string tmp = status_path + ".tmp";
+            { std::ofstream o(tmp, std::ios::trunc); o << b; }
+            fs::rename(tmp, status_path, ec);
+        };
+        std::size_t ti = 0;
+        auto frames = std::make_unique<altair::live::TapeFrames>(tapes[ti]);
+        altair::live::TapeFrame f;
+        bool have = frames->next(f);
+        while (!g_stop.load() && !expired()) {
+            const std::int64_t now = wall();
+            if (now >= next_control) { clock.control(altair::live::read_replay_control(control), now); next_control = now + 100'000'000; }
+            if (now >= next_status) { write_status(false); next_status = now + 250'000'000; }
+            if (!have) {
+                if (++ti < tapes.size()) { frames = std::make_unique<altair::live::TapeFrames>(tapes[ti]); have = frames->next(f); continue; }
+                break;
+            }
+            std::int64_t wait = 0;
+            const auto act = clock.decide(f.engine_ns, now, wait);
+            if (act == altair::live::ReplayClock::Act::Rewind) {
+                ti = 0;
+                frames = std::make_unique<altair::live::TapeFrames>(tapes[ti]);
+                have = frames->next(f);
+                clock.rewound();
+                continue;
+            }
+            if (act == altair::live::ReplayClock::Act::Hold) { bus.poll(); std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
+            if (act == altair::live::ReplayClock::Act::Wait) {
+                bus.poll();
+                std::this_thread::sleep_for(std::chrono::nanoseconds(std::min<std::int64_t>(wait, 50'000'000)));
+                continue;
+            }
+            eng_now = f.engine_ns;
+            if (f.topic == altair::kTopicQuote) {
+                f.quote.flags = static_cast<std::uint16_t>(f.quote.flags | altair::kQuoteReplay);
+                bus.publish_quote(f.quote, f.engine_ns);
+            } else {
+                f.price.payload.flags = static_cast<std::uint16_t>(f.price.payload.flags | altair::kPriceReplay);
+                const bool book = f.price.payload.has(altair::kPriceHasBook);
+                bus.publish(f.topic, f.price.payload, book ? f.price.bids : nullptr, book ? f.price.asks : nullptr, f.engine_ns);
+            }
+            ++sent;
+            if ((sent & 255) == 0) bus.poll();
+            have = frames->next(f);
+        }
+        write_status(true);
+        restore();
+        std::printf("tape replay done: %llu frames published, %llu delivered, %zu subscriber(s)\n",
+                    static_cast<unsigned long long>(sent), static_cast<unsigned long long>(bus.frames_sent()), bus.clients());
+        return 0;
+    }
 
     if (mode == "ticks") {
         // A Drive tick file, trade by trade, at its own clock scaled by --speed.
