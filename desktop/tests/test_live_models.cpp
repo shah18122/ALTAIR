@@ -188,6 +188,32 @@ int main(int argc, char** argv) {
           "the margin estimate, labelled not SPAN, is on hover, not on the page");
     check(panel.status_tip().contains(QStringLiteral("p99 frame 587 µs, decision 1147 µs")), "and the engine's p99 latencies");
 
+    {
+        // One panel per model: name, state, why, legs, money; the hidden models get none.
+        const QList<QFrame*> cards = panel.model_panels();
+        check(cards.size() == 3 && cards[0]->property("model").toString() == QStringLiteral("Strangle 80% NIFTY")
+                  && panel.models_view()->currentIndex() == 0,
+              "Panels (the default view): one per model, in the engine's order, none for OBI or the bank pairs");
+        const auto text = [](QFrame* f, const char* name) {
+            const auto* l = f->findChild<QLabel*>(QString::fromLatin1(name));
+            return l != nullptr ? l->text() : QString();
+        };
+        bool mode_btn = false;
+        for (auto* b : cards[0]->findChildren<QPushButton*>()) mode_btn = mode_btn || b->text() == QStringLiteral("PAPER");
+        check(mode_btn, "each panel has its PAPER / LIVE button");
+        check(text(cards[1], "panelWhy") == QStringLiteral("Gate shut: the call is worth -2.4 bp after costs."),
+              "each panel says why the model is or is not acting");
+        const QString pnl = text(cards[0], "panelPnl");
+        check(pnl.contains(QStringLiteral("−⁠559")) && pnl.contains(QStringLiteral("−⁠4,034")) && pnl.contains(QStringLiteral("2 trips")),
+              "the panel's money: open P&L marked at the ask, net today, all days");
+        bool legs = false;
+        for (auto* l : cards[0]->findChildren<QLabel*>()) legs = legs || l->text().contains(QStringLiteral("short 65 NIFTY26O0623250CE"));
+        check(legs, "and its open legs");
+        for (auto* b : cards[1]->findChildren<QPushButton*>())
+            if (b->text() == QStringLiteral("Trades")) b->click();
+        check(panel.trades_model()->currentText() == QStringLiteral("Direction 10:15 AR(2)"), "Trades on a panel opens that model's trades");
+    }
+
     std::printf("%s\n", failures == 0 ? "all live models checks passed" : "live models checks did not pass");
     return failures == 0 ? 0 : 1;
 }
