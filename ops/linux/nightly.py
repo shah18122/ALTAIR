@@ -127,6 +127,13 @@ def main() -> int:
         log("nightly", "INFO" if status["iv"] == 0 else "WARN", f"ATM IV from the day's tapes: exit {status['iv']}")
     else:
         log("nightly", "WARN", f"no tapes for {day_s} (holiday, or the recorder did not run): decode and IV skipped")
+    # Is the day complete? One row in data/store/recorded_days.csv (session_check.py);
+    # only complete days go into the simulator and the studies.
+    if (store / "ticks" / day_s).is_dir():
+        chk = subprocess.run([sys.executable, str(Path(__file__).with_name("session_check.py")), "--day", day_s],
+                             cwd=ROOT, capture_output=True, text=True)
+        line = (chk.stdout.strip().splitlines() or ["no result"])[0]
+        log("nightly", "INFO" if "COMPLETE" in line else "WARN", f"session check: {line}")
 
     # ---- 3. FYERS candles --------------------------------------------------------
     fetched = failed = 0

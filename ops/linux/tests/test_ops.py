@@ -20,6 +20,7 @@ import altair_ops  # noqa: E402
 import chain_snapshot  # noqa: E402
 import nightly  # noqa: E402
 import push_data  # noqa: E402
+import session_check  # noqa: E402
 
 
 class Secrets(unittest.TestCase):
@@ -58,6 +59,53 @@ class Push(unittest.TestCase):
     def test_content_fence(self):
         self.assertTrue(push_data.CONTENT_FENCE.search('"access_token": "abcdefghijklmnop"'))
         self.assertFalse(push_data.CONTENT_FENCE.search("ltp,bid,ask"))
+
+
+class SessionCheck(unittest.TestCase):
+    """A synthetic clean day is COMPLETE; a gap in the future or the chain is not."""
+
+    def _day(self, d: Path, drop_fut: range = range(0), drop_chain: range = range(0)) -> None:
+        day = "2026-11-12"
+        (d / "reports" / day).mkdir(parents=True)
+        (d / "reports" / day / "decode.json").write_text(json.dumps({"disconnects": 0, "books": 10}))
+        (d / "bars" / "2026").mkdir(parents=True)
+        (d / "chain_iv" / "2026").mkdir(parents=True)
+        bars = ["time,fyers,kind,underlying,expiry,strike,open,high,low,close,volume,oi,trades,source"]
+        chain = ["time,fyers,underlying,expiry,strike,right,price,price_from,forward,iv,delta,vega_1pt,oi,source"]
+        for m in range(375):
+            t = 9 * 60 + 15 + m
+            ts = f"{day}T{t // 60:02d}:{t % 60:02d}:00+05:30"
+            syms = ["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX", "NSE:INDIAVIX-INDEX", "NSE:BANKNIFTY26NOVFUT"]
+            if m not in drop_fut:
+                syms.append("NSE:NIFTY26NOVFUT")
+            bars += [f"{ts},{s},x,,,,1,1,1,1,1,,1,fyers_tape" for s in syms]
+            if m in drop_chain:
+                continue
+            for u, fwd, step, exp in (("NIFTY", 25010, 50, "2026-11-17"), ("BANKNIFTY", 57020, 100, "2026-11-23")):
+                for i in range(-5, 6):
+                    for rt in ("CE", "PE"):
+                        chain.append(f"{ts},X,{u},{exp},{fwd // step * step + i * step},{rt},10,last,{fwd},0.2,0,0,0,fyers_tape")
+        import gzip
+        with gzip.open(d / "bars" / "2026" / f"{day}.csv.gz", "wt") as f:
+            f.write("\n".join(bars) + "\n")
+        with gzip.open(d / "chain_iv" / "2026" / f"{day}.csv.gz", "wt") as f:
+            f.write("\n".join(chain) + "\n")
+
+    def test_clean_day_complete(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._day(Path(d))
+            r = session_check.check("2026-11-12", Path(d))
+            self.assertEqual(r["complete"], "yes", r["why"])
+            self.assertEqual(r["nifty_expiry"], "2026-11-17")
+
+    def test_gaps_make_it_incomplete(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._day(Path(d), drop_fut=range(100, 120), drop_chain=range(200, 210))
+            r = session_check.check("2026-11-12", Path(d))
+            self.assertEqual(r["complete"], "no")
+            self.assertIn("nifty_fut", r["why"])
+            self.assertIn("nifty chain", r["why"])
+            self.assertIn("10:55-11:14", r["gaps"])
 
 
 class Quotes(unittest.TestCase):
