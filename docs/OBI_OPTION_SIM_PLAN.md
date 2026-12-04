@@ -1,6 +1,11 @@
 # OBI option simulator and hybrid model: plan
 
-Written 2026-11-19 for Smit. **Plan only, nothing built yet.** It answers four
+Written 2026-11-19 for Smit. **Built 2026-12-04:** phase 1 (`ops/linux/session_check.py`:
+one row per recorded day in `recorded_days.csv`, pushed with the paper ledger's day rows),
+phase 2 (`altair_price_service --replay-tape`, `live/tape_player.hpp`), phase 3 (Simulator,
+a tab of Order Book: the player and the `altair_tune` batch at 250/50/1000 ms), and phase 4's
+fills were already in `live/paper.hpp`. Replayed frames are logged SIM, never LIVE. Stages A-C
+wait for recorded sessions. It answers four
 questions: are paper trades logged, how much tape we have, how to run a real
 simulation on the recorded tape in the Qt desktop, and how to find the best
 model mix (the hybrid / CNN question).

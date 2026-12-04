@@ -26,6 +26,7 @@
 #pragma once
 
 #include "live_market.hpp"
+#include "live/scoreboard.hpp"
 #include "price_client.hpp"
 #include "theme.hpp"
 #include "ui_perf.hpp"
@@ -171,12 +172,14 @@ public:
         v->addWidget(totals_);
 
         tabs_ = new QTabWidget(this);
-        models_ = make_live_table(6, {QStringLiteral("Model"), QStringLiteral("Family"), QStringLiteral("State"),
-                                      QStringLiteral("Signal"), QStringLiteral("Why"), QStringLiteral("Mode")}, this);
+        models_ = make_live_table(7, {QStringLiteral("Model"), QStringLiteral("Family"), QStringLiteral("State"),
+                                      QStringLiteral("Signal"), QStringLiteral("Why"), QStringLiteral("Mode"),
+                                      QStringLiteral("Status")}, this);
         models_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
         models_->horizontalHeader()->setStretchLastSection(false);
         models_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
         models_->setColumnWidth(5, 118);
+        models_->setColumnWidth(6, 100);
         models_->setColumnWidth(0, 215);
         models_->setColumnWidth(1, 120);
         models_->setColumnWidth(2, 100);
@@ -375,6 +378,33 @@ private:
                              : QStringLiteral("PAPER: demo trades only. Click to switch to LIVE (asks to confirm)."));
     }
 
+    /// The Status cell: the nightly scoreboard's verdict (research/scoreboard/RULES.md).
+    void status_chip(int r, const QString& model) {
+        const QString path = root_ + QStringLiteral("/data/live/scoreboard.csv");
+        const QDateTime mt = QFileInfo(path).lastModified();
+        if (mt != scoreboard_mtime_) {
+            scoreboard_mtime_ = mt;
+            scoreboard_ = live::load_scoreboard(path.toStdString());
+        }
+        const live::ScoreRow* row = live::scoreboard_find(scoreboard_, model.toStdString());
+        const QString st = row ? QString::fromStdString(row->status) : QStringLiteral("—");
+        const QColor c = st == QLatin1String("FAILED")       ? QColor(0xF0, 0x7A, 0x6A)
+                       : st == QLatin1String("PAPER-PASS")   ? QColor(0x7E, 0xE7, 0x87)
+                       : st == QLatin1String("LIVE")         ? QColor(0xFF, 0xFF, 0xFF)
+                                                             : QColor(0x8A, 0x93, 0xA2);
+        live_set(models_, r, 6, st, c);
+        if (auto* it = models_->item(r, 6)) {
+            it->setTextAlignment(Qt::AlignCenter);
+            it->setBackground(st == QLatin1String("LIVE") ? QColor(0xB3, 0x26, 0x1E) : QColor());
+            it->setToolTip(row ? QStringLiteral("%1\n%2 trades, %3 sessions, net after brokerage Rs %4, t %5")
+                                     .arg(QString::fromStdString(row->why), QString::fromStdString(row->trades),
+                                          QString::fromStdString(row->sessions),
+                                          QString::fromStdString(row->net_after_brokerage),
+                                          QString::fromStdString(row->t_session.empty() ? "-" : row->t_session))
+                               : QStringLiteral("Not on the scoreboard yet (nightly)."));
+        }
+    }
+
     void read_state() {
         QFile f(root_ + QStringLiteral("/data/live/engine_state.json"));
         const QString muted = QString::fromLatin1(theme_token::kTextMuted);
@@ -442,6 +472,7 @@ private:
             live_set(models_, r, 4, m.value(QStringLiteral("reason")).toString());
             for (int c = 0; c < 5; ++c) if (auto* it = models_->item(r, c)) it->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
             mode_button(r, m.value(QStringLiteral("name")).toString());
+            status_chip(r, m.value(QStringLiteral("name")).toString());
             std::vector<std::pair<QString, QString>> fv;
             for (const auto& x : m.value(QStringLiteral("fields")).toArray()) {
                 const QJsonArray kv = x.toArray();
@@ -713,6 +744,8 @@ private:
     QTableWidget* by_model_ = nullptr;
     QProcess* engine_ = nullptr;
     QTimer file_timer_, mark_timer_;
+    std::map<std::string, live::ScoreRow> scoreboard_;
+    QDateTime scoreboard_mtime_;
     std::vector<std::vector<std::pair<QString, QString>>> fields_by_row_;
     std::vector<Pos> positions_cache_;
     std::vector<LivePaperRow> trades_cache_;

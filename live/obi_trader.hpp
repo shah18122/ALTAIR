@@ -335,6 +335,14 @@ private:
         std::string why;
         const int dir = obi_signal(r_.type, s, rules, why);
         if (dir == 0) return 0;
+        // Option mode: the trade is a sale of the option, so the cost check is
+        // the option's (decide(), once the strike is known) -- premium-based
+        // charges, never the future's notional (2026-12-04: the future's
+        // round trip blocked every BANKNIFTY option sale, docs/research/obi_no_trade_2026-11-13.md).
+        if (r_.mode == ObiMode::SellOptions) {
+            text = std::string(obi_type_letter(r_.type)) + " " + (dir > 0 ? "LONG" : "SHORT") + ": " + why;
+            return dir;
+        }
         // The one check: the target after costs.
         const std::int64_t lot = std::max<std::int64_t>(1, fut_->lot);
         const double px = s.mid / 100.0;
@@ -388,7 +396,28 @@ private:
         if (os == nullptr || !os->valid) { log_blocked(e, ns, "signal but " + opt->symbol + " has no tradable book"); return; }
         if (os->obi_short >= r_.obi_entry) { log_blocked(e, ns, "signal but " + opt->symbol + "'s own book is bid (OBI5 " + live_fmt::num(os->obi_short) + "): selling into buyers"); return; }
         if (os->spread_ticks > r_.max_spread_ticks) { log_blocked(e, ns, "signal but " + opt->symbol + " spread is " + live_fmt::num(os->spread_ticks, 0) + " ticks"); return; }
-        enter(e, *opt, -1, ns, text + "; SELL " + opt->symbol + " (its OBI5 " + live_fmt::num(os->obi_short) + ", spread " + live_fmt::num(os->spread_ticks, 0) + " ticks)");
+        std::string gate;
+        if (!option_edge(e, *opt, *os, gate)) { log_blocked(e, ns, text + "; but " + gate); return; }
+        enter(e, *opt, -1, ns, text + "; " + gate + "; SELL " + opt->symbol + " (its OBI5 " + live_fmt::num(os->obi_short) + ", spread " + live_fmt::num(os->spread_ticks, 0) + " ticks)");
+    }
+
+    /// The option sale's own check: the premium the target takes (option_target_pct
+    /// of it) covers the round trip's charges on the premium, the option's spread
+    /// and the safety margin, all in rupees a unit. `text` says the numbers.
+    [[nodiscard]] bool option_edge(const LiveEngine& e, const LiveInstrument& opt, const flow::FlowSignals& os, std::string& text) const {
+        const double prem = os.mid / 100.0;
+        if (!(prem > 0.0)) { text = opt.symbol + " has no premium"; return false; }
+        const double qty = static_cast<double>(std::max<std::int64_t>(1, opt.lot) * r_.lots);
+        const double cost = e.book().expense(opt, false, qty, prem, os.ns) + e.book().expense(opt, true, qty, prem, os.ns);
+        const double cost_pts = std::isfinite(cost) ? cost / qty : std::numeric_limits<double>::infinity();
+        const double slip_pts = static_cast<double>(os.ask - os.bid) / 100.0;
+        const double target = r_.option_target_pct * prem;
+        const double edge = target - cost_pts - slip_pts - r_.safety_pts;
+        char b[220];
+        std::snprintf(b, sizeof b, "option target %.2f (%.0f%% of %.2f) vs costs %.2f + spread %.2f + safety %.2f = edge %.2f",
+                      target, 100.0 * r_.option_target_pct, prem, cost_pts, slip_pts, r_.safety_pts, edge);
+        text = b;
+        return edge > 0.0;
     }
 
     [[nodiscard]] bool can_enter(const LiveEngine& e, std::int64_t ns, std::string& why) const {

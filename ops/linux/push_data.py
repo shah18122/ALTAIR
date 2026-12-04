@@ -12,8 +12,12 @@ refuses any other folder, and refuses a clone whose origin is the public ALTAIR 
 WHAT GOES, for the one day: bars/<yyyy>/<day>.csv.gz, candles/<seg>/<inst>/<tf>/<day>.csv,
 iv/<INDEX>/<day>.csv, vol/<yyyy>/<day>.csv.gz, chain_iv/<yyyy>/<day>.csv.gz,
 chain_snap/<day>/<HHMM>.csv.gz, reports/<day>/ (decode, snapshot manifest, conflicts,
-run.json, forecast_curriculum.txt, leak_check.csv, vol_forecast.txt, train_all/) and logs/altair-<day>.log.
-WHAT NEVER GOES: tapes, anything under data/live/ other than the IV, and session
+run.json, forecast_curriculum.txt, leak_check.csv, vol_forecast.txt, train_all/), logs/altair-<day>.log,
+recorded_days.csv (session_check.py: is each recorded day complete), the day's rows of the
+paper ledger (paper/<yyyy>/<day>_trades.csv, _decisions.csv, _fills.csv; every trade with
+why_in / why_out) and scoreboard/<day>.csv when the nightly wrote one.
+WHAT NEVER GOES: tapes, anything else under data/live/ than the IV and the paper ledger's
+day rows, and session
 or credential files of any kind. Every file is checked again before the commit,
 by name and by content.
 
@@ -26,6 +30,7 @@ ALTAIR stores no token.
 from __future__ import annotations
 
 import argparse
+import csv
 import gzip
 import re
 import shutil
@@ -50,6 +55,15 @@ def repo_from_config(cfg: Path) -> str | None:
 
 def public_origin(origin: str) -> bool:
     return not origin or re.search(r"(?i)shah18122/altair(\.git)?$", origin) is not None
+
+
+def _field(line: str, idx: int) -> str:
+    """Field idx of a CSV line (quotes respected), '' if it has fewer."""
+    try:
+        row = next(csv.reader([line]))
+    except (csv.Error, StopIteration):
+        return ""
+    return row[idx] if idx < len(row) else ""
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -120,7 +134,7 @@ def main() -> int:
         plain(snap / "_snapshot.json", f"reports/{day}/snapshot.json")
     if (snap / "_conflicts.csv").is_file():
         gz(snap / "_conflicts.csv", f"reports/{day}/conflicts.csv.gz")
-    for f in ("run.json", "forecast_curriculum.txt", "leak_check.csv", "vol_forecast.txt"):
+    for f in ("run.json", "forecast_curriculum.txt", "leak_check.csv", "vol_forecast.txt", "s1_verdict.json"):
         if (s / "runs" / day / f).is_file():
             plain(s / "runs" / day / f, f"reports/{day}/{f}")
     ta = s / "runs" / day / "train_all"
@@ -128,6 +142,33 @@ def main() -> int:
         for f in sorted(list(ta.glob("summary.*")) + list(ta.glob("*.txt"))):
             if f.stat().st_size <= 2 * 2**20:
                 plain(f, f"reports/{day}/train_all/{f.name}")
+    rd = s / "recorded_days.csv"
+    if rd.is_file():
+        plain(rd, "recorded_days.csv")
+    # The paper ledger's rows for the day (the files are cumulative on the server).
+    paper = ROOT / "data" / "live" / "paper"
+    for name, col in (("trades", "date"), ("decisions", "time"), ("fills", "time")):
+        src = paper / f"{name}.csv"
+        if not src.is_file():
+            continue
+        with open(src, newline="", errors="replace") as f:
+            lines = f.read().splitlines()
+        if not lines:
+            continue
+        head = lines[0].split(",")
+        if col not in head:
+            continue
+        idx = head.index(col)
+        keep = [ln for ln in lines[1:] if _field(ln, idx).startswith(day)]
+        if keep:
+            rel = f"paper/{yyyy}/{day}_{name}.csv"
+            dst = repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text("\n".join([lines[0]] + keep) + "\n")
+            copied.append(rel)
+    sb = s / "runs" / day / "scoreboard.csv"
+    if sb.is_file():
+        plain(sb, f"scoreboard/{day}.csv")
     lg = ROOT / "data" / "logs" / f"altair-{day}.log"
     if lg.is_file():
         plain(lg, f"logs/altair-{day}.log")

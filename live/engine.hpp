@@ -58,6 +58,7 @@
 #include <memory>
 #include <optional>
 #include <tuple>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -95,6 +96,15 @@ struct LiveRiskLimits {
     /// loops on a bad signal is stopped here, not by the account (nautilus's
     /// order-rate limit). 0 = no limit.
     std::size_t max_entries_per_minute = 30;
+    /// One model's day (realised plus open marks) may lose this much before its
+    /// entries stop; the others go on (roadmap Phase 4). Rupees; 0 = off.
+    double max_model_daily_loss = 50'000.0;
+    /// Scheduled news days (config/scheduled_events.csv): no new option SALE on
+    /// them (roadmap Phase 4), except models named with a prefix in
+    /// event_exempt -- S1's rules are fixed until its verdict
+    /// (research/strategy/README.md#s1). Exits are never checked.
+    std::set<std::int64_t> event_days;
+    std::vector<std::string> event_exempt;
 };
 
 /// The estimated margin at one minute's close: what the CLI appends to margin.csv.
@@ -320,8 +330,14 @@ public:
 
     /// Record a decision (models call this when they decide, or decide not to).
     void note_decision(const std::string& model, std::string text) {
+        // Roadmap 3E: every decision carries the HAR forecast it was made under.
+        if (!har_note_.empty()) text += "; HAR " + har_note_;
         notes_.push_back(LiveDecisionNote{clock_ns_, model, std::move(text)});
     }
+    /// The HAR volatility forecast in force today ("NIFTY 0.84 %/day, BANKNIFTY 1.02 %/day"),
+    /// appended to every decision. Empty: nothing appended.
+    void set_har_note(std::string note) { har_note_ = std::move(note); }
+    [[nodiscard]] const std::string& har_note() const noexcept { return har_note_; }
     /// Decisions since the last call.
     [[nodiscard]] std::vector<LiveDecisionNote> take_decisions() { return std::exchange(notes_, {}); }
     [[nodiscard]] std::uint64_t trade_gaps() const noexcept { return gaps_; }
@@ -649,6 +665,12 @@ private:
         if (limits_.options_sell_only && r.inst != nullptr && r.side > 0
             && (r.inst->kind == LiveKind::Call || r.inst->kind == LiveKind::Put))
             return "options are sold only: an opening buy of " + r.inst->symbol + " is refused";
+        if (r.inst != nullptr && r.side < 0 && (r.inst->kind == LiveKind::Call || r.inst->kind == LiveKind::Put)
+            && limits_.event_days.contains(day_)) {
+            bool exempt = false;
+            for (const auto& x : limits_.event_exempt) exempt = exempt || r.model.rfind(x, 0) == 0;
+            if (!exempt) return "scheduled event today (config/scheduled_events.csv): no new option sale";
+        }
         auto& times = entry_times_[r.model];
         while (!times.empty() && r.ns - times.front() >= 60'000'000'000LL) times.pop_front();
         if (limits_.max_entries_per_minute > 0 && times.size() >= limits_.max_entries_per_minute)
@@ -677,15 +699,24 @@ private:
             if (held + add > limits_.max_margin)
                 return "margin estimate " + live_fmt::num(held + add, 0) + " over " + live_fmt::num(limits_.max_margin, 0);
         }
-        double day_pnl = 0.0;
+        double day_pnl = 0.0, model_pnl = 0.0;
         for (const auto& t : book_.trades())
-            if (live_day_of(live_ist_minute_index(t.exit_ns)) == day_) day_pnl += std::isfinite(t.net) ? t.net : t.gross;
+            if (live_day_of(live_ist_minute_index(t.exit_ns)) == day_) {
+                const double v = std::isfinite(t.net) ? t.net : t.gross;
+                day_pnl += v;
+                if (t.model == r.model) model_pnl += v;
+            }
         for (const auto& p : ps) {
             const double u = book_.unrealised(p, clock_ns_);
-            if (std::isfinite(u)) day_pnl += u;
+            if (std::isfinite(u)) {
+                day_pnl += u;
+                if (p.model == r.model) model_pnl += u;
+            }
         }
         if (-day_pnl > limits_.max_daily_loss)
             return "daily loss " + live_fmt::num(-day_pnl, 0) + " over " + live_fmt::num(limits_.max_daily_loss, 0);
+        if (limits_.max_model_daily_loss > 0.0 && -model_pnl > limits_.max_model_daily_loss)
+            return "this model's daily loss " + live_fmt::num(-model_pnl, 0) + " over " + live_fmt::num(limits_.max_model_daily_loss, 0);
         times.push_back(r.ns);   // allowed: it counts against the rate
         return std::nullopt;
     }
@@ -713,6 +744,7 @@ private:
     std::int64_t mark_day_ = 0;
     double margin_peak_ = 0.0;
     bool stale_ = false, simulated_ = false, replay_ = false, kill_ = false;
+    std::string har_note_;
 };
 
 /// Records a model's decision when the deciding scope ends, however it ends

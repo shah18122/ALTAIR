@@ -583,6 +583,49 @@ int main() {
         check(e.book().open("fast", u[1], 1, 1, at(10, 32, 1), "go", false, &why), "a minute later it may enter again");
     }
 
+    // ---- the risk gate: scheduled-event blackout and the per-model day loss -----
+    {
+        std::vector<LiveInstrument> uo = universe();
+        uo.push_back(inst(20, "NIFTY_CE", LiveKind::Call, 75, kToday + 7));
+        uo.back().strike = 24000.0;
+        LiveExecPolicy instant;
+        instant.latency_ns = 0;
+        LiveEngine e(uo, cost5bp, instant);
+        quote(e, 20, 10000, 10100, 500, at(10, 30));
+        trade(e, kLiveNiftyToken, 2400000, at(10, 30));
+        quote(e, kLiveNiftyToken, 2399900, 2400100, 1, at(10, 30));
+        quote(e, 10, 2399900, 2400100, 500, at(10, 30));
+        LiveRiskLimits l = e.limits();
+        l.event_days = {e.today()};
+        l.event_exempt = {"Straddle IV>=RV"};
+        e.set_limits(l);
+        std::string why;
+        check(!e.book().open("OBI A option-sell NIFTY", uo.back(), -1, 1, at(10, 30), "sell", false, &why)
+                  && why.find("scheduled event today") != std::string::npos,
+              "on a scheduled event day no model opens an option sale");
+        check(e.book().open("Straddle IV>=RV NIFTY", uo.back(), -1, 1, at(10, 30), "sell", false, &why),
+              "but S1's straddle, whose rules are fixed, still may");
+        check(e.book().close("Straddle IV>=RV NIFTY", 20, at(10, 30), "buy back"), "and every exit goes through");
+        check(e.book().open("fut", u[1], 1, 1, at(10, 30), "go", false, &why), "futures are not blacked out");
+        check(e.book().close("fut", 10, at(10, 30), "out"), "closed");
+
+        l.event_days.clear();
+        l.max_model_daily_loss = 5'000.0;
+        e.set_limits(l);
+        quote(e, 20, 10000, 10100, 500, at(10, 31));
+        quote(e, kLiveNiftyToken, 2399900, 2400100, 1, at(10, 31));
+        check(e.book().open("loser", uo.back(), -1, 1, at(10, 31), "sell", false, &why), "a sale");
+        quote(e, 20, 20000, 20100, 500, at(10, 32));     // the premium doubles: about Rs 7,600 lost
+        quote(e, kLiveNiftyToken, 2399900, 2400100, 1, at(10, 32));
+        check(e.book().close("loser", 20, at(10, 32), "stop"), "bought back at a loss");
+        quote(e, 20, 20000, 20100, 500, at(10, 33));
+        quote(e, kLiveNiftyToken, 2399900, 2400100, 1, at(10, 33));
+        check(!e.book().open("loser", uo.back(), -1, 1, at(10, 33), "again", false, &why)
+                  && why.find("this model's daily loss") != std::string::npos,
+              "past its own day-loss limit a model takes no new entry");
+        check(e.book().open("other", uo.back(), -1, 1, at(10, 33), "sell", false, &why), "while the other models go on");
+    }
+
     // ---- latency percentiles ----------------------------------------------------
     {
         LatencyHistogram h;

@@ -75,6 +75,7 @@ qt_add_executable(altair_desktop
     work_log_page.hpp
     server_page.hpp
     pipeline_page.hpp
+    simulator_page.hpp
     help_text.hpp
     ui_perf.hpp
     obi_page.hpp

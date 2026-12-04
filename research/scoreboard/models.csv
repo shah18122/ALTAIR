@@ -1,0 +1,18 @@
+prefix,start_status,source
+Straddle IV>=RV,TESTING,research/strategy/README.md (S1 forward test; verdict at 60 complete sessions)
+Strangle,TESTING,research/strategy/RESULTS.md
+Vol band,TESTING,research/strategy/RESULTS.md
+OBI,TESTING,docs/MODEL_AUDIT.md (no tick-level test yet)
+Pair trading,FAILED,research/equity/FLOWS_RESULTS.md (-35.5 bp 2024-2026)
+Pairs BANKNIFTY/NIFTY,FAILED,research/signals/ (gross 1-2 bp vs 6-10 bp costs)
+Stat-arb,FAILED,research/equity/RESULTS.md
+Basket alpha,FAILED,research/signals/
+Direction,FAILED,docs/MODEL_AUDIT.md (re-test as option sales)
+Desk trader,FAILED,docs/MODEL_AUDIT.md
+Diffusion,TESTING,docs/STATUS.md
+Order flow,TESTING,docs/STATUS.md
+Avellaneda,FAILED,docs/STATUS.md (adverse selection)
+Cross-exchange arbitrage,TESTING,live/arbitrage.hpp
+OHL,TESTING,live/threshold.hpp
+Option arbitrage,FAILED,never LIVE: it buys options
+Vol of vol,FAILED,never LIVE: it buys options
