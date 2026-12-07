@@ -198,6 +198,24 @@ int main() {
               "a tuned file sets the threshold, the hold, scales target and stop together, and can turn resting off");
     }
     {
+        // The pre-registered stop-loss study: seven exits a trade type, option-sell, BANKNIFTY and NIFTY only.
+        const auto sg = tn::obistop_grids({{"BANKNIFTY", 25.0, 15.0, 2.0}, {"NYKAA", 0.80, 0.40, 0.05}});
+        check(sg.size() == 4 && sg[0].key == "obistop_banknifty_A" && sg[0].points.size() == 7 && sg[0].defaults == 0
+                  && sg[0].model == "OBI A option-sell BANKNIFTY" && sg[0].make_all_day != nullptr,
+              "the stop study: one grid a trade type, seven exits, today's first, no stock");
+        const live::ObiTraderRules d = tn::obi_base_rules({"BANKNIFTY", 25.0, 15.0, 2.0}, live::ObiType::A, live::ObiMode::SellOptions);
+        live::ObiTraderRules s0 = d, s1 = d, s5 = d, s6 = d;
+        tn::apply_obi_params(s0, sg[0].points[0]);
+        tn::apply_obi_params(s1, sg[0].points[1]);
+        tn::apply_obi_params(s5, sg[0].points[5]);
+        tn::apply_obi_params(s6, sg[0].points[6]);
+        check(s0.option_stop_pct == d.option_stop_pct && s0.max_loss_trade == d.max_loss_trade && s0.vol_stop_k == 0.0,
+              "S0 is today's exit exactly");
+        check(s1.max_loss_trade == 1'000.0 && s1.option_stop_pct > 1e6, "S1: Rs 1,000 a trade, no premium stop");
+        check(s5.vol_stop_k == 2.0 && s5.max_loss_trade > 1e9, "S5: the future's 2-sigma stop only");
+        check(s6.max_hold_ns == 120'000'000'000 && s6.option_stop_pct > 1e6, "S6: a 2-minute time stop, no price stop");
+    }
+    {
         const auto qg = tn::quoter_grids({{"BANKNIFTY", 25.0, 15.0, 2.0}, {"NYKAA", 0.80, 0.40, 0.05}});
         check(qg.size() == 2 && qg[0].key == "obiq_banknifty" && qg[0].points.size() == 27 && qg[0].model == "OBI quoter BANKNIFTY"
                   && qg[0].make_all != nullptr,

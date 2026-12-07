@@ -270,6 +270,11 @@ struct ObiTraderRules {
     int strikes_otm = 1;                   ///< what is sold: 0 = at the money
     double max_spread_ticks = 4.0;
     double max_loss_trade = 2'000.0;       ///< rupees, after expenses
+    /// Option mode: a VOLATILITY-SCALED stop on the underlying. Exit when the near
+    /// future has moved against the view by vol_stop_k x its 5-minute sigma, the
+    /// sigma taken from the day's 1-minute mid changes (from the 10th minute on;
+    /// before that it does not apply). 0 = off. (Stop-loss study, 2026-12-07.)
+    double vol_stop_k = 0.0;
     double max_daily_loss = 5'000.0;       ///< rupees, this model
     int max_trades_day = 40;
     std::int64_t cooldown_ns = 30'000'000'000;
@@ -311,6 +316,8 @@ public:
         cooldown_until_ = 0;
         last_blocked_ns_ = 0;
         held_ = 0;
+        min_mid_ = min_sq_ = 0.0;
+        min_n_ = 0;
         fut_ = e.near_future(r_.under);
         note_ = fut_ == nullptr ? "no near future of " + r_.under + " is streamed" : "watching " + fut_->symbol;
     }
@@ -324,6 +331,13 @@ public:
         decide(e, p.token, ns);
     }
     void on_minute(LiveEngine& e, int) override {
+        if (fut_ != nullptr) {   // the future's 1-minute moves, for the volatility-scaled stop
+            const double m = e.mid(fut_->token);
+            if (m > 0.0) {
+                if (min_mid_ > 0.0) { min_sq_ += (m - min_mid_) * (m - min_mid_); ++min_n_; }
+                min_mid_ = m;
+            }
+        }
         if (held_ != 0) manage(e, e.clock_ns());   // exits are checked on every tick; this catches a quiet tape
     }
 
@@ -501,6 +515,7 @@ private:
         }
         held_ = in.token;
         entry_ns_ = ns;
+        fut_entry_ = fut_ != nullptr ? e.mid(fut_->token) : 0.0;
         cont_streak_ = target_held_ = false;
         ++trades_today_;
         note_ = std::string(side > 0 ? "BUY " : "SELL ") + in.symbol + ": " + reason;
@@ -540,6 +555,14 @@ private:
             const double chg = p->entry > 0.0 ? (mark - p->entry) / p->entry : 0.0;   // short: a fall is the profit
             if (chg <= -r_.option_target_pct) { exit = "target: premium down " + live_fmt::pct(-chg, 1); at_target = true; }
             else if (chg >= r_.option_stop_pct) exit = "stop: premium up " + live_fmt::pct(chg, 1);
+            else if (r_.vol_stop_k > 0.0 && min_n_ >= 10 && fut_ != nullptr && fut_entry_ > 0.0) {
+                const double sigma5 = std::sqrt(min_sq_ / min_n_ * 5.0);
+                const double fm = e.mid(fut_->token);
+                const int view = p->inst.kind == LiveKind::Put ? 1 : -1;
+                if (fm > 0.0 && (fm - fut_entry_) * view <= -r_.vol_stop_k * sigma5)
+                    exit = "vol stop: future " + live_fmt::num((fm - fut_entry_) * view) + " pts against the view, over " + live_fmt::num(r_.vol_stop_k, 1)
+                           + " x its 5-min sigma " + live_fmt::num(sigma5);
+            }
         } else {
             if (move >= r_.target_pts) { exit = "target: +" + live_fmt::num(move) + " pts"; at_target = true; }
             else if (move <= -r_.stop_pts) exit = "stop: " + live_fmt::num(move) + " pts";
@@ -632,6 +655,9 @@ private:
     std::int64_t day_ = -1;
     std::uint32_t held_ = 0;
     std::int64_t entry_ns_ = 0, cooldown_until_ = 0, last_blocked_ns_ = 0;
+    double fut_entry_ = 0.0;                   ///< the near future's mid at the entry
+    double min_mid_ = 0.0, min_sq_ = 0.0;      ///< the future's last minute mid; sum of squared 1-minute moves
+    int min_n_ = 0;
     int trades_today_ = 0;
     int continued_ = 0;                        ///< times today a same-strike signal kept the position running
     bool halted_ = false;

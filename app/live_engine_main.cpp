@@ -61,6 +61,7 @@
 #include <app/live_direction.hpp>
 #include <app/live_real_orders.hpp>
 #include <app/live_tune.hpp>
+#include <app/vol_history.hpp>
 #include <core/affinity.hpp>
 #include <analytics/har_rv.hpp>
 #include <app/live_feed_reader.hpp>
@@ -128,6 +129,8 @@ namespace ft = altair::forecast_tracks;
 namespace da = altair::data_audit;
 namespace lv = altair::live;
 
+using namespace altair::app::vol_history;
+
 std::atomic<bool> g_stop{false};
 extern "C" void on_stop(int) { g_stop.store(true); }
 
@@ -139,60 +142,6 @@ extern "C" void on_stop(int) { g_stop.store(true); }
     if (s.size() != 5 || s[2] != ':') return -1;
     const int h = std::atoi(s.substr(0, 2).c_str()), m = std::atoi(s.substr(3, 2).c_str());
     return h >= 0 && h < 24 && m >= 0 && m < 60 ? h * 60 + m : -1;
-}
-
-/// 5-minute bars of a dataset partition, cleaned, before `today` (IST days).
-[[nodiscard]] std::vector<da::AuditBar> history_5m(const fs::path& dir, std::int64_t today) {
-    ft::TrackInfo info;
-    auto bars = ft::load_bars(dir, 5, info);
-    ft::clean_bars(bars, info);
-    bars.erase(std::remove_if(bars.begin(), bars.end(), [today](const da::AuditBar& b) { return da::audit_day(b.t) >= today; }),
-               bars.end());
-    return bars;
-}
-
-/// Per session day: realised variance (intraday + gap), and the gap's share.
-struct DayRv { std::int64_t day = 0; double rv = 0.0, gap2 = 0.0, close = 0.0; };
-
-[[nodiscard]] std::vector<DayRv> daily_rv(const std::vector<da::AuditBar>& bars) {
-    std::vector<DayRv> out;
-    std::size_t b = 0;
-    double prev = 0.0;
-    while (b < bars.size()) {
-        const std::int64_t d = da::audit_day(bars[b].t);
-        std::size_t e = b;
-        std::vector<double> closes;
-        while (e < bars.size() && da::audit_day(bars[e].t) == d) { closes.push_back(bars[e].c); ++e; }
-        if (closes.size() >= 60) {   // a near-full session
-            const double rv = altair::session_rv(closes, bars[b].o, prev);
-            const double g = prev > 0.0 ? std::log(bars[b].o / prev) : 0.0;
-            if (rv > 0.0) out.push_back({d, rv, g * g, closes.back()});
-        }
-        prev = closes.back();
-        b = e;
-    }
-    return out;
-}
-
-/// HAR's one-day-ahead sigma, the session's share of daily variance, and the
-/// last close, from 5-minute history.
-[[nodiscard]] lv::LiveVolInputs vol_inputs(const std::string& under, const std::vector<DayRv>& rv, std::string& note) {
-    lv::LiveVolInputs v;
-    v.under = under;
-    if (rv.size() < 60) { note += under + ": too little 5-minute history for HAR. "; return v; }
-    std::vector<double> r;
-    for (const auto& x : rv) r.push_back(x.rv);
-    const auto f = altair::har_forecast(r, r.size() - 1, 1);
-    if (!f) { note += under + ": HAR refused (" + std::string(altair::har_error_text(f.error())) + "). "; return v; }
-    v.sigma_day = std::sqrt(f->variance);
-    double intra = 0.0, total = 0.0;
-    for (std::size_t i = rv.size() > 250 ? rv.size() - 250 : 0; i < rv.size(); ++i) {
-        intra += rv[i].rv - rv[i].gap2;
-        total += rv[i].rv;
-    }
-    v.intraday_share = total > 0.0 ? intra / total : 0.75;
-    v.prev_close = rv.back().close;
-    return v;
 }
 
 /// Daily closes by IST day from a CSV partition (time,open,high,low,close,...).
@@ -268,26 +217,6 @@ bool write_atomic(const fs::path& path, const std::string& body) {
     return lv::live_replace_file(tmp.string(), path.string());
 }
 
-/// Where the engine's history comes from: --history, else the newest
-/// snapshot before `today`, else the FYERS store. Never dataset/: with no
-/// FYERS history the history-fed models get none and say why
-/// (docs/DATA_POLICY.md: no fallback to another source).
-struct HistorySource { fs::path dir; std::string what; bool fyers = false; };
-
-[[nodiscard]] HistorySource find_history(const fs::path& root, const fs::path& asked, std::int64_t today) {
-    std::error_code ec;
-    if (!asked.empty()) return {asked, "--history " + asked.string(), altair::app::is_fyers_folder(asked) || fs::exists(asked / "_snapshot.json", ec)};
-    std::string best;
-    for (const auto& e : fs::directory_iterator(root / "data/store/snapshots", ec)) {
-        const std::string n = e.path().filename().string();
-        const std::int64_t d = n.size() == 10 ? lv::parse_day(n) : 0;
-        if (d > 0 && d < today && fs::exists(e.path() / "_snapshot.json", ec) && n > best) best = n;
-    }
-    if (!best.empty()) return {root / "data/store/snapshots" / best, "snapshot " + best + " (FYERS)", true};
-    if (fs::exists(root / "data/store/fyers/spot", ec)) return {root / "data/store/fyers", "data/store/fyers (FYERS)", true};
-    return {root / "data/store/fyers", "no FYERS history (no snapshot, no data/store/fyers): run the nightly or ops/linux/fetch.py history", false};
-}
-
 /// Why the history cannot price today, or empty: more than one weekday (a
 /// holiday) between the newest session in it and today.
 [[nodiscard]] std::string stale_history(std::int64_t last_day, std::int64_t today, const std::set<std::int64_t>& holidays) {
@@ -298,16 +227,6 @@ struct HistorySource { fs::path dir; std::string what; bool fyers = false; };
         if (wd >= 1 && wd <= 5 && !holidays.contains(d)) ++missing;
     }
     return missing == 0 ? std::string() : "history ends " + lv::day_text(last_day) + ", " + std::to_string(missing) + " session(s) before today";
-}
-
-/// NSE trading holidays from config/nse_holidays.csv (date,name).
-[[nodiscard]] std::set<std::int64_t> read_holidays(const fs::path& path) {
-    std::set<std::int64_t> out;
-    std::ifstream in(path);
-    for (std::string line; std::getline(in, line);)
-        if (line.size() >= 10 && line[0] >= '0' && line[0] <= '9')
-            if (const std::int64_t d = lv::parse_day(line.substr(0, 10)); d > 0) out.insert(d);
-    return out;
 }
 
 void usage(const char* exe) {
