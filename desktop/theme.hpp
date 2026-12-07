@@ -18,6 +18,7 @@
 #include <QEvent>
 #include <QFont>
 #include <QPalette>
+#include <QPushButton>
 #include <QString>
 #include <QStringList>
 #include <QStyle>
@@ -72,7 +73,7 @@ QToolButton:hover { background:#21262D; color:#E6EDF3; }
 QToolButton:pressed, QToolButton:checked { background:#2D333B; color:#F0B765; }
 QToolButton:focus { border-color:#E3A34A; }
 
-QPushButton { color:#E6EDF3; background:#21262D; border:1px solid #363B42; border-radius:6px; padding:6px 14px; min-height:18px; }
+QPushButton { color:#E6EDF3; background:#1C2128; border:1px solid #373E47; border-radius:6px; padding:6px 14px; min-height:18px; font-weight:500; }
 QPushButton:hover { background:#292E36; border-color:#8B949E; }
 QPushButton:pressed { background:#1C2128; }
 QPushButton:focus { border-color:#E3A34A; }
@@ -128,7 +129,7 @@ QSlider::handle:horizontal { background:#E3A34A; width:14px; height:14px; margin
 
 QSplitter::handle { background:#21262D; }
 QSplitter::handle:hover { background:#E3A34A; }
-QStatusBar { background:#0D1117; color:#8B949E; border-top:1px solid #21262D; }
+QStatusBar { background:#0A0E13; color:#8B949E; border-top:1px solid #21262D; padding:0 6px; }
 QStatusBar::item { border:0; }
 QDockWidget { color:#E6EDF3; }
 QDockWidget::title { background:#161B22; padding:6px 10px; border-bottom:1px solid #30363D; }
@@ -181,6 +182,40 @@ QLabel[role="banner-warn"] { background:#2B2111; color:#F2DDB4; border:1px solid
 /* Logs and reports: ui::set_role(edit, "log"). */
 QPlainTextEdit[role="log"], QTextEdit[role="log"] { background:#0B0F14; color:#C9D1D9; border:1px solid #21262D;
     border-radius:8px; font-family:"Cascadia Mono","Consolas","JetBrains Mono",monospace; font-size:12px; padding:6px; }
+/* ---- App shell, UI v3 (2026-12-07) ----
+   Sidebar (workspace_navigation.hpp) | app bar: crumb + title left, global
+   controls right | screen tabs | page | news | status bar (state chips only).
+   Buttons, one hierarchy everywhere:
+     primary  amber fill   the one main action of an area (Run, Save, Start)
+     default  outlined     every other action
+     quiet    text only    toolbars, secondary links
+     danger   red fill     halts, kills, close-all
+     buy/sell blue/red     order tickets only                                 */
+QWidget#appHeader { background:#0D1117; border-bottom:1px solid #21262D; }
+QLabel#pageCrumb { color:#6E7681; font-size:10px; font-weight:700; letter-spacing:1px; }
+QLabel#pageTitle { color:#E6EDF3; font-size:18px; font-weight:700; }
+QPushButton#headerSearch { color:#8B949E; background:#11161D; border:1px solid #30363D; border-radius:7px;
+    padding:6px 12px; min-width:190px; text-align:left; }
+QPushButton#headerSearch:hover { color:#E6EDF3; border-color:#484F58; background:#161B22; }
+QWidget#appHeader QPushButton#simpleSwitch, QWidget#appHeader QPushButton#simpleSwitch:checked {
+    color:#C9D1D9; background:#161B22; border:1px solid #30363D; }
+QWidget#appHeader QPushButton#simpleSwitch:hover { color:#E6EDF3; border-color:#484F58; }
+QWidget#appHeader QToolButton { color:#C9D1D9; background:#161B22; border:1px solid #30363D; border-radius:6px;
+    padding:6px 12px; }
+QWidget#appHeader QToolButton:hover { color:#E6EDF3; border-color:#484F58; }
+QWidget#appHeader QToolButton::menu-indicator { image:none; width:0; }
+QWidget#appHeader QPushButton, QWidget#appHeader QToolButton { min-height:20px; }
+QTabBar#screenTabs { background:#0D1117; border-bottom:1px solid #21262D; padding-left:14px; }
+QTabBar#screenTabs::tab { color:#8B949E; background:transparent; border:0; border-bottom:2px solid transparent;
+    padding:8px 14px; margin:0 2px; font-weight:600; }
+QTabBar#screenTabs::tab:selected { color:#F0B765; border-bottom:2px solid #E3A34A; }
+QTabBar#screenTabs::tab:hover:!selected { color:#E6EDF3; }
+QWidget#atlasBackBar { background:#11161D; border-bottom:1px solid #21262D; }
+QWidget#atlasBackBar QPushButton { color:#F0B765; background:transparent; border:1px solid #30363D; border-radius:6px; padding:4px 10px; }
+QWidget#atlasBackBar QPushButton:hover { border-color:#E3A34A; }
+QStatusBar QLabel { padding:0 4px; }
+QStatusBar QLabel[role="chip"] { margin:3px 2px; }
+
 /* A thin vertical rule between groups in a strip. */
 QFrame[role="rule"] { background:#30363D; border:0; min-width:1px; max-width:1px; margin:4px 2px; }
 )QSS");
@@ -243,8 +278,28 @@ inline void set_style_sheet_if_changed(QWidget* w, const QString& css) {
     if (w != nullptr && w->styleSheet() != css) w->setStyleSheet(css);
 }
 
+/// The button hierarchy in one place (UI v3). A button no page gave a
+/// variant gets one from what it does, so every page follows the same rule
+/// without each page restyling itself: destructive -> danger, the main action
+/// of a panel (run, train, save, log in, install) -> primary, the rest stay
+/// outlined. Only the look changes; no button does anything different.
+[[nodiscard]] inline QString button_variant_for(const QString& raw) {
+    const QString t = raw.trimmed().remove(QLatin1Char('&'));
+    static const char* const danger[] = {"Cancel all", "Cancel selected", "Square off", "Close all",
+                                         "REQUEST HALT", "Delete", "■ Stop"};
+    static const char* const primary[] = {"Run", "Train", "Build", "Save", "Log in", "Fetch", "Install",
+                                          "Start SIM", "1 ·", "2 ·"};
+    for (const char* d : danger)
+        if (t.startsWith(QString::fromUtf8(d), Qt::CaseInsensitive)) return QStringLiteral("danger");
+    if (t.startsWith(QStringLiteral("Save as")) || t.startsWith(QStringLiteral("Save export"))) return {};
+    for (const char* p : primary)
+        if (t.startsWith(QString::fromUtf8(p))) return QStringLiteral("primary");
+    return {};
+}
+
 /// Pixel scrolling for every list and table: Qt's default jumps a whole row
 /// per wheel notch, which reads as stutter on a long watch or option chain.
+/// Also gives an unstyled button its variant (button_variant_for).
 class SmoothScrolling final : public QObject {
 public:
     using QObject::QObject;
@@ -254,6 +309,14 @@ protected:
             if (auto* v = qobject_cast<QAbstractItemView*>(o)) {
                 v->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
                 v->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+            } else if (auto* b = qobject_cast<QPushButton*>(o)) {
+                if (!b->property("variant").isValid() && b->styleSheet().isEmpty()) {
+                    const QString v = button_variant_for(b->text());
+                    // The style polished before this event; re-polish once
+                    // so the [variant] rule applies (no Polish event again).
+                    b->setProperty("variant", v.isEmpty() ? QStringLiteral("default") : v);
+                    if (!v.isEmpty()) repolish(b);
+                }
             }
         }
         return false;

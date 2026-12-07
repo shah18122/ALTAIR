@@ -90,6 +90,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDateTime>
+#include "simple_mode.hpp"
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -265,6 +266,7 @@ public:
             }
             nav_->select_page(index);
             sync_screen_tabs(index);
+            sync_header(index);
             if (changed && index == 1) rebuild_chart();
             refresh_workspace_controls();
             if (requested != index) statusBar()->showMessage(
@@ -272,6 +274,19 @@ public:
                     .arg(QString::fromUtf8(kNavigationPages[static_cast<std::size_t>(requested)].label),
                          QString::fromUtf8(kNavigationPages[static_cast<std::size_t>(index)].label)), 10000);
         }
+    }
+
+    /// The app bar names the screen on show (a tab shows its main screen) and
+    /// its sidebar group.
+    void sync_header(int index) {
+        if (header_title_ == nullptr) return;
+        const int screen = nav_screen_of(index) >= 0 ? nav_screen_of(index) : index;
+        const auto& page = kNavigationPages[static_cast<std::size_t>(screen)];
+        header_title_->setText(QString::fromUtf8(page.label));
+        header_crumb_->setText(QString::fromUtf8(kNavigationGroups[static_cast<std::size_t>(page.group)].label).toUpper());
+        // Never clipped by the controls beside it.
+        header_title_->setMinimumWidth(header_title_->sizeHint().width());
+        header_crumb_->setMinimumWidth(header_crumb_->sizeHint().width());
     }
 
     /// The tabs across the top of a main screen: the pages it is built from.
@@ -842,6 +857,8 @@ private:
     void build_nav() {
         nav_ = new WorkspaceNavigation(this);
         pages_ = new WorkspacePages;
+        // One gutter for every page, so content never touches the chrome.
+        pages_->setContentsMargins(12, 10, 12, 8);
         nav_->activate = [this](int index) { show_page(index); };
         auto* viewport = new QScrollArea;
         viewport->setObjectName(QStringLiteral("workspaceViewport"));
@@ -858,10 +875,7 @@ private:
         // Atlas (Backspace) and the model's ⓘ.
         atlas_bar_ = new QWidget;
         atlas_bar_->setObjectName(QStringLiteral("atlasBackBar"));
-        atlas_bar_->setStyleSheet(QStringLiteral(
-            "#atlasBackBar{background:#161B22;border-bottom:1px solid #21262D;}"
-            "#atlasBackBar QPushButton{color:#F0B765;background:#21262D;border:1px solid #30363D;border-radius:6px;padding:4px 10px;}"
-            "#atlasBackBar QPushButton:hover{border-color:#E3A34A;}"));
+
         auto* bar = new QHBoxLayout(atlas_bar_);
         bar->setContentsMargins(10, 4, 10, 4);
         auto* back = new QPushButton(QStringLiteral("\u2190  Scoreboard"), atlas_bar_);
@@ -895,23 +909,51 @@ private:
         mode_bar_->setObjectName(QStringLiteral("tradingModeBar"));
         mode_bar_->setFixedHeight(3);
         rv->addWidget(mode_bar_);
-        rv->addWidget(news_);
+        // The app bar (UI v3, 2026-12-07): where you are on the left, the
+        // app-wide controls on the right, in one fixed order on every page:
+        // Search, Simple/Advanced, Layout, Help | PAPER/LIVE. Nothing global
+        // lives inside a page or the status bar any more.
+        header_ = new QWidget(right);
+        header_->setObjectName(QStringLiteral("appHeader"));
+        auto* hh = new QHBoxLayout(header_);
+        hh->setContentsMargins(20, 8, 12, 8);
+        hh->setSpacing(8);
+        auto* titles = new QVBoxLayout;
+        titles->setContentsMargins(0, 0, 0, 0);
+        titles->setSpacing(0);
+        header_crumb_ = new QLabel(header_);
+        header_crumb_->setObjectName(QStringLiteral("pageCrumb"));
+        header_crumb_->setTextFormat(Qt::PlainText);
+        header_title_ = new QLabel(header_);
+        header_title_->setObjectName(QStringLiteral("pageTitle"));
+        header_title_->setTextFormat(Qt::PlainText);
+        titles->addWidget(header_crumb_);
+        titles->addWidget(header_title_);
+        hh->addLayout(titles);
+        hh->addStretch(1);
+        auto* find = new QPushButton(QStringLiteral("⌕  Search   Ctrl+K"), header_);
+        find->setObjectName(QStringLiteral("headerSearch"));
+        find->setToolTip(QStringLiteral("Pages, models and actions · Ctrl+K"));
+        find->setCursor(Qt::PointingHandCursor);
+        connect(find, &QPushButton::clicked, this, [this] { open_palette(); });
+        hh->addWidget(find);
+        hh->addWidget(simple_mode::button(header_));
+        header_actions_ = hh;
+        rv->addWidget(header_);
         rv->addWidget(atlas_bar_);
         screen_tabs_ = new QTabBar(right);
         screen_tabs_->setObjectName(QStringLiteral("screenTabs"));
         screen_tabs_->setDrawBase(false);
         screen_tabs_->setExpanding(false);
-        screen_tabs_->setStyleSheet(QStringLiteral(
-            "QTabBar#screenTabs{background:#0D1117;border-bottom:1px solid #21262D;}"
-            "QTabBar#screenTabs::tab{color:#8B949E;background:transparent;border:0;padding:7px 14px;margin:0 2px;}"
-            "QTabBar#screenTabs::tab:selected{color:#F0B765;border-bottom:2px solid #E3A34A;}"
-            "QTabBar#screenTabs::tab:hover:!selected{color:#E6EDF3;}"));
+
         screen_tabs_->hide();
         connect(screen_tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
             if (i >= 0) show_page(screen_tabs_->tabData(i).toInt());
         });
         rv->addWidget(screen_tabs_);
         rv->addWidget(viewport, 1);
+        // The news runs along the bottom, like a ticker, out of the way of the page.
+        rv->addWidget(news_);
 
         auto* split = new QWidget;
         auto* h = new QHBoxLayout(split);
@@ -1974,22 +2016,26 @@ private:
         // One width for PAPER, LIVE and HALTED: the status bar never jumps.
         mode_btn_->setMinimumWidth(mode_btn_->fontMetrics().horizontalAdvance(QStringLiteral("\u25A0 HALTED \u00B7 Resume\u2026")) + 40);
         connect(mode_btn_, &QPushButton::clicked, this, [this] { mode_clicked(); });
-        statusBar()->addPermanentWidget(mode_btn_);
         layout_btn_ = new QToolButton;
         layout_btn_->setObjectName(QStringLiteral("layoutMenu"));
-        layout_btn_->setText(QStringLiteral("▦ Layout"));
+        layout_btn_->setText(QStringLiteral("Layout"));
         layout_btn_->setToolTip(QStringLiteral("Morning, Trading, Review, or one you saved"));
         layout_btn_->setPopupMode(QToolButton::InstantPopup);
         auto* layouts = new QMenu(layout_btn_);
         connect(layouts, &QMenu::aboutToShow, this, [this, layouts] { fill_layout_menu(layouts); });
         layout_btn_->setMenu(layouts);
-        statusBar()->addPermanentWidget(layout_btn_);
+        header_actions_->addWidget(layout_btn_);
         auto* help = new QToolButton;
         help->setObjectName(QStringLiteral("pageHelp"));
-        help->setText(QStringLiteral("? Help"));
+        help->setText(QStringLiteral("Help"));
         help->setToolTip(QStringLiteral("What this page is and how it works"));
         connect(help, &QToolButton::clicked, this, [this] { show_page_help(); });
-        statusBar()->addPermanentWidget(help);
+        header_actions_->addWidget(help);
+        auto* sep = new QFrame(header_);
+        sep->setProperty("role", QStringLiteral("rule"));
+        sep->setFixedHeight(22);
+        header_actions_->addWidget(sep);
+        header_actions_->addWidget(mode_btn_);
         statusBar()->addPermanentWidget(who_);
         statusBar()->addPermanentWidget(phase_);
         statusBar()->addPermanentWidget(engine_clock_);
@@ -2174,6 +2220,10 @@ private:
     BrokerPage* broker_page_ = nullptr;
     QSettings* nav_settings_ = nullptr;
     QWidget* atlas_bar_ = nullptr;
+    QWidget* header_ = nullptr;          ///< the app bar (title left, global controls right)
+    QLabel* header_title_ = nullptr;
+    QLabel* header_crumb_ = nullptr;
+    QHBoxLayout* header_actions_ = nullptr;
     QTabBar* screen_tabs_ = nullptr;   // the pages a main screen is built from
     bool chain_shown_ = false;
     QLabel* atlas_title_ = nullptr;

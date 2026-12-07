@@ -157,11 +157,7 @@ public:
             label->setMaximumWidth(1320);
             v->addWidget(label);
         };
-        // The one switch for the whole app (desktop/simple_mode.hpp).
-        auto* sw = new QHBoxLayout;
-        sw->addWidget(simple_mode::button(body));
-        sw->addStretch();
-        v->addLayout(sw);
+        // The Simple/Advanced switch is in the app bar (main_window.hpp).
         card(QStringLiteral("RIGHT NOW"), now_, start_now_html(root_, QDateTime::currentSecsSinceEpoch()));
         v->addStretch();
         scroll->setWidget(body);

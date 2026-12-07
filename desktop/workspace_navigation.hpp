@@ -28,36 +28,41 @@ public:
         setAccessibleName(QStringLiteral("Workspace navigation"));
         // Same tokens as desktop/theme.hpp: the sidebar is the canvas with a
         // hairline edge, the selected page carries the one accent.
+        // UI v3 (2026-12-07): one surface darker than the page, section
+        // labels instead of glyph rows, the selected page marked by an accent
+        // bar on its left edge.
         setStyleSheet(QStringLiteral(
-            "#workspaceNavigation{background:#0D1117;color:#E6EDF3;border-right:1px solid #21262D;}"
-            "#navBrand{background:transparent;border:0;border-bottom:1px solid #21262D;padding:2px 2px 10px 2px;}"
-            "#navBrandTitle{color:#F0B765;font-size:18px;font-weight:800;letter-spacing:3px;}"
-            "#navBrandSub{color:#6E7681;font-size:10px;letter-spacing:1px;}"
-            "#navSearch{color:#8B949E;background:#161B22;border:1px solid #30363D;"
-            "border-radius:8px;padding:8px 10px;text-align:left;}"
-            "#navSearch:hover{background:#1C2128;border-color:#E3A34A;color:#E6EDF3;}"
-            "#navSearch:pressed{background:#11161D;}"
-            "#workspaceTree{background:#0D1117;color:#C9D1D9;border:0;font-size:12px;outline:0;}"
-            "#workspaceTree::item{height:30px;padding:1px 8px;border-radius:6px;margin:1px 2px;}"
-            "#workspaceTree::item:selected{background:#2A2418;color:#F0B765;}"
-            "#workspaceTree::item:hover:!selected{background:#161B22;color:#E6EDF3;}"
-            "#workspaceTree::branch{background:#0D1117;}"
-            "#workspaceNavigation QToolButton{color:#C9D1D9;background:#161B22;"
-            "border:1px solid #30363D;border-radius:8px;padding:9px 2px;font-size:15px;}"
-            "#workspaceNavigation QToolButton:hover{background:#1C2128;border-color:#E3A34A;}"
-            "#workspaceNavigation QToolButton:checked{color:#F0B765;background:#2A2418;border-color:#E3A34A;}"
+            "#workspaceNavigation{background:#0A0E13;color:#E6EDF3;border-right:1px solid #1C2128;}"
+            "#navBrand{background:transparent;border:0;padding:0 0 8px 0;}"
+            "#navBrandTitle{color:#F0B765;font-size:17px;font-weight:800;letter-spacing:4px;}"
+            "#navBrandSub{color:#6E7681;font-size:10px;letter-spacing:0.5px;}"
+            "#navSearch{color:#8B949E;background:#11161D;border:1px solid #262C34;"
+            "border-radius:7px;padding:7px 10px;text-align:left;}"
+            "#navSearch:hover{background:#161B22;border-color:#484F58;color:#E6EDF3;}"
+            "#navSearch:pressed{background:#0D1117;}"
+            "#workspaceTree{background:transparent;color:#C9D1D9;border:0;font-size:13px;outline:0;}"
+            "#workspaceTree::item{height:32px;padding:0 10px;border:0;border-left:3px solid transparent;"
+            "border-radius:0;margin:0;}"
+            "#workspaceTree::item:selected{background:#1A1F26;color:#F0B765;border-left:3px solid #E3A34A;}"
+            "#workspaceTree::item:hover:!selected{background:#11161D;color:#E6EDF3;}"
+            "#workspaceTree::branch{background:transparent;image:none;border:0;}"
+            "#workspaceNavigation QToolButton{color:#C9D1D9;background:transparent;"
+            "border:1px solid transparent;border-radius:8px;padding:9px 2px;font-size:15px;}"
+            "#workspaceNavigation QToolButton:hover{background:#161B22;border-color:#30363D;}"
+            "#workspaceNavigation QToolButton:checked{color:#F0B765;background:#1A1F26;border-color:#E3A34A;}"
             "#workspaceNavigation QToolButton::menu-indicator{image:none;width:0;}"
-            "#navFooter{border-top:1px solid #21262D;}"
-            "#navFooter QPushButton#simpleSwitch{padding:5px 8px;}"
+            "#navFooter{border-top:1px solid #1C2128;}"
+            "#navKeys{color:#6E7681;font-size:10px;}"
             "QPushButton#navCollapse, QPushButton#navExpand{color:#8B949E;background:transparent;border:1px solid transparent;"
             "border-radius:6px;font-size:13px;padding:4px;}"
             "QPushButton#navCollapse:hover, QPushButton#navExpand:hover{color:#F0B765;background:#161B22;border-color:#30363D;}"));
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(8, 10, 8, 8);
+        layout->setContentsMargins(0, 12, 0, 8);
+        layout->setSpacing(8);
         auto* brand = new QWidget(this);
         brand->setObjectName(QStringLiteral("navBrand"));
         auto* brand_layout = new QVBoxLayout(brand);
-        brand_layout->setContentsMargins(8, 6, 8, 6);
+        brand_layout->setContentsMargins(16, 2, 10, 2);
         // Full screen has no title bar: minimise and close live beside the name.
         auto* title_row = new QHBoxLayout;
         title_row->setContentsMargins(0, 0, 0, 0);
@@ -93,7 +98,10 @@ public:
         search_button_->setAccessibleName(QStringLiteral("Search workspaces"));
         search_button_->setToolTip(QStringLiteral(
             "Search pages and saved favourites · Ctrl+K"));
-        layout->addWidget(search_button_);
+        auto* search_row = new QHBoxLayout;
+        search_row->setContentsMargins(12, 0, 12, 4);
+        search_row->addWidget(search_button_);
+        layout->addLayout(search_row);
         // The old "31 workspaces · 7 groups" count line said nothing a
         // trader uses; the tree below is the summary.
         summary_ = new QLabel(this);
@@ -103,7 +111,8 @@ public:
         tree_->setObjectName(QStringLiteral("workspaceTree"));
         tree_->setAccessibleName(QStringLiteral("Workspaces grouped by function"));
         tree_->setHeaderHidden(true);
-        tree_->setIndentation(10);
+        tree_->setIndentation(0);
+        tree_->setRootIsDecorated(false);
         tree_->setAnimated(true);
         tree_->setUniformRowHeights(true);
         tree_->setExpandsOnDoubleClick(false);
@@ -137,12 +146,14 @@ public:
         }
         rail->addStretch();
         layout->addWidget(compact_, 1);
-        // One Simple / Advanced switch for the whole app, always one click away.
+        // Footer: the keys worth knowing. Simple / Advanced is in the app bar.
         footer_ = new QWidget(this);
         footer_->setObjectName(QStringLiteral("navFooter"));
         auto* foot = new QVBoxLayout(footer_);
-        foot->setContentsMargins(0, 8, 0, 0);
-        foot->addWidget(simple_mode::button(footer_));
+        foot->setContentsMargins(8, 8, 8, 2);
+        auto* keys = new QLabel(QStringLiteral("Ctrl+B sidebar · F11+F12 halt"), footer_);
+        keys->setObjectName(QStringLiteral("navKeys"));
+        foot->addWidget(keys);
         layout->addWidget(footer_);
         auto* toggle = new QShortcut(QKeySequence(QStringLiteral("Ctrl+B")), this);
         toggle->setContext(Qt::WindowShortcut);
@@ -323,7 +334,7 @@ private:
             const auto g = static_cast<std::size_t>(gi);
             const auto& group = kNavigationGroups[g];
             groups_[g] = new QTreeWidgetItem(tree_,
-                {QStringLiteral("%1   %2").arg(QString::fromUtf8(group.glyph), QString::fromUtf8(group.label).toUpper())});
+                {QStringLiteral("  ") + QString::fromUtf8(group.label).toUpper()});
             groups_[g]->setToolTip(0, QString::fromUtf8(group.label));
             QFont group_font = groups_[g]->font(0);
             group_font.setWeight(QFont::Bold);
@@ -337,12 +348,15 @@ private:
         for (const int index : kNavigationOrder) {
             const auto& page = kNavigationPages[static_cast<std::size_t>(index)];
             auto* item = new QTreeWidgetItem(groups_[static_cast<std::size_t>(page.group)],
-                {(state_.favourites.contains(nav_page_id(index)) ? QStringLiteral("★  ") : QString{}) +
+                {QStringLiteral("   ") + (state_.favourites.contains(nav_page_id(index)) ? QStringLiteral("★  ") : QString{}) +
                  QString::fromUtf8(page.label)});
             item->setData(0, Qt::UserRole, index);
             item->setToolTip(0, nav_page_id(index));
             pages_[static_cast<std::size_t>(index)] = item;
         }
+        // The Lab is collapsed: say how much is inside.
+        if (auto* lab = groups_[kLabGroup]; lab != nullptr && lab->childCount() > 0)
+            lab->setText(0, QStringLiteral("  LAB  \u00B7  %1 pages").arg(lab->childCount()));
         applying_ = false;
         select_page(state_.page);
     }
@@ -357,7 +371,7 @@ private:
         const bool expanded = state_.mode == NavigationMode::Expanded;
         setFixedWidth(expanded ? state_.expanded_width : 76);
         heading_->parentWidget()->setVisible(expanded);
-        search_button_->setVisible(expanded);
+        search_button_->setVisible(false);   // the app bar's Search (Ctrl+K) finds pages
         summary_->setVisible(expanded);
         tree_->setVisible(expanded);
         compact_->setVisible(!expanded);

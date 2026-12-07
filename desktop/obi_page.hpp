@@ -704,8 +704,9 @@ public:
         sell_->setObjectName(QStringLiteral("obiPunchSell"));
         buy_->setShortcut(QKeySequence(Qt::Key_F2));
         sell_->setShortcut(QKeySequence(Qt::Key_F3));
-        buy_->setStyleSheet(QStringLiteral("QPushButton{background:%1;color:white;font-weight:bold;padding:6px;}").arg(QString::fromLatin1(theme_token::kUp)));
-        sell_->setStyleSheet(QStringLiteral("QPushButton{background:%1;color:white;font-weight:bold;padding:6px;}").arg(QString::fromLatin1(theme_token::kDown)));
+        // The same Buy/Sell pair as every order ticket (theme.hpp variants).
+        set_variant(buy_, QStringLiteral("buy"));
+        set_variant(sell_, QStringLiteral("sell"));
         manual->addWidget(buy_, 1);
         manual->addWidget(sell_, 1);
         rv->addLayout(manual);
