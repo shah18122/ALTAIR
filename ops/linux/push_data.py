@@ -11,7 +11,8 @@ refuses any other folder, and refuses a clone whose origin is the public ALTAIR 
 
 WHAT GOES, for the one day: bars/<yyyy>/<day>.csv.gz, candles/<seg>/<inst>/<tf>/<day>.csv,
 iv/<INDEX>/<day>.csv, vol/<yyyy>/<day>.csv.gz, chain_iv/<yyyy>/<day>.csv.gz,
-chain_snap/<day>/<HHMM>.csv.gz, reports/<day>/ (decode, snapshot manifest, conflicts,
+chain_snap/<day>/<HHMM>.csv.gz, fyers_chain/<day>/<name>.csv.gz (altair_fyers_chain's
+FYERS option-chain history), reports/<day>/ (decode, snapshot manifest, conflicts,
 run.json, forecast_curriculum.txt, leak_check.csv, vol_forecast.txt, train_all/), logs/altair-<day>.log,
 recorded_days.csv (session_check.py: is each recorded day complete), the day's rows of the
 paper ledger (paper/<yyyy>/<day>_trades.csv, _decisions.csv, _fills.csv; every trade with
@@ -67,6 +68,12 @@ def _field(line: str, idx: int) -> str:
     return row[idx] if idx < len(row) else ""
 
 
+def fyers_chain_files(store: Path, day: str) -> list[tuple[Path, str]]:
+    """data/store/fyers_chain/<day>/*.csv -> fyers_chain/<day>/<name>.csv.gz in the data repo."""
+    d = store / "fyers_chain" / day
+    return [(f, f"fyers_chain/{day}/{f.name}.gz") for f in sorted(d.glob("*.csv"))] if d.is_dir() else []
+
+
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
 
@@ -120,6 +127,8 @@ def main() -> int:
     if snapdir.is_dir():
         for f in sorted(snapdir.glob("*.csv")):
             gz(f, f"chain_snap/{day}/{f.name}.gz")
+    for f, rel in fyers_chain_files(s, day):
+        gz(f, rel)
     if (ticks / "_decode.json").is_file():
         plain(ticks / "_decode.json", f"reports/{day}/decode.json")
     fy = s / "fyers"
