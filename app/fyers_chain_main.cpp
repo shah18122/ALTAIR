@@ -215,11 +215,18 @@ int main(int argc, char** argv) {
         const auto chunks = altair::fyers_history::chunk_requests("1", from, to);
         if (!chunks) { return Fetch::Failed; }
         for (const auto& chunk : *chunks) {
-            if (!first_request) { std::this_thread::sleep_for(std::chrono::milliseconds{350}); }   // 200 requests a minute
+            // FYERS Standard: 50 history requests a minute (HTTP 429 past it); Prime allows more.
+            if (!first_request) { std::this_thread::sleep_for(std::chrono::milliseconds{1300}); }
             first_request = false;
             const auto request = altair::fyers_history::uri(symbol, "1", chunk.from, chunk.to);
             if (!request) { return Fetch::Failed; }
-            const auto r = altair::https_get_auth("api-t1.fyers.in", *request, *authorization, std::chrono::seconds{30});
+            auto r = altair::https_get_auth("api-t1.fyers.in", *request, *authorization, std::chrono::seconds{30});
+            for (int retry = 0; r && r->status == 429 && retry < 3; ++retry) {
+                std::printf("  %s: FYERS rate limit (429); waiting 65 s\n", symbol.c_str());
+                std::fflush(stdout);
+                std::this_thread::sleep_for(std::chrono::seconds{65});
+                r = altair::https_get_auth("api-t1.fyers.in", *request, *authorization, std::chrono::seconds{30});
+            }
             if (!r) { return Fetch::Failed; }
             if (r->status == 401 || r->status == 403) { return Fetch::LoginExpired; }
             if (r->status != 200) {
