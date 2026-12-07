@@ -23,7 +23,7 @@ void check(bool ok, const char* what) {
 using namespace altair;
 using namespace altair::live;
 
-std::vector<LiveInstrument> universe(std::int64_t today, int near = 2, bool next_week = false) {
+std::vector<LiveInstrument> universe(std::int64_t today, int near = 2, bool next_week = false, int k_lo = 23000, int k_hi = 25000) {
     std::vector<LiveInstrument> u;
     const auto add = [&u](std::uint32_t tok, const std::string& sym, const char* under, LiveKind k, double strike,
                           std::int64_t lot, std::int64_t expiry) {
@@ -36,7 +36,7 @@ std::vector<LiveInstrument> universe(std::int64_t today, int near = 2, bool next
     add(kLiveVixToken, "INDIA VIX", "INDIAVIX", LiveKind::Index, 0, 1, 0);
     add(11, "NIFTY26OCTFUT", "NIFTY", LiveKind::Future, 0, 65, today + 20);
     std::uint32_t tok = 1000;
-    for (int k = 23000; k <= 25000; k += 50) {
+    for (int k = k_lo; k <= k_hi; k += 50) {
         add(++tok, "NIFTYW" + std::to_string(k) + "CE", "NIFTY", LiveKind::Call, k, 65, today + near);
         add(++tok, "NIFTYW" + std::to_string(k) + "PE", "NIFTY", LiveKind::Put, k, 65, today + near);
         if (next_week) {
@@ -60,9 +60,9 @@ struct Run {
 /// `restarted`: as an engine restarted mid-morning whose journal shows this
 /// model sold earlier today and is already flat (its legs bought back).
 Run session(double sigma_day, const LiveStraddleRules& rules = {}, std::vector<double> closes = {}, int near = 2,
-            bool next_week = false, bool restarted = false) {
+            bool next_week = false, bool restarted = false, int k_lo = 23000, int k_hi = 25000) {
     const std::int64_t today = parse_day("2026-10-01");
-    const auto u = universe(today, near, next_week);
+    const auto u = universe(today, near, next_week, k_lo, k_hi);
     LiveEngine e(u, [](const LiveInstrument&, bool, double qty, double px, std::int64_t) { return 0.0005 * qty * px; });
     LiveStraddleInputs in;
     in.vol = LiveVolInputs{"NIFTY", sigma_day, 0.75, 24000.0};
@@ -317,6 +317,43 @@ int main() {
         const Run again = session(0.004, R, {}, 2, false, true);
         check(again.sold_calls == 0 && again.sold_puts == 0 && again.all_findings.find("no second sale") != std::string::npos,
               "restarted after its legs were bought back today: it says so and never sells a second time");
+    }
+    // Sanity guards (18 Nov 2026: a "straddle" sold at a strike far from the index, off a stale spot).
+    {
+        // Only strikes 22000-22500 listed, the index at 24000: the nearest quoted strike is ~6 % away.
+        const Run far = session(0.004, {}, {}, 2, false, false, 22000, 22500);
+        check(far.sold_calls == 0 && far.sold_puts == 0 && far.all_findings.find("from the forward") != std::string::npos,
+              "the only quoted strikes are 6 % from the forward: nothing sold, and it says why");
+        LiveStraddleRules off;
+        off.max_atm_gap = 0.0;
+        off.max_forward_gap = 0.0;
+        const Run unguarded = session(0.004, off, {}, 2, false, false, 22000, 22500);
+        check(unguarded.sold_calls + unguarded.sold_puts > 0 || unguarded.all_findings.find("from the forward") == std::string::npos,
+              "with the guards off the same chain is not refused for distance");
+    }
+    {
+        // The index stops printing: a reading 2 minutes after its last tick refuses to sell.
+        const std::int64_t today = parse_day("2026-10-01");
+        const auto u = universe(today);
+        LiveEngine e(u, [](const LiveInstrument&, bool, double qty, double px, std::int64_t) { return 0.0005 * qty * px; });
+        LiveStraddleInputs in;
+        in.vol = LiveVolInputs{"NIFTY", 0.004, 0.75, 24000.0};
+        LiveStraddleModel m(in);
+        LiveSimSeeds seeds;
+        seeds.nifty = 24000; seeds.banknifty = 54000; seeds.vix = 13;
+        const std::int64_t open_ns = (today * 86400 + 9 * 3600 + 15 * 60 - 19800) * 1'000'000'000LL;
+        LiveSim sim(u, seeds, 11, open_ns);
+        sim.board([&](const LiveInstrument&, const LiveSimEvent& ev) { e.on_quote(ev.quote, open_ns); });
+        for (int i = 0; i < 30; ++i)
+            sim.step(1'000'000'000, [&](const LiveInstrument&, const LiveSimEvent& ev) {
+                e.on_quote(ev.quote, sim.now_ns());
+                if (ev.trade) e.on_trade(ev.price, ev.price.exchange_ts_ns);
+            });
+        const auto now = m.read(e, sim.now_ns());
+        const auto late = m.read(e, sim.now_ns() + 120'000'000'000LL);
+        check(now.why.find("stale") == std::string::npos, "a live index price passes the staleness guard");
+        check(!late.ok && late.why.find("index price is stale") != std::string::npos,
+              "no index print or quote for 2 minutes: no sale, and it says the price is stale");
     }
     std::printf("%s\n", failures ? "SOME CHECKS DID NOT PASS" : "all checks passed");
     return failures ? 1 : 0;

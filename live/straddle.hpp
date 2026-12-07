@@ -128,6 +128,14 @@ struct LiveStraddleRules {
     double max_gap_loss = 0.0;           ///< rupees lost a lot if the index gaps `gap_move` either way; 0 = off (logged either way)
     double gap_move = 0.04;              ///< the stress gap, a share of the forward (4 %)
     ExpiryDayRule expiry_day = ExpiryDayRule::Roll;
+    /// SANITY GUARDS (2026-12-07, after 18 Nov sold the NIFTY 23300 "straddle" -- a deep ITM call at
+    /// 1,901 and a 2.15 put -- with NIFTY near 25,100, off a stale index price on a broken feed):
+    /// no sale when the index has not printed or quoted for `max_spot_age_s`, when put-call parity's
+    /// forward is more than `max_forward_gap` from the index, or when the ATM strike is more than
+    /// `max_atm_gap` from that forward. 0 = that guard off.
+    double max_spot_age_s = 60.0;
+    double max_forward_gap = 0.015;
+    double max_atm_gap = 0.01;
     std::string blocked;                 ///< set by the engine: no sale today, for this reason (stale or non-FYERS history)
     /// A stop on each sold leg, as a share of its sale price: once either
     /// leg's ask is this much above what it was sold for, BOTH legs are bought
@@ -398,6 +406,15 @@ public:
         const LiveInstrument* idx = e.index_of(in_.vol.under);
         r.spot = idx ? e.mid(idx->token) : 0.0;
         if (!(r.spot > 0.0)) { r.why = "no " + in_.vol.under + " index price"; return r; }
+        if (in_.rules.max_spot_age_s > 0.0) {
+            const LiveState* is = e.state(idx->token);
+            const std::int64_t seen = is ? std::max(is->last_ns, is->quote_ns) : 0;
+            if (seen <= 0 || static_cast<double>(ns - seen) > in_.rules.max_spot_age_s * 1e9) {
+                r.why = "the " + in_.vol.under + " index price is stale (no print or quote for over "
+                      + live_fmt::num(in_.rules.max_spot_age_s, 0) + " s): no sale";
+                return r;
+            }
+        }
         if (!(in_.vol.sigma_day > 0.0)) { r.why = "no HAR forecast of today's realised vol"; return r; }
         const std::int64_t today = live_day_of(live_ist_minute_index(ns));
         const int minute = live_minute_of_day(live_ist_minute_index(ns));
@@ -448,9 +465,19 @@ public:
         const double k0 = at.c->strike;
         const double years_cal = d::years_to(ns, at.c->expiry_day);
         r.forward = k0 + (0.5 * (at.ca + at.cb) - 0.5 * (at.pa + at.pb)) * std::exp(d::kRate * years_cal);
+        if (in_.rules.max_forward_gap > 0.0 && std::fabs(r.forward / r.spot - 1.0) > in_.rules.max_forward_gap) {
+            r.why = "the chain's forward " + live_fmt::num(r.forward, 1) + " is more than " + live_fmt::num(100 * in_.rules.max_forward_gap, 1)
+                  + " % from the index " + live_fmt::num(r.spot, 1) + ": one of the two prices is wrong, no sale";
+            return r;
+        }
         Leg atm = at;
         (void)nearest(r.forward, atm);
         r.call = atm.c; r.put = atm.p; r.strike = atm.c->strike;
+        if (in_.rules.max_atm_gap > 0.0 && std::fabs(r.strike / r.forward - 1.0) > in_.rules.max_atm_gap) {
+            r.why = "the nearest strike quoted on both legs, " + live_fmt::num(r.strike, 0) + ", is more than "
+                  + live_fmt::num(100 * in_.rules.max_atm_gap, 1) + " % from the forward " + live_fmt::num(r.forward, 1) + ": no sale";
+            return r;
+        }
         r.bid = atm.cb + atm.pb;
         r.mid = 0.5 * (atm.ca + atm.cb + atm.pa + atm.pb);
         const double iv_mid_cal = d::straddle_iv(r.mid, r.forward, r.strike, years_cal);
