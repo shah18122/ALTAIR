@@ -52,3 +52,28 @@ What it says:
 | Brokerage | **Missing** (see 3). Set `[broker.fyers]` to the real plan. |
 | Timestamps | Live paper fills act on ticks in **receive** order, which is right: a fill can only use what has arrived. The recorder keeps the exchange time on prints (`exch_time`, flag `exch_time_is_recv` when FYERS sends none); books/quotes carry receive time. `research/signals/obi_study.py` grids on receive time, so no cross-symbol lookahead. Sorting several symbols by exchange time would be the lookahead. |
 | Paper vs tape fills | Not checked yet: needs the server's recorded tapes for the same days. |
+
+## Update 2026-12-07: 13 Nov to 4 Dec (server logs, read-only pull)
+
+The engine traded on only 5 days after 12 Nov; the recorder has no tapes for
+24-30 Nov or 2-7 Dec, and the feed had no ticks after 16 Nov (another thread
+is fixing that). The server still runs b42703d (18 Nov main).
+
+| Day | Round trips | Net Rs | What drove it |
+|---|---|---|---|
+| 13 Nov | 112-124 | +42,951 | Option sellers +43k (every straddle/strangle green), stat-arb EICHERMOT +15.9k; OBI quoter NIFTY/BNF -6.8k, OHL -5.6k, diffusion -1.4k |
+| 18 Nov | 6 | -10,965 | NIFTY "straddle" sold the **23300** strike with NIFTY near 25,100: a deep in-the-money call at 1,901 plus a 2.15 put. That is not an ATM straddle; the ATM pick used a stale or wrong spot (the feed broke on 16 Nov). |
+| 23 Nov | 1 | -39,488 | Pairs BANKNIFTY/NIFTY short BNF future closed on the **expiry roll** at 62,680 vs 61,400 entry. One leg only in the log. |
+| 1 Dec | 5 | +3,518 | OHL: two trailing-stop wins (+25.5k), three stops/square-off (-22k) |
+
+Read with the 4-12 Nov table: the dips are **specific failures, not a falling
+edge**. OBI on NYKAA (fixed by dropping NYKAA), a strike chosen off a broken
+feed, and a pairs roll booked as a loss. The no-stop option sellers stayed
+positive except on the bad-strike day.
+
+To fix (not done here, they touch live models):
+1. Straddle/strangle sellers: refuse to sell when the spot is stale (no tick
+   in N seconds) or when the chosen strike is more than ~1% from spot.
+2. Pairs BANKNIFTY/NIFTY: roll both legs together and book the roll as a
+   transfer, not a realised P&L, or check why only one leg was closed.
+3. Price brokerage in `config/charges.toml` (`[broker.fyers]`).
