@@ -25,5 +25,20 @@ thread sees. Results land in `data/verified/latency/probe-<day>.json`.
 
 | When | Kernel / tuning | Worst gap (any core) | Gaps >10 us / s | Gaps >100 us / s | Time lost |
 |---|---|---|---|---|---|
-| before | (filled from the server run) | | | | |
+| 2026-12-07 19:11 IST, before | 7.0.0-1014-aws, isolcpus/nohz_full/rcu_nocbs 2-7, C-state limit 2 us on 2-7 (core_qos), SMT on | 35.1 us (core 4); cores 6/7 under 8 us | 0 to 3.4 | 0 | 0.08-0.16 % |
 | after `--deep` | | | | | |
+
+Same run: timer wake-up p50 4.2 / p99 10.8 / max 62 us on core 2 (SCHED_FIFO 20).
+
+Notes from the server (2026-12-07):
+- The 2.1 M device interrupts on core 7 (the engine's) are the NVMe disk queue
+  `nvme0q2`: a kernel-managed IRQ whose cpu mask (2,3,6,7) has no housekeeping
+  core, so `isolcpus=managed_irq` cannot move it. Over 25 days of uptime that is
+  about one a second, and core 7 is the cleanest core in the spin test (7.3 us
+  worst), so it costs nothing measurable. The kernel option that would move it
+  (`isolcpus=io_queue`) is not in mainline yet (patch series still in review, 2026).
+- The ENA NIC has the PTP clock (`devlink ... enable_phc`, off). Chrony on the
+  NTP source already holds 0.8 us RMS, so the PHC is optional:
+  `sudo ops/linux/ptp_clock.sh --go --enable-phc` after hours with the recorder stopped.
+- `tune_host.sh --go` moves the boot layout from isolated 2-7 to 1-3,5-7
+  (housekeeping 0,4, matching config/latency.toml) at the next reboot.
