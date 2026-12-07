@@ -134,3 +134,25 @@ Items with no sensible use here are stated as such in the results (knot
 theory, category theory, group theory, hyperbolic and differential geometry).
 
 Seeds: 20261204. Code: `research/quant/`. Results: `research/quant/RESULTS.md`.
+
+## Addendum 2026-12-07: Hawkes process (Smit, "and hawkes process?")
+
+Written before the first Hawkes run. Same data, dev/holdout split and FYERS-only rule.
+(`models/hawkes.hpp` exists and feeds the forecast curriculum; it was never tested alone.)
+
+**Events.** A 5-minute bar is a "big move" when |r| > 4 x the median |r| of the
+same time-of-day slot over the previous 40 sessions (causal). Clock = trading
+minutes, overnight gaps removed. NIFTY and BANKNIFTY spot, 2018+.
+
+- **H1 (is it self-exciting?)** Exponential Hawkes, MLE by BFGS, fitted on dev
+  events. Compared with a constant-rate Poisson and a time-of-day Poisson on the
+  **holdout log-likelihood** of the events. Descriptive: reported, not traded.
+- **H2 (daily vol).** HAR + log Hawkes intensity at the close (params refit
+  every 21 sessions on data before), next-session variance, the Family A
+  procedure: QLIKE vs HAR, Diebold-Mariano, the Family A pass rule.
+- **H3 (next hour).** Variance of the next 12 bars, forecast at each bar from
+  10:15 to 14:25. Baseline: log-linear on the last 12 bars' RV, today's RV so
+  far and yesterday's RV. Candidate: baseline + log Hawkes intensity. Same
+  pass rule (DM on QLIKE with Newey-West 12 lags).
+
+Holm over the 4 forecasting tests (H2, H3 x 2 indices).
