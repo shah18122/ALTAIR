@@ -131,9 +131,9 @@ public:
     explicit StartPage(QString root, QWidget* parent = nullptr) : QWidget(parent), root_(std::move(root)) {
         setObjectName(QStringLiteral("startPage"));
         setAttribute(Qt::WA_StyledBackground, true);
-        setStyleSheet(QStringLiteral("#startPage{background:#0D1117;} #startPage QLabel{color:#E6EDF3;} "
-                                     "QLabel#sectionKicker{color:#E3A34A;font-weight:700;letter-spacing:1px;} "
-                                     "QLabel#startCard{background:#161B22;border:1px solid #30363D;border-radius:10px;padding:16px;}"));
+        setStyleSheet(QStringLiteral("#startPage{background:#0B1220;} #startPage QLabel{color:#E8EEFA;} "
+                                     "QLabel#sectionKicker{color:#2DD4BF;font-weight:700;letter-spacing:1px;} "
+                                     "QLabel#startCard{background:#121C30;border:1px solid #24324F;border-radius:10px;padding:16px;}"));
         auto* outer = new QVBoxLayout(this);
         outer->setContentsMargins(0, 0, 0, 0);
         auto* scroll = new QScrollArea(this);
@@ -141,7 +141,7 @@ public:
         scroll->setFrameShape(QFrame::NoFrame);
         auto* body = new QWidget(scroll);
         body->setObjectName(QStringLiteral("startBody"));
-        body->setStyleSheet(QStringLiteral("#startBody{background:#0D1117;}"));
+        body->setStyleSheet(QStringLiteral("#startBody{background:#0B1220;}"));
         auto* v = new QVBoxLayout(body);
         v->setContentsMargins(28, 22, 28, 22);
         v->setSpacing(14);

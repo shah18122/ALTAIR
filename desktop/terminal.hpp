@@ -244,39 +244,39 @@ private:
 /// being impressed. Scoped to this page by object name so it cannot leak into
 /// the analysis pages, which are documents and read better light.
 inline const char* kTerminalStyle = R"(
-QWidget#AltairTerminal { background:#0D1117; color:#E6EDF3; }
+QWidget#AltairTerminal { background:#0B1220; color:#E8EEFA; }
 QWidget#AltairTerminal QTableWidget, QWidget#AltairTerminal QTableView {
-    background:#0D1117; alternate-background-color:#11161D; color:#E6EDF3;
-    gridline-color:#1C2128; selection-background-color:#493D2C;
-    selection-color:#FFFFFF; border:1px solid #21262D; border-radius:6px;
+    background:#0B1220; alternate-background-color:#0F1829; color:#E8EEFA;
+    gridline-color:#16223A; selection-background-color:#134E4A;
+    selection-color:#FFFFFF; border:1px solid #1A2742; border-radius:6px;
     font-family:"Cascadia Mono",Consolas,"JetBrains Mono",monospace;
 }
 QWidget#AltairTerminal QHeaderView::section {
-    background:#161B22; color:#8B949E; border:0; border-bottom:1px solid #30363D;
-    border-right:1px solid #21262D; padding:4px 6px; font-weight:600;
+    background:#121C30; color:#8C9AB8; border:0; border-bottom:1px solid #24324F;
+    border-right:1px solid #1A2742; padding:4px 6px; font-weight:600;
 }
-QWidget#AltairTerminal QTabWidget::pane { border:1px solid #21262D; border-radius:6px; }
+QWidget#AltairTerminal QTabWidget::pane { border:1px solid #1A2742; border-radius:6px; }
 QWidget#AltairTerminal QTabBar::tab {
-    background:transparent; color:#8B949E; padding:6px 14px; border:0;
+    background:transparent; color:#8C9AB8; padding:6px 14px; border:0;
     border-bottom:2px solid transparent;
 }
-QWidget#AltairTerminal QTabBar::tab:hover { color:#E6EDF3; }
+QWidget#AltairTerminal QTabBar::tab:hover { color:#E8EEFA; }
 QWidget#AltairTerminal QTabBar::tab:selected {
-    color:#F0B765; border-bottom:2px solid #E3A34A;
+    color:#5EEAD4; border-bottom:2px solid #2DD4BF;
 }
 QWidget#AltairTerminal QComboBox, QWidget#AltairTerminal QSpinBox,
 QWidget#AltairTerminal QLineEdit, QWidget#AltairTerminal QPlainTextEdit {
     padding:3px 6px;
 }
-QWidget#AltairTerminal QSplitter::handle { background:#21262D; }
-QWidget#AltairTerminal QSplitter::handle:hover { background:#E3A34A; }
-QWidget#AltairTerminal QGroupBox { color:#8B949E; }
-QWidget#AltairTerminal QGroupBox::title { color:#E3A34A; }
-QWidget#strip { background:#0B0F14; border-bottom:1px solid #21262D; }
+QWidget#AltairTerminal QSplitter::handle { background:#1A2742; }
+QWidget#AltairTerminal QSplitter::handle:hover { background:#2DD4BF; }
+QWidget#AltairTerminal QGroupBox { color:#8C9AB8; }
+QWidget#AltairTerminal QGroupBox::title { color:#2DD4BF; }
+QWidget#strip { background:#080E1A; border-bottom:1px solid #1A2742; }
 QWidget#strip QPushButton { padding:5px 12px; }
-QWidget#accountSurface { background:#0D1117; }
-QLabel#sectionKicker { color:#E3A34A;font-weight:700;letter-spacing:1px; }
-QLabel#accountCaveat { color:#8B949E; }
+QWidget#accountSurface { background:#0B1220; }
+QLabel#sectionKicker { color:#2DD4BF;font-weight:700;letter-spacing:1px; }
+QLabel#accountCaveat { color:#8C9AB8; }
 )";
 
 class TerminalPage final : public QWidget {
@@ -347,7 +347,7 @@ public:
         movers_->setObjectName(QStringLiteral("moversStrip"));
         movers_->setTextFormat(Qt::RichText);
         movers_->setToolTip(QStringLiteral("Top gainers and losers of the streamed stocks, every 2 s. Click for the top ten."));
-        movers_->setText(QStringLiteral("<span style='color:#6E7681'>movers: waiting for prices</span>"));
+        movers_->setText(QStringLiteral("<span style='color:#64739A'>movers: waiting for prices</span>"));
         // Movers and the toast take what is left and are cut off first.
         movers_->setMinimumWidth(1);
         h->addWidget(movers_);

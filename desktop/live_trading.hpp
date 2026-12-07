@@ -590,7 +590,7 @@ public:
     void refresh(const LiveTradingView& v) {
         QString s;
         if (!v.present) {
-            s = QStringLiteral("<span style='color:#8B949E'>The order router has not run yet. Switch LIVE on in the Terminal to start it.</span>");
+            s = QStringLiteral("<span style='color:#8C9AB8'>The order router has not run yet. Switch LIVE on in the Terminal to start it.</span>");
         } else {
             const QString run = v.running ? QStringLiteral("<span style='color:#7EE787'>router running</span>")
                                           : QStringLiteral("<span style='color:#FF7B72'>router NOT running</span>");
@@ -622,7 +622,7 @@ public:
             paper_ui::cell(table_, i, 4, o.type);
             paper_ui::cell(table_, i, 5, o.limit_paise > 0 ? rupees_text(o.limit_paise) : QStringLiteral("—"), true);
             paper_ui::cell(table_, i, 6, o.status, false, o.status == QLatin1String("REFUSED") || o.status == QLatin1String("DRY RUN")
-                                                             ? QColor(QStringLiteral("#8B949E")) : fg);
+                                                             ? QColor(QStringLiteral("#8C9AB8")) : fg);
             paper_ui::cell(table_, i, 7, QString::number(o.filled), true);
             paper_ui::cell(table_, i, 8, o.avg_paise > 0 ? rupees_text(o.avg_paise) : QStringLiteral("—"), true);
             paper_ui::cell(table_, i, 9, o.id);

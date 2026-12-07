@@ -288,7 +288,7 @@ public:
         const bool fyers = can_trade(QStringLiteral("FYERS"));
         verdict->setText(
             QStringLiteral("<b>Broker — FYERS (%1)</b>"
-                           "  <span style='color:#8B949E'>(XTS withdrawn; read-only UI)</span>")
+                           "  <span style='color:#8C9AB8'>(XTS withdrawn; read-only UI)</span>")
                 .arg(fyers ? QStringLiteral("ready") : QStringLiteral("not ready")));
         verdict->setStyleSheet(
             QStringLiteral("color:%1;padding:6px;")
@@ -357,7 +357,7 @@ public:
         v->setSpacing(10);
         auto* title = new QLabel(
             QStringLiteral("<span style='font-size:18px;font-weight:700'>Models</span>"
-                           "<br><span style='color:#8B949E'>What each model has, what "
+                           "<br><span style='color:#8C9AB8'>What each model has, what "
                            "is missing, and what it says when fitted on the data "
                            "that is here.</span>"),
             this);
@@ -383,11 +383,11 @@ public:
             auto* card = new QLabel(
                 QStringLiteral("<span style='font-size:20px;font-weight:700;"
                                "color:%1'>%2</span><br>"
-                               "<span style='color:#8B949E'>%3</span>")
+                               "<span style='color:#8C9AB8'>%3</span>")
                     .arg(model_state_colour(s).name()).arg(n).arg(label),
                 this);
             card->setStyleSheet(QStringLiteral(
-                "background:#161B22;border:1px solid #30363D;"
+                "background:#121C30;border:1px solid #24324F;"
                 "border-radius:10px;padding:10px 14px;"));
             kpis->addWidget(card, 1);
         };
@@ -463,7 +463,7 @@ public:
         atlas_card_->setWordWrap(true);
         atlas_card_->setTextFormat(Qt::RichText);
         atlas_card_->setStyleSheet(QStringLiteral(
-            "background:#161B22;border:1px solid #30363D;"
+            "background:#121C30;border:1px solid #24324F;"
             "border-radius:10px;padding:10px 14px;"));
         atlas_row->addWidget(atlas_card_, 1);
         auto* open_atlas = new QPushButton(QStringLiteral("Open in Model Atlas"), atlas_box_);
@@ -539,13 +539,13 @@ public:
             ? QStringLiteral("walk-forward available: press \u201cTrain selected model\u201d")
             : QStringLiteral("no out-of-sample evaluator wired");
         atlas_card_->setText(QStringLiteral(
-            "<b>%1</b> <span style='color:#8B949E'>\u00b7 %2 \u00b7 %3</span><br>"
-            "<span style='color:#8B949E'>%4</span>"
+            "<b>%1</b> <span style='color:#8C9AB8'>\u00b7 %2 \u00b7 %3</span><br>"
+            "<span style='color:#8C9AB8'>%4</span>"
             "<table cellspacing='0' cellpadding='3' style='margin-top:6px'>"
-            "<tr><td style='color:#8B949E'>Implementation</td><td>%5</td></tr>"
-            "<tr><td style='color:#8B949E'>Training</td><td>%6</td></tr>"
-            "<tr><td style='color:#8B949E'>Evaluation</td><td>%7</td></tr>"
-            "<tr><td style='color:#8B949E'>Live</td><td>not approved \u2014 live "
+            "<tr><td style='color:#8C9AB8'>Implementation</td><td>%5</td></tr>"
+            "<tr><td style='color:#8C9AB8'>Training</td><td>%6</td></tr>"
+            "<tr><td style='color:#8C9AB8'>Evaluation</td><td>%7</td></tr>"
+            "<tr><td style='color:#8C9AB8'>Live</td><td>not approved \u2014 live "
             "order dispatch is disabled by design</td></tr></table>")
             .arg(QString::fromUtf8(row->model).toHtmlEscaped(),
                  QString::fromUtf8(row->family).toHtmlEscaped(), id.toHtmlEscaped(),

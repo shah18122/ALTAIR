@@ -189,7 +189,7 @@ template <class Keep>
     return QStringLiteral("<table border='1' cellspacing='0' cellpadding='3'><tr><th>Forecast track</th><th>Calls</th>"
                           "<th>Direction</th><th>Last</th><th>Mean forecast</th><th>Next</th><th>Scored</th></tr>%1</table>")
                .arg(h)
-           + QStringLiteral("<p style='color:#8B949E'>Last, mean forecast and next are prices of the track's series; "
+           + QStringLiteral("<p style='color:#8C9AB8'>Last, mean forecast and next are prices of the track's series; "
                             "a VIX row is the volatility forecast. From data/verified/forecast_log/.</p>");
 }
 

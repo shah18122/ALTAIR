@@ -129,7 +129,7 @@ using trade_reason_detail::stamp;
             net += cell(head, r, "net_bp").toDouble();
             const QString colour = result == QLatin1String("RIGHT") ? QStringLiteral("#3FB950")
                                    : result == QLatin1String("WRONG") ? QStringLiteral("#F85149")
-                                                                       : QStringLiteral("#8B949E");
+                                                                       : QStringLiteral("#8C9AB8");
             body += QStringLiteral("<tr><td>%1</td><td>%2</td><td align='right'>%3</td><td align='right'>%4</td>"
                                    "<td align='right'>%5</td><td>%6</td><td>%7</td><td style='color:%8'><b>%9</b></td>"
                                    "<td align='right'>%10</td></tr>")

@@ -141,8 +141,8 @@ namespace gets_cell {
 
 inline const QColor kUp{QStringLiteral("#3FB950")};
 inline const QColor kDown{QStringLiteral("#F85149")};
-inline const QColor kMuted{QStringLiteral("#8B949E")};
-inline const QColor kWarn{QStringLiteral("#E3A34A")};
+inline const QColor kMuted{QStringLiteral("#8C9AB8")};
+inline const QColor kWarn{QStringLiteral("#2DD4BF")};
 
 [[nodiscard]] inline GetsCell text(const QString& t, const QString& tip = {}) {
     GetsCell c;
