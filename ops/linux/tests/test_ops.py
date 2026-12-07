@@ -60,6 +60,19 @@ class Push(unittest.TestCase):
         self.assertTrue(push_data.CONTENT_FENCE.search('"access_token": "abcdefghijklmnop"'))
         self.assertFalse(push_data.CONTENT_FENCE.search("ltp,bid,ask"))
 
+    def test_fyers_chain_layout(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d)
+            self.assertEqual(push_data.fyers_chain_files(store, "2026-12-07"), [])
+            day = store / "fyers_chain" / "2026-12-07"
+            day.mkdir(parents=True)
+            for n in ("NIFTY.csv", "BANKNIFTY_1m.csv", "notes.txt"):
+                (day / n).write_text("x\n")
+            (store / "fyers_chain" / "2026-12-06").mkdir()
+            (store / "fyers_chain" / "2026-12-06" / "NIFTY.csv").write_text("x\n")
+            got = [rel for _, rel in push_data.fyers_chain_files(store, "2026-12-07")]
+            self.assertEqual(got, ["fyers_chain/2026-12-07/BANKNIFTY_1m.csv.gz", "fyers_chain/2026-12-07/NIFTY.csv.gz"])
+
 
 class SessionCheck(unittest.TestCase):
     """A synthetic clean day is COMPLETE; a gap in the future or the chain is not."""
