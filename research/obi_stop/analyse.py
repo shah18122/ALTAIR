@@ -145,7 +145,7 @@ def main():
         best = max(range(N), key=lambda s: stat[s][0])
         se = boot_se(cols[best])
         near = [s for s in range(N) if stat[s][0] >= stat[best][0] - se and trades.get(s)]
-        pick = min(near, key=lambda s: min(trades[s])) if near else best
+        pick = max(near, key=lambda s: min(trades[s])) if near else best
         why = (f"No stop beats today's on the pre-registered tests (PBO {pb:.2f}). Rule 3: of the stops within one bootstrap SE "
                f"(Rs {se:,.0f}) of the best net ({LABELS[best]}), the one with the smallest worst trade is {LABELS[pick]}.")
     d = dsr(cols[pick], srs)
