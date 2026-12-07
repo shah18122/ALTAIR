@@ -69,6 +69,21 @@ namespace start_detail {
                                                  : QStringLiteral("<b>Prices: live from %1</b> (%2)").arg(src.toHtmlEscaped(),
                                                        feed.value(QStringLiteral("state")).toString().toHtmlEscaped()));
     }
+    // Same-day ops alerts (ops/linux/ops_alerts.py): a dead feed or a failed data push, in red
+    // at the top until the condition clears, so neither can go unnoticed for weeks again.
+    {
+        const QJsonObject alerts = read_json(root + QStringLiteral("/data/live/ops_alerts.json"))
+                                       .value(QStringLiteral("alerts")).toObject();
+        QStringList shown;
+        for (auto it = alerts.begin(); it != alerts.end(); ++it) {
+            const QJsonObject a = it.value().toObject();
+            shown << dot("#F07A6A", QStringLiteral("<b>ALERT %1</b> since %2: %3")
+                                        .arg(it.key().toUpper().toHtmlEscaped(),
+                                             a.value(QStringLiteral("since")).toString().toHtmlEscaped(),
+                                             a.value(QStringLiteral("text")).toString().toHtmlEscaped()));
+        }
+        lines = shown + lines;
+    }
     const LiveTradingArm arm = read_live_arm(root + QStringLiteral("/data/live_trading.json"), now_unix);
     // Fail-safe, as everywhere: a halt file that cannot be read counts as a halt.
     const bool halted = read_kill_request(root + QStringLiteral("/data/kill_request.json")).halted();

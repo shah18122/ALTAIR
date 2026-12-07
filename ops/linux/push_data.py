@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 from altair_ops import ROOT, log
+from ops_alerts import clear_alert, raise_alert
 
 NAME_FENCE = re.compile(r"(?i)session|secret|token|credential|\.env|api_key|password")
 CONTENT_FENCE = re.compile(r'(?i)"?(access_token|refresh_token|client_secret|secret_key)"?\s*[:=]\s*"?[A-Za-z0-9._-]{12,}')
@@ -193,16 +194,34 @@ def main() -> int:
         print(f"DRY RUN: {len(copied)} file(s) copied into {repo}, nothing committed")
         return 0
     git(repo, "add", "--", *copied)
-    if git(repo, "diff", "--cached", "--quiet").returncode == 0:
+    if git(repo, "diff", "--cached", "--quiet").returncode != 0:
+        git(repo, "commit", "-q", "-m", f"data {day}")
+    git(repo, "fetch", "-q", "origin")
+    ahead = git(repo, "rev-list", "--count", "@{u}..HEAD").stdout.strip()
+    if ahead in ("", "0"):
         log("push", "INFO", f"data {day} already pushed: nothing new")
+        clear_alert("push")
         return 0
-    git(repo, "commit", "-q", "-m", f"data {day}")
+    last = ""
     for wait in (0, 2, 4, 8, 16):
         time.sleep(wait)
-        if git(repo, "push", "-q", "origin", "HEAD").returncode == 0:
-            log("push", "INFO", f"pushed {len(copied)} file(s) for {day} to {origin}")
+        r = git(repo, "push", "-q", "origin", "HEAD")
+        if r.returncode == 0:
+            log("push", "INFO", f"pushed {len(copied)} file(s) for {day} ({ahead} commit(s)) to {origin}")
+            clear_alert("push")
             return 0
-    log("push", "ERROR", f"push for {day} failed after 5 tries (committed locally; tomorrow's push carries it)")
+        last = (r.stderr or "").strip().splitlines()[-1:] or [""]
+        last = last[0]
+        # Someone else (a research PR merged on GitHub) moved the data repo: put the
+        # server's commits on top of it. Only data files are ever committed here, so
+        # a rebase onto new research/ or merged/ files does not conflict.
+        if "rejected" in (r.stderr or "") or "fetch first" in (r.stderr or "") or "non-fast-forward" in (r.stderr or ""):
+            rb = git(repo, "pull", "-q", "--rebase")
+            if rb.returncode != 0:
+                git(repo, "rebase", "--abort")
+                last = "rebase onto the remote failed: " + (rb.stderr or "").strip()[-200:]
+    log("push", "ERROR", f"push for {day} failed after 5 tries: {last} (committed locally; the next push carries it)")
+    raise_alert("push", f"altair-data push for {day} failed: {last[:200]}")
     return 4
 
 

@@ -43,9 +43,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <map>
+#include <tuple>
 #include <limits>
 #include <fstream>
 #include <sstream>
@@ -1134,6 +1137,45 @@ int run_fyers(const FySession& session, const std::vector<altair::live::LiveInst
 
 }  // namespace
 
+/// Keep at most `cap` instruments, most useful first: the indices, NIFTY/BANKNIFTY
+/// futures (nearest first), their options (nearest expiry, then nearest ATM),
+/// then everything else in its original order. FYERS refuses the whole
+/// subscription past the account's symbol limit, so a cut universe is the only
+/// one that streams.
+void cap_universe(std::vector<altair::live::LiveInstrument>& v, std::size_t cap, double nifty, double bnf) {
+    using altair::live::LiveKind;
+    const auto spot = [&](const std::string& u) { return u == "NIFTY" ? nifty : u == "BANKNIFTY" ? bnf : 0.0; };
+    const auto is_index_under = [](const std::string& u) { return u == "NIFTY" || u == "BANKNIFTY"; };
+    std::vector<std::size_t> idx(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) idx[i] = i;
+    // The nearest option expiry of each index: its strikes share one tier, by distance from ATM,
+    // so NIFTY's weekly and BANKNIFTY's monthly both get their ATM strikes.
+    std::map<std::string, std::int64_t> nearest;
+    for (const auto& x : v)
+        if ((x.kind == LiveKind::Call || x.kind == LiveKind::Put) && is_index_under(x.underlying) && x.expiry_day > 0) {
+            auto it = nearest.find(x.underlying);
+            if (it == nearest.end() || x.expiry_day < it->second) nearest[x.underlying] = x.expiry_day;
+        }
+    const auto rank = [&](const altair::live::LiveInstrument& x) -> std::tuple<int, std::int64_t, double> {
+        if (x.kind == LiveKind::Index) return {0, 0, 0.0};
+        if (x.kind == LiveKind::Future && is_index_under(x.underlying)) return {1, x.expiry_day, 0.0};
+        if ((x.kind == LiveKind::Call || x.kind == LiveKind::Put) && is_index_under(x.underlying)) {
+            const double s = spot(x.underlying);
+            const double away = s > 0.0 ? std::abs(x.strike - s) / s : 1.0;
+            if (x.expiry_day == nearest[x.underlying]) return {2, 0, away};
+            return {3, x.expiry_day, away};
+        }
+        return {4, 0, 0.0};
+    };
+    std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return rank(v[a]) < rank(v[b]); });
+    if (idx.size() > cap) idx.resize(cap);
+    std::sort(idx.begin(), idx.end());
+    std::vector<altair::live::LiveInstrument> out;
+    out.reserve(idx.size());
+    for (const auto i : idx) out.push_back(std::move(v[i]));
+    v = std::move(out);
+}
+
 int main(int argc, char** argv) {
     std::string mode, sym, iv;
     unsigned short port = 7421;
@@ -1142,6 +1184,11 @@ int main(int argc, char** argv) {
     std::size_t tail = 0;
     bool fyers = false, sim = false, live_auto = false, stocks = true;
     int until_min = 15 * 60 + 35, from_min = 9 * 60 + 15, strikes = 20, depth_strikes = 5, expiries = 1;
+    // FYERS refuses a whole subscription past the account's symbol limit (Standard: 100,
+    // Prime: 5000; error 51001) and then sends no ticks at all. --max-symbols, else
+    // ALTAIR_FYERS_SYMBOL_LIMIT, else 100: the universe is cut to the most useful ones.
+    std::size_t max_symbols = 100;
+    if (const char* e = std::getenv("ALTAIR_FYERS_SYMBOL_LIMIT"); e && std::atoi(e) > 0) max_symbols = static_cast<std::size_t>(std::atoi(e));
     bool monthly = false;
     double speed = 1.0, atm_nifty = 0.0, atm_banknifty = 0.0;
     std::uint64_t seed = 20261001;
@@ -1217,6 +1264,9 @@ int main(int argc, char** argv) {
             master_arg = argv[++i];
         } else if (a == "--no-stocks") {
             stocks = false;
+        } else if (a == "--max-symbols" && i + 1 < argc) {
+            const int v = std::atoi(argv[++i]);
+            if (v > 0) max_symbols = static_cast<std::size_t>(v);
         } else if (a == "--depth50" && i + 1 < argc) {
             const std::string v = argv[++i];
             g_depth50 = v == "off" ? 0 : static_cast<std::size_t>(std::strtoul(v.c_str(), nullptr, 10));
@@ -1360,6 +1410,13 @@ int main(int argc, char** argv) {
         // The market watch's added scrips (data/live/watchlist.csv).
         std::vector<std::uint32_t> watched = altair::live::read_watchlist(watch_path);
         altair::live::add_watchlist(uni.instruments, rows, watched, uni.notes, &cash_names);
+        if (uni.instruments.size() > max_symbols) {
+            const std::size_t before = uni.instruments.size();
+            cap_universe(uni.instruments, max_symbols, nifty, bnf);
+            std::printf("FYERS symbol limit %zu: universe cut from %zu to %zu (indices, index futures, then options nearest\n"
+                        "  expiry and ATM first). FYERS Prime allows 5000: set ALTAIR_FYERS_SYMBOL_LIMIT=5000.\n",
+                        max_symbols, before, uni.instruments.size());
+        }
         for (const auto& n : uni.notes) { std::printf("  note: %s\n", n.c_str()); }
         std::size_t depth_n = 0;
         for (const auto& i : uni.instruments) { depth_n += i.depth ? 1 : 0; }
@@ -1432,6 +1489,11 @@ int main(int argc, char** argv) {
             const std::size_t before = known.size();
             std::vector<std::string> notes;
             altair::live::add_watchlist(known, rows, wanted, notes, &cash_names);
+            if (known.size() > std::max(before, max_symbols)) {
+                std::printf("  FYERS symbol limit %zu: %zu new scrip(s) not streamed\n", max_symbols,
+                            known.size() - std::max(before, max_symbols));
+                known.resize(std::max(before, max_symbols));
+            }
             for (const auto& n : notes) { std::printf("  note: %s\n", n.c_str()); }
             std::vector<altair::live::LiveInstrument> added(known.begin() + static_cast<std::ptrdiff_t>(before), known.end());
             if (!added.empty()) {
