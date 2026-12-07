@@ -48,8 +48,8 @@ inline constexpr const char* kShellTitle = "ALTAIR : GAUTAM GLOBAL LLP : SMIT SH
 
 [[nodiscard]] inline QString about_html() {
     return QStringLiteral(
-        "<div style='color:#E6EDF3'>"
-        "<div style='font-size:30px;font-weight:800;letter-spacing:6px;color:#F0B765'>ALTAIR</div>"
+        "<div style='color:#E8EEFA'>"
+        "<div style='font-size:30px;font-weight:800;letter-spacing:6px;color:#5EEAD4'>ALTAIR</div>"
         "<div style='font-size:13px;color:#8FA3AE;letter-spacing:2px'>TRADING WORKSTATION</div><br>"
         "<table cellspacing='0' cellpadding='5'>"
         "<tr><td style='color:#8FA3AE'>Licensed to</td><td><b>GAUTAM GLOBAL LLP</b></td></tr>"
@@ -79,7 +79,7 @@ public:
     explicit AboutPage(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("aboutPage"));
         setAttribute(Qt::WA_StyledBackground, true);
-        setStyleSheet(QStringLiteral("#aboutPage{background:#0D1117;} #aboutPage QLabel{color:#E6EDF3;}"));
+        setStyleSheet(QStringLiteral("#aboutPage{background:#0B1220;} #aboutPage QLabel{color:#E8EEFA;}"));
         auto* v = new QVBoxLayout(this);
         v->setContentsMargins(28, 24, 28, 24);
         auto* text = new QLabel(about_html(), this);

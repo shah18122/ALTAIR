@@ -214,7 +214,7 @@ struct PipelinePills {
     const bool streaming = feed.health == StepHealth::Fresh;
     if (systemd_state == QLatin1String("active")) return streaming ? health_colour(StepHealth::Fresh) : health_colour(StepHealth::NotToday);
     if (systemd_state == QLatin1String("failed")) return health_colour(StepHealth::Never);
-    return streaming ? health_colour(StepHealth::Today) : QStringLiteral("#8B949E");
+    return streaming ? health_colour(StepHealth::Today) : QStringLiteral("#8C9AB8");
 }
 
 [[nodiscard]] inline QString engine_pill_text(const Evidence& e) {

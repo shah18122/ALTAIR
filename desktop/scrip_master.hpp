@@ -494,7 +494,7 @@ private:
         });
         if (hit != nullptr) {
             token_ = hit->token;
-            resolved_->setText(QStringLiteral("<b>%1</b> <span style='color:#8B949E'>%2 · lot %3 · tick %4</span>")
+            resolved_->setText(QStringLiteral("<b>%1</b> <span style='color:#8C9AB8'>%2 · lot %3 · tick %4</span>")
                                    .arg(hit->symbol.toHtmlEscaped(), hit->exchange)
                                    .arg(hit->lot)
                                    .arg(QString::number(hit->tick, 'f', 2)));

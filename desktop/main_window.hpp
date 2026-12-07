@@ -858,7 +858,7 @@ private:
         nav_ = new WorkspaceNavigation(this);
         pages_ = new WorkspacePages;
         // One gutter for every page, so content never touches the chrome.
-        pages_->setContentsMargins(12, 10, 12, 8);
+        pages_->setContentsMargins(20, 14, 20, 12);
         nav_->activate = [this](int index) { show_page(index); };
         auto* viewport = new QScrollArea;
         viewport->setObjectName(QStringLiteral("workspaceViewport"));
@@ -916,8 +916,8 @@ private:
         header_ = new QWidget(right);
         header_->setObjectName(QStringLiteral("appHeader"));
         auto* hh = new QHBoxLayout(header_);
-        hh->setContentsMargins(20, 8, 12, 8);
-        hh->setSpacing(8);
+        hh->setContentsMargins(24, 12, 16, 12);
+        hh->setSpacing(10);
         auto* titles = new QVBoxLayout;
         titles->setContentsMargins(0, 0, 0, 0);
         titles->setSpacing(0);
@@ -1372,8 +1372,8 @@ private:
                 "<h3>What is actually in dataset/</h3>")));
             auto* inv = new QLabel(page);
             inv->setStyleSheet(QStringLiteral(
-                "font-family:'Cascadia Mono',Consolas,monospace;color:#C9D1D9;"
-                "background:#0B0F14;border:1px solid #21262D;border-radius:8px;padding:10px;"));
+                "font-family:'Cascadia Mono',Consolas,monospace;color:#C5D0E6;"
+                "background:#080E1A;border:1px solid #1A2742;border-radius:8px;padding:10px;"));
             inv->setText(dataset_inventory());
             v->addWidget(inv);
             v->addStretch();
@@ -2079,7 +2079,7 @@ private:
             ? broker_colour(fyers_service->authentication) : fyers_colour(fyers.link);
 
         broker_status_->setText(QStringLiteral(
-            "<a href='brokers' style='color:#AFC0C9;text-decoration:none'>"
+            "<a href='brokers' style='color:#B6C3DD;text-decoration:none'>"
             "<span style='color:%1'>●</span> %2</a>")
             .arg(fyers_dot.name(), fyers_text.toHtmlEscaped()));
         // The label is the state; the tooltip is what to DO about it.
@@ -2110,7 +2110,7 @@ private:
         const auto p = pipeline_pills(source_root(), QDateTime::currentDateTimeUtc());
         const auto paint = [](QLabel* l, const QString& href, const QString& colour, const QString& text, const QString& tip) {
             const qsizetype dot = text.indexOf(QChar(0x25CF));
-            l->setText(QStringLiteral("<a href='%1' style='color:#AFC0C9;text-decoration:none'><span style='color:%2'>●</span>%3</a>")
+            l->setText(QStringLiteral("<a href='%1' style='color:#B6C3DD;text-decoration:none'><span style='color:%2'>●</span>%3</a>")
                 .arg(href, colour, text.mid(dot + 1).toHtmlEscaped()));
             l->setToolTip(tip);
         };
@@ -2122,7 +2122,7 @@ private:
               QStringLiteral("altair-recorder.service (08:50 to 15:45) and the feed's data/live/feed_status.json.\n\n"
                              "Click to open Server."));
         paint(engine_status_, QStringLiteral("engine"),
-              p.engine.health == StepHealth::Fresh ? health_colour(StepHealth::Fresh) : QStringLiteral("#8B949E"),
+              p.engine.health == StepHealth::Fresh ? health_colour(StepHealth::Fresh) : QStringLiteral("#8C9AB8"),
               engine_pill_text(p.engine),
               QStringLiteral("altair_live_engine's data/live/engine_state.json. The models run only while this desktop "
                              "is open.\n\nClick to see who does what."));
@@ -2157,7 +2157,7 @@ private:
         QString text, colour, tip;
         if (stream == nullptr || !stream->connected()) {
             text = QStringLiteral("NO FEED");
-            colour = QStringLiteral("#6E7681");
+            colour = QStringLiteral("#64739A");
             tip = QStringLiteral("Not connected to the price service. The Terminal reconnects by itself.");
         } else if (live_arrival_ms_ == 0) {
             text = QStringLiteral("CONNECTED · no tick yet");

@@ -17,6 +17,25 @@
 #include <functional>
 
 namespace altair::ui {
+/// A glyph for each main screen in the sidebar (DejaVu/Segoe both carry
+/// these). Lab pages get a small dot.
+[[nodiscard]] inline QString nav_icon(int index) {
+    switch (index) {
+    case 38: return QStringLiteral("\u25C9");   // Today
+    case 2:  return QStringLiteral("\u25A4");   // Terminal
+    case 45: return QStringLiteral("\u25A6");   // Option Chain
+    case 42: return QStringLiteral("\u2261");   // Order Book
+    case 47: return QStringLiteral("\u25C8");   // Live Models
+    case 32: return QStringLiteral("\u2605");   // Scoreboard
+    case 39: return QStringLiteral("\u21C4");   // Trades
+    case 13: return QStringLiteral("\u223F");   // Vol Forecasts
+    case 15: return QStringLiteral("\u25CE");   // Risk
+    case 44: return QStringLiteral("\u25A3");   // Data & Recorder
+    case 34: return QStringLiteral("\u21C6");   // Broker
+    case 41: return QStringLiteral("\u270E");   // Work log
+    default: return QStringLiteral("\u00B7");
+    }
+}
 class WorkspaceNavigation final : public QWidget {
 public:
     std::function<void(int)> activate;
@@ -32,30 +51,31 @@ public:
         // labels instead of glyph rows, the selected page marked by an accent
         // bar on its left edge.
         setStyleSheet(QStringLiteral(
-            "#workspaceNavigation{background:#0A0E13;color:#E6EDF3;border-right:1px solid #1C2128;}"
+            "#workspaceNavigation{background:#080E1A;color:#E8EEFA;border-right:1px solid #16223A;}"
             "#navBrand{background:transparent;border:0;padding:0 0 8px 0;}"
-            "#navBrandTitle{color:#F0B765;font-size:17px;font-weight:800;letter-spacing:4px;}"
-            "#navBrandSub{color:#6E7681;font-size:10px;letter-spacing:0.5px;}"
-            "#navSearch{color:#8B949E;background:#11161D;border:1px solid #262C34;"
+            "#navBrandMark{color:#0B1220;font-size:15px;font-weight:900;border-radius:9px;"
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #5EEAD4,stop:1 #3B82F6);}"
+            "#navBrandTitle{color:#E8EEFA;font-size:16px;font-weight:800;letter-spacing:3px;}"
+            "#navBrandSub{color:#64739A;font-size:10px;letter-spacing:0.5px;}"
+            "#navSearch{color:#8C9AB8;background:#0F1829;border:1px solid #24324F;"
             "border-radius:7px;padding:7px 10px;text-align:left;}"
-            "#navSearch:hover{background:#161B22;border-color:#484F58;color:#E6EDF3;}"
-            "#navSearch:pressed{background:#0D1117;}"
-            "#workspaceTree{background:transparent;color:#C9D1D9;border:0;font-size:13px;outline:0;}"
-            "#workspaceTree::item{height:32px;padding:0 10px;border:0;border-left:3px solid transparent;"
-            "border-radius:0;margin:0;}"
-            "#workspaceTree::item:selected{background:#1A1F26;color:#F0B765;border-left:3px solid #E3A34A;}"
-            "#workspaceTree::item:hover:!selected{background:#11161D;color:#E6EDF3;}"
+            "#navSearch:hover{background:#121C30;border-color:#3A4C72;color:#E8EEFA;}"
+            "#navSearch:pressed{background:#0B1220;}"
+            "#workspaceTree{background:transparent;color:#C5D0E6;border:0;font-size:13px;outline:0;}"
+            "#workspaceTree::item{height:36px;padding:0 8px;border:0;border-radius:9px;margin:1px 10px;}"
+            "#workspaceTree::item:selected{background:#123A3F;color:#5EEAD4;font-weight:600;}"
+            "#workspaceTree::item:hover:!selected{background:#121C30;color:#E8EEFA;}"
             "#workspaceTree::branch{background:transparent;image:none;border:0;}"
-            "#workspaceNavigation QToolButton{color:#C9D1D9;background:transparent;"
+            "#workspaceNavigation QToolButton{color:#C5D0E6;background:transparent;"
             "border:1px solid transparent;border-radius:8px;padding:9px 2px;font-size:15px;}"
-            "#workspaceNavigation QToolButton:hover{background:#161B22;border-color:#30363D;}"
-            "#workspaceNavigation QToolButton:checked{color:#F0B765;background:#1A1F26;border-color:#E3A34A;}"
+            "#workspaceNavigation QToolButton:hover{background:#121C30;border-color:#24324F;}"
+            "#workspaceNavigation QToolButton:checked{color:#5EEAD4;background:#123A3F;border-color:#2DD4BF;}"
             "#workspaceNavigation QToolButton::menu-indicator{image:none;width:0;}"
-            "#navFooter{border-top:1px solid #1C2128;}"
-            "#navKeys{color:#6E7681;font-size:10px;}"
-            "QPushButton#navCollapse, QPushButton#navExpand{color:#8B949E;background:transparent;border:1px solid transparent;"
+            "#navFooter{border-top:1px solid #16223A;}"
+            "#navKeys{color:#64739A;font-size:10px;}"
+            "QPushButton#navCollapse, QPushButton#navExpand{color:#8C9AB8;background:transparent;border:1px solid transparent;"
             "border-radius:6px;font-size:13px;padding:4px;}"
-            "QPushButton#navCollapse:hover, QPushButton#navExpand:hover{color:#F0B765;background:#161B22;border-color:#30363D;}"));
+            "QPushButton#navCollapse:hover, QPushButton#navExpand:hover{color:#5EEAD4;background:#121C30;border-color:#24324F;}"));
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 12, 0, 8);
         layout->setSpacing(8);
@@ -66,6 +86,13 @@ public:
         // Full screen has no title bar: minimise and close live beside the name.
         auto* title_row = new QHBoxLayout;
         title_row->setContentsMargins(0, 0, 0, 0);
+        // The mark: a rounded tile with the A, beside the name.
+        auto* mark = new QLabel(QStringLiteral("A"), brand);
+        mark->setObjectName(QStringLiteral("navBrandMark"));
+        mark->setAlignment(Qt::AlignCenter);
+        mark->setFixedSize(32, 32);
+        title_row->addWidget(mark);
+        title_row->addSpacing(8);
         heading_ = new QLabel(QStringLiteral("ALTAIR"), brand);
         heading_->setObjectName(QStringLiteral("navBrandTitle"));
         title_row->addWidget(heading_);
@@ -76,8 +103,8 @@ public:
             b->setToolTip(tip);
             b->setFlat(true);
             b->setFixedSize(24, 22);
-            b->setStyleSheet(QStringLiteral("QPushButton{color:#8B949E;background:transparent;border:0;font-size:13px;}"
-                                            "QPushButton:hover{color:#F0B765;background:#161B22;border-radius:4px;}"));
+            b->setStyleSheet(QStringLiteral("QPushButton{color:#8C9AB8;background:transparent;border:0;font-size:13px;}"
+                                            "QPushButton:hover{color:#5EEAD4;background:#121C30;border-radius:4px;}"));
             title_row->addWidget(b);
             return b;
         };
@@ -341,14 +368,14 @@ private:
             group_font.setPointSizeF(group_font.pointSizeF() * 0.85);
             group_font.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
             groups_[g]->setFont(0, group_font);
-            groups_[g]->setForeground(0, QColor(QStringLiteral("#6E7681")));
+            groups_[g]->setForeground(0, QColor(QStringLiteral("#64739A")));
             groups_[g]->setData(0, Qt::UserRole + 1, QString::fromUtf8(group.id));
             groups_[g]->setExpanded(state_.expanded.contains(QString::fromUtf8(group.id)));
         }
         for (const int index : kNavigationOrder) {
             const auto& page = kNavigationPages[static_cast<std::size_t>(index)];
             auto* item = new QTreeWidgetItem(groups_[static_cast<std::size_t>(page.group)],
-                {QStringLiteral("   ") + (state_.favourites.contains(nav_page_id(index)) ? QStringLiteral("★  ") : QString{}) +
+                {nav_icon(index) + QStringLiteral("   ") + (state_.favourites.contains(nav_page_id(index)) ? QStringLiteral("★  ") : QString{}) +
                  QString::fromUtf8(page.label)});
             item->setData(0, Qt::UserRole, index);
             item->setToolTip(0, nav_page_id(index));

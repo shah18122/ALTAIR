@@ -333,7 +333,7 @@ private:
         auto csv = demo_detail::read_csv(log.path);
         const auto rows = backtests_detail::stat_rows(csv);
         const TradeStats s = trade_stats(rows);
-        heading_->setText(QStringLiteral("<b style='color:#F0B765'>%1</b> <span style='color:#8B949E'>· %2 · <code>%3</code></span>")
+        heading_->setText(QStringLiteral("<b style='color:#5EEAD4'>%1</b> <span style='color:#8C9AB8'>· %2 · <code>%3</code></span>")
                               .arg(log.label.toHtmlEscaped(), log.group.toHtmlEscaped(),
                                    QDir(root_).relativeFilePath(log.path).toHtmlEscaped()));
         stats_->setText(csv.rows.empty() ? QStringLiteral("No trades in this log.")

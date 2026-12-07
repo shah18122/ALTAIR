@@ -341,7 +341,7 @@ private:
     static QLabel* note(QWidget* parent, const QString& text) {
         auto* l = new QLabel(text, parent);
         l->setWordWrap(true);
-        l->setStyleSheet(QStringLiteral("color:#8B949E;font-size:11px;"));
+        l->setStyleSheet(QStringLiteral("color:#8C9AB8;font-size:11px;"));
         return l;
     }
 

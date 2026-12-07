@@ -285,7 +285,7 @@ enum class AtlasTraining : std::uint8_t {
                                    .arg(QString::fromUtf8(row.file).toHtmlEscaped()));
         break;
     case AtlasStatus::Absent:
-        built = dot("#8B949E", QStringLiteral("<b>Built:</b> no, it is not in this tree."));
+        built = dot("#8C9AB8", QStringLiteral("<b>Built:</b> no, it is not in this tree."));
         break;
     }
     QString trained;
@@ -298,17 +298,17 @@ enum class AtlasTraining : std::uint8_t {
                                                 "chosen and then tested walk-forward with costs."));
         break;
     case AtlasTraining::NotTrained:
-        trained = dot("#8B949E", QStringLiteral("<b>Trained:</b> not needed. It is a closed form, a pricer or a fixed rule."));
+        trained = dot("#8C9AB8", QStringLiteral("<b>Trained:</b> not needed. It is a closed form, a pricer or a fixed rule."));
         break;
     case AtlasTraining::NeedsData:
         trained = dot("#D29922", QStringLiteral("<b>Trained:</b> not yet. It is built to be fitted to real fills, and ALTAIR has none "
                                                 "recorded yet; until then it runs on its default parameters."));
         break;
     case AtlasTraining::NotBuilt:
-        trained = dot("#8B949E", QStringLiteral("<b>Trained:</b> no, there is nothing to train."));
+        trained = dot("#8C9AB8", QStringLiteral("<b>Trained:</b> no, there is nothing to train."));
         break;
     case AtlasTraining::Unknown:
-        trained = dot("#8B949E", QStringLiteral("<b>Trained:</b> see the model's page."));
+        trained = dot("#8C9AB8", QStringLiteral("<b>Trained:</b> see the model's page."));
         break;
     }
     QString when;
@@ -324,7 +324,7 @@ enum class AtlasTraining : std::uint8_t {
         when = dot("#79C0FF", QStringLiteral("<b>When:</b> fitted when its page or the engine runs it "
                                              "(the schedule is under How it is trained)."));
     }
-    return QStringLiteral("<div style='background:#161B22;border:1px solid #30363D;padding:8px'>%1<br>%2%3</div>")
+    return QStringLiteral("<div style='background:#121C30;border:1px solid #24324F;padding:8px'>%1<br>%2%3</div>")
         .arg(built, trained, when.isEmpty() ? QString{} : QStringLiteral("<br>") + when);
 }
 
@@ -340,15 +340,15 @@ enum class AtlasTraining : std::uint8_t {
 [[nodiscard]] inline QString atlas_info_html(const AtlasRow& row, const QString& root = {}) {
     const AtlasInfo i = atlas_info(row);
     return QStringLiteral(
-        "<div style='color:#E6EDF3'><b style='font-size:15px;color:#F0B765'>%1</b>"
-        "<span style='color:#8B949E'> &nbsp;·&nbsp; %2 &nbsp;·&nbsp; %3</span><br><br>"
+        "<div style='color:#E8EEFA'><b style='font-size:15px;color:#5EEAD4'>%1</b>"
+        "<span style='color:#8C9AB8'> &nbsp;·&nbsp; %2 &nbsp;·&nbsp; %3</span><br><br>"
         "%9<br>"
         "<b>What it is for.</b> %4<br><br>"
         "<b>How it is trained.</b> %5<br><br>"
         "<b>On what data.</b> %6<br><br>"
         "<b>In the real market.</b> %7<br><br>"
         "%10"
-        "<span style='color:#8B949E'>Code: <code>%8</code></span></div>")
+        "<span style='color:#8C9AB8'>Code: <code>%8</code></span></div>")
         .arg(QString::fromUtf8(row.model).toHtmlEscaped(), QString::fromUtf8(row.family).toHtmlEscaped(),
              QString::fromUtf8(atlas_status_text(row.status)), QString::fromUtf8(row.what).toHtmlEscaped(),
              QString::fromUtf8(i.trained).toHtmlEscaped(), QString::fromUtf8(i.data).toHtmlEscaped(),
