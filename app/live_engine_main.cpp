@@ -72,6 +72,7 @@
 #include <live/arbitrage.hpp>
 #include <live/desk_trader.hpp>
 #include <live/straddle.hpp>
+#include <live/vol_surface_model.hpp>
 #include <live/models.hpp>
 #include <live/obi_quoter.hpp>
 #include <live/obi_trader.hpp>
@@ -660,6 +661,15 @@ int main(int argc, char** argv) {
         strangle.closes = closes;
         strangle.rules.leg_delta = 0.16;
         // The 0DTE control: the plain straddle that keeps selling the contract expiring today.
+        // IV/RV strikes (Smit, 2026-12-04): a strangle 1 forecast-RV sd from the forward, each leg only
+        // where its own bid IV >= the RV forecast (analytics/vol_surface.hpp). A separate paper variant:
+        // S1 (the plain straddle) keeps its pre-registered rules until its 60-session verdict.
+        lv::LiveStraddleInputs ivrv = *base;
+        ivrv.closes = closes;
+        ivrv.rules.ivrv_sd = 1.0;
+        ivrv.rules.events = news_days;
+        ivrv.rules.leg_stop_pct = straddle_leg_stop;
+        book_rules.push_back(ivrv);
         lv::LiveStraddleInputs zero = *base;
         zero.closes = closes;
         zero.rules.tag = "0DTE";
@@ -786,6 +796,13 @@ int main(int argc, char** argv) {
     hub_cfg.unders.clear();
     for (const auto& u : obi_unders) hub_cfg.unders.push_back(u.symbol);
     if (!replaying) hub_cfg.watch_file = (root / "data/live/obi_watch.csv").string();
+    // The live vol surface (live/vol_surface_model.hpp): smile, RR, fly, var swap, term, sticky
+    // strike/delta and the IV/RV strikes, each minute, to <live dir>/vol_surface/surface.csv; the OBI
+    // option sellers below sell only a strike whose bid IV pays the RV forecast.
+    auto surface_owned = std::make_unique<lv::LiveVolSurfaceModel>(std::vector<lv::LiveVolInputs>{nv, bv}, holidays,
+                                                                  live_dir / "vol_surface" / "surface.csv");
+    const lv::LiveVolSurfaceModel* surface = surface_owned.get();
+    engine.add_model(std::move(surface_owned));
     auto obi_hub = std::make_unique<lv::ObiHub>(hub_cfg);
     const lv::ObiHub* hub = obi_hub.get();
     engine.add_model(std::move(obi_hub));
@@ -806,6 +823,10 @@ int main(int argc, char** argv) {
                     p = altair::tune::read_params(root / "config/model_params" / (key + ".toml"));
                 }
                 altair::tune::apply_obi_params(r, p);
+                if (mode == lv::ObiMode::SellOptions) {
+                    r.ivrv_check = [surface](const lv::LiveInstrument& o) { return surface->iv_check(o); };
+                    r.ivrv_text = [surface](const lv::LiveInstrument& o) { return surface->iv_text(o); };
+                }
                 if (!p.empty()) {
                     std::printf("  %s: %s (tuned)\n", key.c_str(), altair::tune::params_text(p).c_str());
                     tuned_text += "tuned." + key + "=";

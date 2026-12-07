@@ -37,6 +37,7 @@
 #include "backtests_page.hpp"
 #include "trade_log_tabs.hpp"
 #include "bank_pairs_panel.hpp"
+#include "vol_surface_panel.hpp"
 #include "daily_findings_page.hpp"
 #include "work_log_page.hpp"
 #include "server_page.hpp"
@@ -398,11 +399,13 @@ public:
         // own source list or link against a moc generated for a different
         // target. RTTI is on and this is a UI action, not a hot path.
         auto* page = dynamic_cast<ComputePage*>(pages_->currentWidget());
-        // A study page in trade-log tabs (desktop/trade_log_tabs.hpp): its first tab.
+        // A study page in trade-log tabs (desktop/trade_log_tabs.hpp): its first tab;
+        // on Volatility (the Surface tab first) the GARCH-vs-EWMA tab.
         if (auto* tabs = qobject_cast<QTabWidget*>(pages_->currentWidget());
-            page == nullptr && tabs != nullptr && tabs->objectName() == QLatin1String("tradeLogTabs")) {
-            page = dynamic_cast<ComputePage*>(tabs->widget(0));
-            if (page != nullptr) tabs->setCurrentIndex(0);
+            page == nullptr && tabs != nullptr
+            && (tabs->objectName() == QLatin1String("tradeLogTabs") || tabs->objectName() == QLatin1String("volatilityTabs"))) {
+            for (int t = 0; t < tabs->count() && page == nullptr; ++t)
+                if ((page = dynamic_cast<ComputePage*>(tabs->widget(t))) != nullptr) tabs->setCurrentIndex(t);
         }
         if (page == nullptr) { return false; }
         page->button()->click();
@@ -1446,7 +1449,15 @@ private:
                         });
                 });
         (void)vol_page->add_symbols();
-        pages_->addWidget(vol_page);
+        {
+            // Options > Volatility: the live surface and the IV/RV strangle sellers first
+            // (desktop/vol_surface_panel.hpp), then the GARCH-vs-EWMA forecast race.
+            auto* vol_tabs = new QTabWidget(this);
+            vol_tabs->setObjectName(QStringLiteral("volatilityTabs"));
+            vol_tabs->addTab(new VolSurfacePanel(source_root()), QStringLiteral("Surface"));
+            vol_tabs->addTab(vol_page, QStringLiteral("GARCH vs EWMA"));
+            pages_->addWidget(vol_tabs);
+        }
 
         auto* var_page = new ComputePage(
             QStringLiteral("RISK — P15"),

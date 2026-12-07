@@ -127,6 +127,10 @@ if(ALTAIR_BUILD_TESTS)
     target_link_libraries(altair_vol_cone_test PRIVATE altair_analytics altair_flags)
     add_test(NAME analytics_vol_cone COMMAND altair_vol_cone_test)
 
+    add_executable(altair_vol_surface_test tests/test_vol_surface.cpp)
+    target_link_libraries(altair_vol_surface_test PRIVATE altair_analytics altair_flags)
+    add_test(NAME analytics_vol_surface COMMAND altair_vol_surface_test)
+
     # P14-04/05. Kalman filter, Joseph form, validated on the NIFTY
     # spot-versus-futures pair where the hedge ratio is known to be 1.
     add_executable(altair_kalman_test tests/test_kalman.cpp)

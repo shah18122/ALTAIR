@@ -85,6 +85,7 @@
 #include <analytics/inr_rate.hpp>
 #include <analytics/option_math.hpp>
 #include <analytics/vol_cone.hpp>
+#include <analytics/vol_surface.hpp>
 #include <live/engine.hpp>
 #include <live/models.hpp>
 
@@ -110,6 +111,10 @@ enum class ExpiryDayRule {
 struct LiveStraddleRules {
     std::string tag;                     ///< in the model's name ("books"); empty for the plain model
     double leg_delta = 0.0;              ///< 0: the ATM straddle; 0.16: a 16-delta short strangle
+    /// IV/RV STRIKES (Smit, 2026-12-04): > 0 sells the strangle whose strikes the IV/RV rule picks
+    /// (analytics/vol_surface.hpp ivrv_strikes): this many forecast-RV sds from the forward, each leg
+    /// only where its own bid IV >= the RV forecast. 0 = off. Overrides leg_delta.
+    double ivrv_sd = 0.0;
     std::set<std::int64_t> events;       ///< scheduled-news days (days since 1970): no sale on one
     double take_profit = 0.0;            ///< buy back at this share of the credit earned; 0 = off
     double quick_profit = 0.0;           ///< ...or this share inside `quick_minutes`; 0 = off
@@ -249,6 +254,23 @@ inline constexpr std::int64_t kExpiryUtcSec = 15 * 3600 + 30 * 60 - 19800;
     return std::max(up, dn) - credit;
 }
 
+/// Today's realised-vol forecast as a session rate, annualised (the S1 rule's RV side):
+/// HAR's sigma for the share of the session still to run, plus today's intraday realised
+/// variance (one-minute closes from the open, no gap, plus the minute in progress) scaled
+/// up to a session for the share that has run. `intraday_out` gets the raw intraday sum.
+[[nodiscard]] inline double session_rv_forecast(const LiveEngine& e, std::uint32_t index_token, double spot, const LiveVolInputs& vol,
+                                                int minute, double* intraday_out = nullptr) {
+    const auto& bars = e.bars(index_token);
+    double intraday = live_model_detail::realised_so_far(bars, 0.0);
+    const double last = bars.empty() ? 0.0 : bars.back().c;
+    if (last > 0.0 && spot > 0.0) { const double x = std::log(spot / last); intraday += x * x; }
+    if (intraday_out != nullptr) *intraday_out = intraday;
+    const double left = live_model_detail::remaining_fraction(minute);
+    const double share = vol.intraday_share > 0.0 ? vol.intraday_share : 0.75;
+    const double sig2 = vol.sigma_day * vol.sigma_day;
+    return std::sqrt((sig2 * left + intraday / share) * 252.0);
+}
+
 } // namespace live_straddle_detail
 
 /// One reading of the straddle and the vols, as of a tick.
@@ -271,6 +293,7 @@ struct LiveStraddleReading {
     double p_loss = std::numeric_limits<double>::quiet_NaN();      ///< model chance of a loss held to expiry
     double cone_rank = std::numeric_limits<double>::quiet_NaN();   ///< IV (bid) among past same-horizon realised vols
     double risk = std::numeric_limits<double>::quiet_NaN();        ///< rupees lost at a 3-sd move, rest of session, one lot
+    std::string surface;                     ///< the smile of the expiry sold (IV/RV strikes only): RR, fly, skew, var swap, legs' IVs
 };
 
 class LiveStraddleModel final : public LiveModel {
@@ -284,7 +307,9 @@ public:
 
     [[nodiscard]] std::string name() const override {
         const auto& R = in_.rules;
-        const std::string what = R.leg_delta > 0.0 ? "Strangle " + live_fmt::num(100 * R.leg_delta, 0) + "d" : std::string("Straddle");
+        const std::string what = R.ivrv_sd > 0.0    ? "Strangle IV/RV " + live_fmt::num(R.ivrv_sd, 1) + "sd"
+                               : R.leg_delta > 0.0 ? "Strangle " + live_fmt::num(100 * R.leg_delta, 0) + "d"
+                                                   : std::string("Straddle");
         return what + " IV>=RV " + (R.tag.empty() ? std::string() : R.tag + " ") + in_.vol.under;
     }
     [[nodiscard]] std::string family() const override { return "option selling"; }
@@ -352,6 +377,7 @@ public:
             v.fields.push_back({"realised vol", "intraday so far " + live_fmt::num(100 * last_.rv_so_far, 2) + ", session forecast "
                                                     + live_fmt::num(100 * last_.rv_forecast, 2) + " (old " + live_fmt::num(100 * last_.rv_today_old, 2) + ")"});
             v.fields.push_back({"books", books_text(last_)});
+            if (!last_.surface.empty()) v.fields.push_back({"IV/RV strikes", last_.surface});
         } else if (!last_.why.empty()) {
             v.fields.push_back({"reading", last_.why});
         }
@@ -436,8 +462,60 @@ public:
         r.iv_bid = d::to_trading_vol(r.iv_bid_calendar, years_cal, r.sessions);
         r.years = r.sessions / 252.0;
         r.atm_strike = r.strike;
+        // Realised so far: one-minute closes since the open (no gap), plus the minute in progress.
+        const auto& bars = e.bars(idx->token);
+        double intraday = 0.0;
+        // Today's session rate: HAR for the share still to run, today's intraday realised scaled to a session for the share run.
+        r.rv_forecast = d::session_rv_forecast(e, idx->token, r.spot, in_.vol, minute, &intraday);
+        const double last = bars.empty() ? 0.0 : bars.back().c;
+        const int m = minute;
+        const double left = live_model_detail::remaining_fraction(m), ran = 1.0 - left;
+        const double share = in_.vol.intraday_share > 0.0 ? in_.vol.intraday_share : 0.75;
+        const double sig2 = in_.vol.sigma_day * in_.vol.sigma_day;
+        r.rv_so_far = ran > 0.0 ? std::sqrt(intraday / (share * ran) * 252.0) : 0.0;
+        {
+            // The old reading, kept for the log: the gap, plus so far, plus HAR's rest, as one day.
+            double old = live_model_detail::realised_so_far(bars, in_.vol.prev_close);
+            if (last > 0.0) { const double x = std::log(r.spot / last); old += x * x; }
+            r.rv_today_old = std::sqrt((old + share * sig2 * left) * 252.0);
+        }
         double k_put = r.strike, k_call = r.strike;
-        if (in_.rules.leg_delta > 0.0) {
+        if (in_.rules.ivrv_sd > 0.0) {
+            // IV/RV strikes: the smile of this expiry, read at the bids a sale gets.
+            std::vector<altair::vs::VsQuote> q;
+            for (const auto* c : calls) {
+                altair::vs::VsQuote x;
+                x.strike = c->strike;
+                const LiveTop t = e.top(c->token);
+                if (e.book().fresh(t.quote_ns, ns)) { x.call_bid = static_cast<double>(t.bid) / 100.0; x.call_ask = static_cast<double>(t.ask) / 100.0; }
+                for (const auto* p : puts)
+                    if (p->strike == c->strike) {
+                        const LiveTop tp = e.top(p->token);
+                        if (e.book().fresh(tp.quote_ns, ns)) { x.put_bid = static_cast<double>(tp.bid) / 100.0; x.put_ask = static_cast<double>(tp.ask) / 100.0; }
+                    }
+                q.push_back(x);
+            }
+            const double scale = std::sqrt(years_cal * 252.0 / r.sessions);
+            const auto smile = altair::vs::build_smile(q, r.forward, years_cal, d::kRate, scale, kMaxSpread);
+            const auto st = altair::vs::smile_stats(smile, q);
+            const auto pick = altair::vs::ivrv_strikes(smile, r.rv_forecast, r.years, in_.rules.ivrv_sd);
+            const auto pct = [](double x) { return std::isfinite(x) ? live_fmt::num(100 * x, 2) : std::string("—"); };
+            r.surface = "smile: ATM " + pct(st.atm_iv) + ", 25d RR " + pct(st.rr25) + ", 25d fly " + pct(st.fly25) + ", skew "
+                      + (std::isfinite(st.skew) ? live_fmt::num(st.skew, 2) : std::string("—")) + ", var swap " + pct(st.var_swap)
+                      + "; RV targets " + live_fmt::num(pick.put_target, 0) + "/" + live_fmt::num(pick.call_target, 0);
+            if (!pick.ok) { r.why = pick.why + " (" + r.surface + ")"; return r; }
+            const LiveInstrument* c = nullptr;
+            const LiveInstrument* p = nullptr;
+            for (const auto* i : calls) if (i->strike == pick.call->strike) c = i;
+            for (const auto* i : puts) if (i->strike == pick.put->strike) p = i;
+            if (c == nullptr || p == nullptr) { r.why = "IV/RV strikes not in the chain"; return r; }
+            r.surface += "; put " + live_fmt::num(p->strike, 0) + " bid IV " + pct(pick.put->iv_bid) + ", call " + live_fmt::num(c->strike, 0)
+                       + " bid IV " + pct(pick.call->iv_bid) + " vs RV fc " + pct(r.rv_forecast);
+            r.call = c; r.put = p; r.strike = c->strike;
+            k_put = p->strike; k_call = c->strike;
+            r.bid = pick.call->bid + pick.put->bid;
+            r.mid = 0.5 * (pick.call->bid + pick.call->ask + pick.put->bid + pick.put->ask);
+        } else if (in_.rules.leg_delta > 0.0) {
             // The strangle: each leg at the listed strike nearest the one whose
             // delta (at the ATM mid vol) is leg_delta, quoted sanely now.
             const auto leg_near = [&](const std::vector<const LiveInstrument*>& side, double x, const LiveInstrument*& out, double& bid, double& ask) {
@@ -473,24 +551,6 @@ public:
         if (!in_.closes.empty()) {
             const auto h = static_cast<std::size_t>(std::max(1.0, std::round(r.sessions)));
             r.cone_rank = altair::cone_rank(in_.closes, in_.closes.size() - 1, h, r.iv_bid);
-        }
-        // Realised so far: one-minute closes since the open (no gap), plus the minute in progress.
-        const auto& bars = e.bars(idx->token);
-        double intraday = live_model_detail::realised_so_far(bars, 0.0);
-        const double last = bars.empty() ? 0.0 : bars.back().c;
-        if (last > 0.0) { const double x = std::log(r.spot / last); intraday += x * x; }
-        const int m = minute;
-        const double left = live_model_detail::remaining_fraction(m), ran = 1.0 - left;
-        const double share = in_.vol.intraday_share > 0.0 ? in_.vol.intraday_share : 0.75;
-        const double sig2 = in_.vol.sigma_day * in_.vol.sigma_day;
-        // Today's session rate: HAR for the share still to run, today's intraday realised scaled to a session for the share run.
-        r.rv_forecast = std::sqrt((sig2 * left + intraday / share) * 252.0);
-        r.rv_so_far = ran > 0.0 ? std::sqrt(intraday / (share * ran) * 252.0) : 0.0;
-        {
-            // The old reading, kept for the log: the gap, plus so far, plus HAR's rest, as one day.
-            double old = live_model_detail::realised_so_far(bars, in_.vol.prev_close);
-            if (last > 0.0) { const double x = std::log(r.spot / last); old += x * x; }
-            r.rv_today_old = std::sqrt((old + share * sig2 * left) * 252.0);
         }
         {
             const double sd = r.forward * r.iv_bid * std::sqrt(std::max(live_model_detail::remaining_fraction(m), 1.0 / 375.0) / 252.0);
@@ -727,7 +787,8 @@ private:
              + live_fmt::num(100 * r.iv_mid, 2) + " on " + live_fmt::num(r.sessions, 2) + " sessions; calendar-time bid "
              + live_fmt::num(100 * r.iv_bid_calendar, 2) + ") vs RV forecast " + live_fmt::num(100 * r.rv_forecast, 2) + " (intraday so far "
              + live_fmt::num(100 * r.rv_so_far, 2) + "; old today-only forecast " + live_fmt::num(100 * r.rv_today_old, 2) + "), VIX "
-             + vix_text(r.vix);
+             + vix_text(r.vix)
+             + (r.surface.empty() ? std::string() : "; " + r.surface);
     }
 
     LiveStraddleInputs in_;

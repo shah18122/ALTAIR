@@ -72,6 +72,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -268,6 +269,13 @@ struct ObiTraderRules {
     /// hitting the bid. It saves the spread, and is filled more often when the
     /// premium is rising against the sale: altair_tune measures which wins.
     bool passive_options = true;
+    /// IV/RV strike selection (Smit, 2026-12-04, "always"): when set, an option is sold only where
+    /// this says its bid IV >= the RV forecast (empty string = ok, else why not; the vol surface,
+    /// live/vol_surface_model.hpp). The strike `strikes_otm` from the money is tried first, then up
+    /// to `ivrv_extra_strikes` further out. Unset: the strike is picked as before.
+    std::function<std::string(const LiveInstrument&)> ivrv_check;
+    std::function<std::string(const LiveInstrument&)> ivrv_text;
+    int ivrv_extra_strikes = 3;
 };
 
 class LiveObiTraderModel final : public LiveModel {
@@ -389,8 +397,14 @@ private:
         }
         // Option mode: a long view sells a put, a short view sells a call.
         const LiveKind k = dir > 0 ? LiveKind::Put : LiveKind::Call;
-        const LiveInstrument* opt = pick_option(e, k);
-        if (opt == nullptr) { log_blocked(e, ns, "signal but no " + std::string(dir > 0 ? "put" : "call") + " to sell is streamed"); return; }
+        std::string iv_why;
+        const LiveInstrument* opt = pick_option(e, k, iv_why);
+        if (opt == nullptr) {
+            log_blocked(e, ns, "signal but no " + std::string(dir > 0 ? "put" : "call") + " to sell"
+                                   + (iv_why.empty() ? std::string(" is streamed") : ": IV/RV: " + iv_why));
+            return;
+        }
+        if (r_.ivrv_text) text += "; IV/RV strike " + live_fmt::num(opt->strike, 0) + ": " + r_.ivrv_text(*opt);
         const flow::FlowEngine* oe = hub_->flow_of(opt->token);
         const flow::FlowSignals* os = oe == nullptr ? nullptr : &oe->signals();
         if (os == nullptr || !os->valid) { log_blocked(e, ns, "signal but " + opt->symbol + " has no tradable book"); return; }
@@ -431,16 +445,27 @@ private:
         return true;
     }
 
-    [[nodiscard]] const LiveInstrument* pick_option(const LiveEngine& e, LiveKind k) const {
+    [[nodiscard]] const LiveInstrument* pick_option(const LiveEngine& e, LiveKind k, std::string& iv_why) const {
         const double atm = e.underlying_level(r_.under);
         const double st = hub_->step_of(r_.under);
         if (atm <= 0.0 || !(st > 0.0)) return nullptr;
-        // Out of the money: puts below the money, calls above.
-        const double want = k == LiveKind::Put ? atm - st * r_.strikes_otm : atm + st * r_.strikes_otm;
-        const LiveInstrument* best = nullptr;
-        for (const LiveInstrument* i : e.chain(r_.under, k))
-            if (best == nullptr || std::fabs(i->strike - want) < std::fabs(best->strike - want)) best = i;
-        return best;
+        const auto chain = e.chain(r_.under, k);
+        const int extra = r_.ivrv_check ? std::max(0, r_.ivrv_extra_strikes) : 0;
+        for (int j = 0; j <= extra; ++j) {
+            // Out of the money: puts below the money, calls above; each step one strike further out.
+            const int n = r_.strikes_otm + j;
+            const double want = k == LiveKind::Put ? atm - st * n : atm + st * n;
+            const LiveInstrument* best = nullptr;
+            for (const LiveInstrument* i : chain)
+                if (best == nullptr || std::fabs(i->strike - want) < std::fabs(best->strike - want)) best = i;
+            if (best == nullptr) return nullptr;
+            if (!r_.ivrv_check) return best;
+            const std::string why = r_.ivrv_check(*best);
+            if (why.empty()) return best;
+            if (j == 0) iv_why = live_fmt::num(best->strike, 0) + " " + why;
+        }
+        if (!iv_why.empty()) iv_why += "; none of the next " + std::to_string(extra) + " strikes out pays it either";
+        return nullptr;
     }
 
     void enter(LiveEngine& e, const LiveInstrument& in, int side, std::int64_t ns, const std::string& reason) {
