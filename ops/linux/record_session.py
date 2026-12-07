@@ -37,9 +37,44 @@ import datetime as dt
 import socket
 import subprocess
 import sys
+import json
 import time
+from pathlib import Path
 
 from altair_ops import ROOT, ist_now, log, require_tools, tail
+from ops_alerts import clear_alert, raise_alert
+
+FEED_STATUS = ROOT / "data" / "live" / "feed_status.json"
+
+
+def check_feed(day: str, feed_out: Path) -> None:
+    """Raise the "feed" alert when, in market hours, nothing is being recorded.
+
+    Two checks, each enough on its own: FYERS refused the subscription (its
+    51001 symbol-limit error, or "subscription failed", in the feed's output),
+    or feed_status.json shows no trade and no quote for the session so far
+    while the tapes folder has not grown in 10 minutes.
+    """
+    now = ist_now()
+    if not (now.replace(hour=9, minute=25, second=0) <= now <= now.replace(hour=15, minute=30, second=0)):
+        return
+    why = tail(feed_out)
+    if "51001" in why or "subscription failed" in why:
+        raise_alert("feed", f"FYERS refused the subscription ({why[-160:]}); no ticks are being recorded")
+        return
+    try:
+        st = json.loads(FEED_STATUS.read_text())
+    except (OSError, ValueError):
+        st = {}
+    tapes = ROOT / "data" / "store" / "tapes" / day
+    newest = max((f.stat().st_mtime for f in tapes.glob("*.tape")), default=0.0)
+    size = sum(f.stat().st_size for f in tapes.glob("*.tape"))
+    stale = time.time() - newest > 600
+    if stale or size == 0:
+        raise_alert("feed", f"no ticks recorded for 10+ minutes in market hours (state {st.get('state', '?')}, "
+                            f"trades {st.get('trades', 0)}, quotes {st.get('quotes', 0)}, tapes {size // 2**20} MB)")
+    else:
+        clear_alert("feed")
 
 
 def feed_up(port: int = 7421) -> bool:
@@ -158,6 +193,7 @@ def main() -> int:
                 feed = None
                 continue
             time.sleep(30)
+            check_feed(day, feed_out)
             continue
         if feed is not None and feed.poll() is None:
             time.sleep(10)  # still starting

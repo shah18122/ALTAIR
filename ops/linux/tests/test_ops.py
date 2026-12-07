@@ -134,5 +134,23 @@ class DryRuns(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, script + r.stdout + r.stderr)
 
 
+class OpsAlerts(unittest.TestCase):
+    def test_raise_then_clear(self):
+        import ops_alerts
+        with tempfile.TemporaryDirectory() as d:
+            old = ops_alerts.PATH
+            ops_alerts.PATH = Path(d) / "ops_alerts.json"
+            try:
+                ops_alerts.raise_alert("feed", "no ticks")
+                first = ops_alerts.active()["feed"]["since"]
+                ops_alerts.raise_alert("feed", "still no ticks")
+                self.assertEqual(ops_alerts.active()["feed"]["since"], first)  # since = first time
+                self.assertEqual(ops_alerts.active()["feed"]["text"], "still no ticks")
+                ops_alerts.clear_alert("feed")
+                self.assertEqual(ops_alerts.active(), {})
+            finally:
+                ops_alerts.PATH = old
+
+
 if __name__ == "__main__":
     unittest.main()
