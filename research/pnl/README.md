@@ -51,7 +51,7 @@ What it says:
 | STT | Post-Budget-2026 schedule from 2026-04-01: futures 0.05% sell, options 0.15% of premium sell. `last_verified` is the owner's instruction, not a circular check. |
 | Brokerage | **Missing** (see 3). Set `[broker.fyers]` to the real plan. |
 | Timestamps | Live paper fills act on ticks in **receive** order, which is right: a fill can only use what has arrived. The recorder keeps the exchange time on prints (`exch_time`, flag `exch_time_is_recv` when FYERS sends none); books/quotes carry receive time. `research/signals/obi_study.py` grids on receive time, so no cross-symbol lookahead. Sorting several symbols by exchange time would be the lookahead. |
-| Paper vs tape fills | Not checked yet: needs the server's recorded tapes for the same days. |
+| Paper vs tape fills | Checked for 13 Nov, see below. Fills are at the touch and the timing order is clean, apart from 3 passive OBI NIFTY fills that are timed before their decision. |
 
 ## Update 2026-12-07: 13 Nov to 4 Dec (server logs, read-only pull)
 
@@ -77,3 +77,24 @@ To fix (not done here, they touch live models):
 2. Pairs BANKNIFTY/NIFTY: roll both legs together and book the roll as a
    transfer, not a realised P&L, or check why only one leg was closed.
 3. Price brokerage in `config/charges.toml` (`[broker.fyers]`).
+
+## Paper fills against the recorded tape, 13 Nov 2026
+
+This was run on the server under nice/ionice. The decoded tape had 5.3M trades,
+19.9M quotes and 5.7M books, with no gaps by sequence. All 227 paper fills
+(fills.csv, matched one to one to journal.csv) were compared with the
+recorder's best bid/ask at the fill time and 1 s later.
+Summary CSV: `results/fill_check_2026-11-13.csv`.
+
+| Check | Result |
+|---|---|
+| Price vs touch | 104 of 227 at the touch they cross. 34 at the far touch, 30 of them resting quotes at their own touch (as designed). Of the 89 inside, through or better than far, 77 equal the crossed touch within a median ~2 ms, so it is a clock offset between engine and recorder, not an off-market price. About 8 match no touch within ±2 s. |
+| Slippage vs mid | All fills: +0.34 Rs a unit, +0.6 bp. Option sellers pay 11-26 bp (half the spread on cheap options); Strangle 16d NIFTY pays 70 bp on a Rs 37 option. OBI NIFTY (-8 bp) and Diffusion (-17 bp) come in below mid because their passive sells fill at the ask. |
+| Resting (passive) fills | 47 in all (OBI NIFTY 41, OBI BNF 4, Straddle timed BNF 2), with a mean wait of 1.9 s. 22 had a print trading through the price while the order rested and 9 had a print at the price; the rest filled on the quote crossing (the queue model), with no print through. That is optimistic. |
+| Lookahead (book) | 0 fills used a book whose feed time is after the fill. |
+| Lookahead (decision) | **3 OBI quoter NIFTY passive fills are timed 0.2-0.5 s before their decision** (11:38:45 25050PE, 11:49:19 25250CE, 12:09:48 25000PE). There is an ordering bug in the passive fill path. |
+
+What it means: the paper P&L is not inflated by off-market prices or by
+book lookahead. The two soft spots are the passive OBI fills (half have no
+print through, plus the 3 timing errors) and the option sellers' spread
+cost, which is real and already in the P&L.

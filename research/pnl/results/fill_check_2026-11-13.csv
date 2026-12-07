@@ -1,0 +1,21 @@
+model,fills,passive,no_quote,at_touch,at_far_touch,inside,through,better_than_far,mean_slip_vs_mid_rs,mean_slip_vs_mid_bp,mean_mid_move_1s_rs,median_quote_age_ms,passive_traded_through,passive_print_at_px,mean_passive_hold_s,book_feed_time_after_fill,decided_after_fill
+Cross-exchange arbitrage,40,0,0,31,0,3,5,1,1.005,5.131,1.283,263.8,,,,0,0
+Desk trader,2,0,0,2,0,0,0,0,3.5,1.389,-0.375,530.5,,,,0,0
+Diffusion option-sell NIFTY,26,0,0,9,0,4,6,7,-0.213,-16.742,-0.322,303.6,,,,0,0
+OBI quoter BANKNIFTY,8,4,0,2,2,2,2,0,0.709,11.463,0.262,364.3,3,1,5.407,0,0
+OBI quoter NIFTY,82,41,0,17,31,9,7,18,-0.087,-8.272,-0.342,294.3,18,8,1.602,0,3
+OHL,20,0,0,18,0,0,1,1,0.788,3.604,0.241,425.5,,,,0,0
+Pair trading SBIN/INDUSINDBK,2,0,0,2,0,0,0,0,0.288,2.948,-0.025,210.0,,,,0,0
+Stat-arb NIFTY 50,3,0,0,2,0,1,0,0,1.508,3.378,-0.192,235.0,,,,0,0
+Straddle IV>=RV 0DTE BANKNIFTY,4,0,0,2,0,1,1,0,0.769,11.55,-0.262,491.5,,,,0,0
+Straddle IV>=RV 0DTE NIFTY,4,0,0,0,0,0,2,2,0.138,12.266,0.019,312.4,,,,0,0
+Straddle IV>=RV BANKNIFTY,4,0,0,2,0,1,1,0,0.769,11.55,-0.262,491.5,,,,0,0
+Straddle IV>=RV NIFTY,4,0,0,0,0,0,2,2,0.138,12.266,0.019,312.4,,,,0,0
+Straddle IV>=RV timed BANKNIFTY,4,2,0,1,1,2,0,0,-0.525,-6.611,-1.456,212.0,1,0,1.5,0,0
+Strangle 16d IV>=RV BANKNIFTY,4,0,0,3,0,0,0,1,0.312,16.864,-0.106,311.5,,,,0,0
+Strangle 16d IV>=RV NIFTY,4,0,0,3,0,0,1,0,0.35,69.945,0.313,317.5,,,,0,0
+Strangle 80% BANKNIFTY,4,0,0,2,0,0,2,0,0.975,26.157,0.181,369.5,,,,0,0
+Strangle 80% BANKNIFTY stop2x,4,0,0,2,0,0,2,0,0.975,26.157,0.181,369.5,,,,0,0
+Strangle 80% NIFTY,4,0,0,3,0,0,1,0,0.1,17.279,0.312,258.6,,,,0,0
+Strangle 80% NIFTY stop2x,4,0,0,3,0,0,1,0,0.1,17.279,0.312,258.6,,,,0,0
+ALL,227,47,0,104,34,23,34,32,0.341,0.586,0.077,299.5,22,9,1.922,0,3
