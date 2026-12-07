@@ -236,6 +236,45 @@ int main() {
               "five-minute bars on the 09:15 grid");
     }
 
+    // The pair across an expiry roll (23 Nov 2026): its BANKNIFTY leg is in a future that expires
+    // today, its NIFTY leg in a later month. The roll closes only the BANKNIFTY leg; the model
+    // must reopen it in the next BANKNIFTY future, same side, so the pair stays hedged.
+    {
+        auto v = u;
+        LiveInstrument x = v[0];   // a BANKNIFTY future that expires today
+        for (const auto& i : u) if (i.token == 21) x = i;
+        x.token = 20; x.symbol = "BANKNIFTYEXPFUT"; x.fyers = "NSE:BANKNIFTYEXPFUT"; x.expiry_day = today;
+        v.push_back(x);
+        LiveEngine r(v, [](const LiveInstrument&, bool, double qty, double px, std::int64_t) { return 0.0005 * qty * px; });
+        LivePairsInputs q = pf;
+        q.mu = std::log(54000.0 / 24000.0) - 0.03;   // three sd rich: the rule keeps the pair (no exit, no stop)
+        auto owned = std::make_unique<LivePairsModel>(q);
+        const std::string pname = owned->name();
+        r.add_model(std::move(owned));
+        LiveSim rs(v, seeds, 9, open_ns);
+        rs.board([&](const LiveInstrument&, const LiveSimEvent& ev) { r.on_quote(ev.quote, open_ns); });
+        bool opened = false;
+        for (int step = 0; step < 6 * 3600 + 14 * 60; ++step) {   // to 15:29
+            rs.step(1'000'000'000, [&](const LiveInstrument&, const LiveSimEvent& ev) {
+                r.on_quote(ev.quote, rs.now_ns());
+                if (ev.trade) r.on_trade(ev.price, ev.price.exchange_ts_ns);
+            });
+            r.advance(rs.now_ns());
+            const int mod = live_minute_of_day(live_ist_minute_index(r.clock_ns()));
+            if (!opened && mod >= 9 * 60 + 20) {
+                // as if entered on an earlier day: short BANKNIFTY in the expiring future, long NIFTY next month
+                opened = r.book().open(pname, x, -1, 1, r.clock_ns(), "test pair", true)
+                      && r.book().open(pname, v[5], 1, 2, r.clock_ns(), "test pair", true);
+            }
+        }
+        check(opened, "a pair held across today's BANKNIFTY expiry");
+        const LivePosition* gone = r.book().position(pname, 20);
+        const LivePosition* next = r.book().position(pname, 21);
+        const LivePosition* nifty = r.book().position(pname, 12);
+        check(gone == nullptr, "the roll closed the leg in the expiring future");
+        check(next != nullptr && next->side == -1 && next->carry && nifty != nullptr && nifty->side == 1,
+              "the BANKNIFTY leg was reopened short in the next future: the pair is still hedged");
+    }
     std::printf("%s\n", failures == 0 ? "all live engine checks passed" : "live engine checks did not pass");
     return failures == 0 ? 0 : 1;
 }

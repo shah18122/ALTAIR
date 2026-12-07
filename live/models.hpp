@@ -334,6 +334,7 @@ public:
 
     void on_minute(LiveEngine& e, int m) override {
         z_ = zscore(e);
+        rehedge(e, m);
         if (!decision_minute(m) || !f_.ok || !std::isfinite(z_)) return;
         LiveDecisionScope log(e, name(), [this] { return "z " + live_fmt::num(z_) + ": " + note_; });
         const LiveInstrument* a = e.carry_future("NIFTY");
@@ -386,6 +387,52 @@ public:
     }
 
 private:
+    /// ONE LEG LEFT (2026-12-07). The 15:15 expiry roll closes a leg whose future expires today
+    /// (23 Nov 2026: the BANKNIFTY leg, Rs -39,488 booked) while the other leg, in a later
+    /// month, stays open: the pair was left as a naked NIFTY future. Whenever exactly one leg is
+    /// held, nothing is exiting and the pair has not been closed by its rule, the missing leg is
+    /// reopened, same side as before, in the next future; if that is refused, the other leg is
+    /// closed too. Checked every minute so a roll fill that lands after 15:15 is still repaired.
+    void rehedge(LiveEngine& e, int m) {
+        if (m < 9 * 60 + 15 || m > 15 * 60 + 29) return;
+        const LivePosition* pa = nullptr;
+        const LivePosition* pb = nullptr;
+        const std::vector<LivePosition> held_now = e.book().positions();   // owned here: pa/pb point into it
+        for (const auto& p : held_now) {
+            if (p.model != name()) continue;
+            if (p.exit_since_ns != 0) return;   // an exit is still working: wait for it
+            if (p.inst.underlying == "NIFTY") pa = &p;
+            else if (p.inst.underlying == "BANKNIFTY") pb = &p;
+        }
+        if ((pa == nullptr) == (pb == nullptr)) return;   // both legs, or flat
+        const bool need_b = pb == nullptr;
+        const LiveInstrument* fut = e.carry_future(need_b ? "BANKNIFTY" : "NIFTY");
+        const LivePosition& held = need_b ? *pa : *pb;
+        const int side = -held.side;
+        std::int64_t lots = 1;
+        if (!need_b && fut != nullptr) {
+            const double px_a = e.mid(fut->token), px_b = e.mid(held.inst.token);
+            if (px_a > 0.0 && px_b > 0.0)
+                lots = std::max<std::int64_t>(1, std::llround(f_.beta * px_b * static_cast<double>(held.inst.lot)
+                                                              / (px_a * static_cast<double>(fut->lot))));
+        }
+        std::string why;
+        const bool ok = fut != nullptr && !e.stale()
+                     && e.book().open(name(), *fut, side, lots, e.clock_ns(),
+                                      std::string(need_b ? "BANKNIFTY" : "NIFTY") + " leg reopened in " + fut->symbol
+                                          + " after the expiry roll closed it (the pair stays hedged)",
+                                      true, &why);
+        if (ok) {
+            note_ = std::string("Rolled the ") + (need_b ? "BANKNIFTY" : "NIFTY") + " leg into " + fut->symbol + ".";
+        } else {
+            e.book().close_if([this](const LivePosition& p) { return p.model == name(); }, e.clock_ns(),
+                              "the other leg could not be reopened after the expiry roll: "
+                                  + (fut == nullptr ? std::string("no next future") : e.stale() ? std::string("feed stale") : why));
+            note_ = "Closed the remaining leg: its pair could not be rebuilt after the roll.";
+        }
+        e.note_decision(name(), note_);
+    }
+
     [[nodiscard]] double zscore(const LiveEngine& e) const {
         const LiveInstrument* a = e.index_of("NIFTY");
         const LiveInstrument* b = e.index_of("BANKNIFTY");
