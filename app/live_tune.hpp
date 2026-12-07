@@ -292,6 +292,33 @@ inline void apply_obi_params(live::ObiTraderRules& r, const Params& p) {
 /// The HAR vol inputs (NIFTY, BANKNIFTY) as of a replayed day, for the IV/RV strike pick.
 using VolForDay = std::function<std::vector<live::LiveVolInputs>(const std::string& day)>;
 
+namespace detail {
+/// One study point's engine models: (the live vol surface, when `vol` is set, so the
+/// trader sells only a strike whose bid IV pays the RV forecast), its OBI hub, the trader.
+inline std::function<std::vector<std::unique_ptr<live::LiveModel>>(const Params&, const std::string&)>
+obi_study_maker(const live::ObiTraderRules& d, VolForDay vol, std::set<std::int64_t> holidays) {
+    return [d, vol = std::move(vol), holidays = std::move(holidays)](const Params& p, const std::string& day) {
+        live::ObiTraderRules r = d;
+        apply_obi_params(r, p);
+        std::vector<std::unique_ptr<live::LiveModel>> v;
+        if (vol) {
+            auto surface = std::make_unique<live::LiveVolSurfaceModel>(vol(day), holidays, std::filesystem::path{});
+            const live::LiveVolSurfaceModel* sf = surface.get();
+            r.ivrv_check = [sf](const live::LiveInstrument& o) { return sf->iv_check(o); };
+            r.ivrv_text = [sf](const live::LiveInstrument& o) { return sf->iv_text(o); };
+            v.push_back(std::move(surface));
+        }
+        live::ObiHub::Config hc;
+        hc.unders = {r.under};
+        auto hub = std::make_unique<live::ObiHub>(hc);
+        const live::ObiHub* h = hub.get();
+        v.push_back(std::move(hub));
+        v.push_back(std::make_unique<live::LiveObiTraderModel>(r, h));
+        return v;
+    };
+}
+} // namespace detail
+
 /// "obistop_banknifty_A": one grid a trade type, the seven exits as its points,
 /// option-sell mode. Never written to config; a study. With `vol` (altair_tune
 /// passes the FYERS history's HAR inputs) each point's engine also runs the live
@@ -311,25 +338,60 @@ using VolForDay = std::function<std::vector<live::LiveVolInputs>(const std::stri
             g.model = live::LiveObiTraderModel(d, nullptr).name();
             for (auto& [label, p] : obistop_candidates()) g.points.push_back(p);
             g.defaults = 0;
-            g.make_all_day = [d, vol, holidays](const Params& p, const std::string& day) {
-                live::ObiTraderRules r = d;
-                apply_obi_params(r, p);
-                std::vector<std::unique_ptr<live::LiveModel>> v;
-                if (vol) {
-                    auto surface = std::make_unique<live::LiveVolSurfaceModel>(vol(day), holidays, std::filesystem::path{});
-                    const live::LiveVolSurfaceModel* sf = surface.get();
-                    r.ivrv_check = [sf](const live::LiveInstrument& o) { return sf->iv_check(o); };
-                    r.ivrv_text = [sf](const live::LiveInstrument& o) { return sf->iv_text(o); };
-                    v.push_back(std::move(surface));
+            g.make_all_day = detail::obi_study_maker(d, vol, holidays);
+            out.push_back(std::move(g));
+        }
+    }
+    return out;
+}
+
+/// The OBI option-sell fine-tune (pre-registered, docs/research/obi_tune_2026-12-07.md):
+/// the stop is fixed at the stop study's pick (Rs 1,000 a trade); A and B try the
+/// imbalance threshold and how long it must hold, C and D the time stop; all try the
+/// option target. Point 0 is today's rules with that stop. Never written to config.
+[[nodiscard]] inline std::vector<Params> obitune_points(live::ObiType t) {
+    const Params stop{{"option_stop_pct", 1e9}, {"max_loss_trade", 1'000.0}};
+    std::vector<Params> out;
+    const bool ab = t == live::ObiType::A || t == live::ObiType::B;
+    for (const double tgt : {0.15, 0.30}) {
+        if (ab) {
+            for (const double e : {0.30, 0.45})
+                for (const double ms : {500.0, 2000.0}) {
+                    Params p = stop;
+                    p["obi_entry"] = e;
+                    p["persist_ms"] = ms;
+                    p["option_target_pct"] = tgt;
+                    out.push_back(p);
                 }
-                live::ObiHub::Config hc;
-                hc.unders = {r.under};
-                auto hub = std::make_unique<live::ObiHub>(hc);
-                const live::ObiHub* h = hub.get();
-                v.push_back(std::move(hub));
-                v.push_back(std::make_unique<live::LiveObiTraderModel>(r, h));
-                return v;
-            };
+        } else {
+            for (const double h : {5.0, 2.0, 10.0}) {
+                Params p = stop;
+                p["hold_min"] = h;
+                p["option_target_pct"] = tgt;
+                out.push_back(p);
+            }
+        }
+    }
+    return out;   // the first is today's rules (0.30 / 500 ms or 5 min, target 15%) with the Rs 1,000 stop
+}
+
+/// "obitune_nifty_D": one grid a trade type, the fine-tune points, option-sell mode,
+/// the IV/RV strike pick as in the stop study.
+[[nodiscard]] inline std::vector<Grid> obitune_grids(const std::vector<live::ObiUnderlying>& unders, VolForDay vol = {},
+                                                     std::set<std::int64_t> holidays = {}) {
+    std::vector<Grid> out;
+    for (const auto& u : unders) {
+        if (u.symbol != "BANKNIFTY" && u.symbol != "NIFTY") continue;
+        for (const live::ObiType t : live::kObiTypes) {
+            const live::ObiTraderRules d = obi_base_rules(u, t, live::ObiMode::SellOptions);
+            Grid g;
+            std::string lo = u.symbol;
+            for (char& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            g.key = "obitune_" + lo + "_" + live::obi_type_letter(t);
+            g.model = live::LiveObiTraderModel(d, nullptr).name();
+            g.points = obitune_points(t);
+            g.defaults = 0;
+            g.make_all_day = detail::obi_study_maker(d, vol, holidays);
             out.push_back(std::move(g));
         }
     }

@@ -154,11 +154,13 @@ int main(int argc, char** argv) {
         };
         for (auto& g : tn::obistop_grids(tn::obi_underlyings(root), vol, vh::read_holidays(root / "config/nse_holidays.csv")))
             grids.push_back(std::move(g));
+        for (auto& g : tn::obitune_grids(tn::obi_underlyings(root), vol, vh::read_holidays(root / "config/nse_holidays.csv")))
+            grids.push_back(std::move(g));
     }
     std::vector<const tn::Grid*> chosen;
     std::size_t engines = 0;
     for (const auto& g : grids)
-        if ((which == "all" && g.key.rfind("obistop_", 0) != 0) || g.key == which || g.key.rfind(which + "_", 0) == 0 || (which == "obi" && g.key.rfind("obi_", 0) == 0)) {
+        if ((which == "all" && g.key.rfind("obistop_", 0) != 0 && g.key.rfind("obitune_", 0) != 0) || g.key == which || g.key.rfind(which + "_", 0) == 0 || (which == "obi" && g.key.rfind("obi_", 0) == 0)) {
             chosen.push_back(&g);
             engines += g.points.size();
         }
@@ -250,7 +252,7 @@ int main(int argc, char** argv) {
                     }
             }
             // The stop study keeps every trade: day, setting, net, hold.
-            if (g.key.rfind("obistop_", 0) == 0) {
+            if (g.key.rfind("obistop_", 0) == 0 || g.key.rfind("obitune_", 0) == 0) {
                 std::ofstream f(root / "data/live/tune" / (g.key + "_trades.csv"), std::ios::trunc);
                 f << "day,setting,net,hold_s\n";
                 for (const auto& d : days)
@@ -289,7 +291,7 @@ int main(int argc, char** argv) {
             std::printf("  out of sample: %.2f (defaults %.2f) over %zu test day(s); best overall %s, Romano-Wolf p %.3f\n",
                         w.oos_total, w.defaults_total, w.test_days.size(), tn::params_text(g.points[w.final_choice]).c_str(), w.p_rw);
             std::printf("  verdict: %s\n", w.why.c_str());
-            if (w.accept && !dry_run && g.key.rfind("obistop_", 0) != 0) {   // the stop study is never written
+            if (w.accept && !dry_run && g.key.rfind("obistop_", 0) != 0 && g.key.rfind("obitune_", 0) != 0) {   // the stop study is never written
                 if (tn::write_params(root, g, g.points[w.final_choice], w, days.size(), today_text())) {
                     std::printf("  written: config/model_params/%s.toml (the engine reads it at its next start)\n", g.key.c_str());
                     ++written;
