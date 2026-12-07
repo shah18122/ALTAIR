@@ -363,7 +363,7 @@ if(TARGET altair_charges_toml AND Boost_FOUND)
     endif()
     # The event-driven strategies tuned on the recorded session tapes.
     add_executable(altair_tune tune_main.cpp)
-    target_link_libraries(altair_tune PRIVATE altair_live altair_charges_toml altair_flags)
+    target_link_libraries(altair_tune PRIVATE altair_live altair_analytics altair_charges_toml altair_flags)
     target_include_directories(altair_tune PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
     target_compile_definitions(altair_tune PRIVATE ALTAIR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     # The OBI trader's stocks for the next session, scored on a recorded one.

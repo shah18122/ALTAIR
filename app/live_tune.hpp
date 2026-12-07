@@ -53,6 +53,7 @@
 #include <live/threshold.hpp>
 #include <live/trade_stats.hpp>
 #include <live/universe.hpp>
+#include <live/vol_surface_model.hpp>
 #include <server/protocol.hpp>
 
 #include <algorithm>
@@ -64,6 +65,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -87,6 +89,8 @@ struct Grid {
     /// When set, a point's engine gets these models instead of make()'s one
     /// (the OBI trader needs its hub in front of it); `model` names the one judged.
     std::function<std::vector<std::unique_ptr<live::LiveModel>>(const Params&)> make_all;
+    /// As make_all, for models that need the replayed day (the stop study's RV forecast as of that day).
+    std::function<std::vector<std::unique_ptr<live::LiveModel>>(const Params&, const std::string& day)> make_all_day;
 };
 
 [[nodiscard]] inline std::string params_text(const Params& p) {
@@ -197,6 +201,8 @@ inline void apply_obi_params(live::ObiTraderRules& r, const Params& p) {
     r.max_hold_ns = static_cast<std::int64_t>(v * 60e9);
     get("option_target_pct", r.option_target_pct);
     get("option_stop_pct", r.option_stop_pct);
+    get("max_loss_trade", r.max_loss_trade);
+    get("vol_stop_k", r.vol_stop_k);
     v = r.passive_options ? 1.0 : 0.0;
     get("passive", v);
     r.passive_options = v >= 0.5;
@@ -262,6 +268,71 @@ inline void apply_obi_params(live::ObiTraderRules& r, const Params& p) {
                 };
                 out.push_back(std::move(g));
             }
+    return out;
+}
+
+// ---- the OBI option-sell stop-loss study (pre-registered, docs/research/obi_stop_study_2026-12-07.md) ----
+
+/// The seven exits compared, fixed before any result was seen. Everything else is
+/// today's rule. "Off" is a limit no trade reaches. The time stop, the pressure
+/// reversal (A, B), the 15:20 square-off and the Rs 5,000 daily limit stay in all.
+[[nodiscard]] inline std::vector<std::pair<std::string, Params>> obistop_candidates() {
+    constexpr double off_pct = 1e9, off_rs = 1e12;
+    return {
+        {"S0 today: premium +25% or Rs 2,000", {{"stop", 0}}},
+        {"S1 Rs 1,000 a trade", {{"stop", 1}, {"option_stop_pct", off_pct}, {"max_loss_trade", 1'000.0}}},
+        {"S2 no price stop", {{"stop", 2}, {"option_stop_pct", off_pct}, {"max_loss_trade", off_rs}}},
+        {"S3 premium 1.5x", {{"stop", 3}, {"option_stop_pct", 0.5}, {"max_loss_trade", off_rs}}},
+        {"S4 premium 2x", {{"stop", 4}, {"option_stop_pct", 1.0}, {"max_loss_trade", off_rs}}},
+        {"S5 future 2 sigma (5 min)", {{"stop", 5}, {"option_stop_pct", off_pct}, {"max_loss_trade", off_rs}, {"vol_stop_k", 2.0}}},
+        {"S6 time stop 2 min", {{"stop", 6}, {"option_stop_pct", off_pct}, {"max_loss_trade", off_rs}, {"hold_min", 2.0}}},
+    };
+}
+
+/// The HAR vol inputs (NIFTY, BANKNIFTY) as of a replayed day, for the IV/RV strike pick.
+using VolForDay = std::function<std::vector<live::LiveVolInputs>(const std::string& day)>;
+
+/// "obistop_banknifty_A": one grid a trade type, the seven exits as its points,
+/// option-sell mode. Never written to config; a study. With `vol` (altair_tune
+/// passes the FYERS history's HAR inputs) each point's engine also runs the live
+/// vol surface and the trader sells only a strike whose bid IV pays the RV
+/// forecast, as the live engine does; without it, the strike is picked as before.
+[[nodiscard]] inline std::vector<Grid> obistop_grids(const std::vector<live::ObiUnderlying>& unders, VolForDay vol = {},
+                                                     std::set<std::int64_t> holidays = {}) {
+    std::vector<Grid> out;
+    for (const auto& u : unders) {
+        if (u.symbol != "BANKNIFTY" && u.symbol != "NIFTY") continue;
+        for (const live::ObiType t : live::kObiTypes) {
+            const live::ObiTraderRules d = obi_base_rules(u, t, live::ObiMode::SellOptions);
+            Grid g;
+            std::string lo = u.symbol;
+            for (char& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            g.key = "obistop_" + lo + "_" + live::obi_type_letter(t);
+            g.model = live::LiveObiTraderModel(d, nullptr).name();
+            for (auto& [label, p] : obistop_candidates()) g.points.push_back(p);
+            g.defaults = 0;
+            g.make_all_day = [d, vol, holidays](const Params& p, const std::string& day) {
+                live::ObiTraderRules r = d;
+                apply_obi_params(r, p);
+                std::vector<std::unique_ptr<live::LiveModel>> v;
+                if (vol) {
+                    auto surface = std::make_unique<live::LiveVolSurfaceModel>(vol(day), holidays, std::filesystem::path{});
+                    const live::LiveVolSurfaceModel* sf = surface.get();
+                    r.ivrv_check = [sf](const live::LiveInstrument& o) { return sf->iv_check(o); };
+                    r.ivrv_text = [sf](const live::LiveInstrument& o) { return sf->iv_text(o); };
+                    v.push_back(std::move(surface));
+                }
+                live::ObiHub::Config hc;
+                hc.unders = {r.under};
+                auto hub = std::make_unique<live::ObiHub>(hc);
+                const live::ObiHub* h = hub.get();
+                v.push_back(std::move(hub));
+                v.push_back(std::make_unique<live::LiveObiTraderModel>(r, h));
+                return v;
+            };
+            out.push_back(std::move(g));
+        }
+    }
     return out;
 }
 
@@ -433,7 +504,8 @@ struct Pending {
             sl.grid = gi;
             sl.point = pi;
             sl.engine = std::make_unique<live::LiveEngine>(universe, cost, policy);
-            if (g.make_all) for (auto& m : g.make_all(g.points[pi])) sl.engine->add_model(std::move(m));
+            if (g.make_all_day) for (auto& m : g.make_all_day(g.points[pi], day)) sl.engine->add_model(std::move(m));
+            else if (g.make_all) for (auto& m : g.make_all(g.points[pi])) sl.engine->add_model(std::move(m));
             else sl.engine->add_model(g.make(g.points[pi]));
             sl.consumer = std::make_unique<live::LiveFeedConsumer>(*sl.engine);
             slots.push_back(std::move(sl));

@@ -18,6 +18,7 @@
 
 #include <app/demo_costs.hpp>
 #include <app/live_tune.hpp>
+#include <app/vol_history.hpp>
 #include <risk/charges_toml.hpp>
 
 #include <algorithm>
@@ -28,6 +29,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -133,10 +135,30 @@ int main(int argc, char** argv) {
     std::vector<tn::Grid> grids = tn::all_grids();
     for (auto& g : tn::obi_grids(tn::obi_underlyings(root))) grids.push_back(std::move(g));
     for (auto& g : tn::quoter_grids(tn::obi_underlyings(root))) grids.push_back(std::move(g));
+    {
+        // The stop study replays the IV/RV strike pick: the HAR RV forecast as of each
+        // replayed day, from the FYERS 5-minute store (never another source).
+        namespace vh = altair::app::vol_history;
+        auto cache = std::make_shared<std::map<std::string, std::vector<lv::LiveVolInputs>>>();   // one load a day (one thread)
+        const tn::VolForDay vol = [root, cache](const std::string& day) {
+            if (const auto it = cache->find(day); it != cache->end()) return it->second;
+            const std::int64_t d = lv::parse_day(day);
+            const vh::HistorySource hist = vh::find_history(root, {}, d);
+            std::string note;
+            std::vector<lv::LiveVolInputs> v{vh::vol_inputs("NIFTY", vh::daily_rv(vh::history_5m(hist.dir / "spot/nifty/5m", d)), note),
+                                             vh::vol_inputs("BANKNIFTY", vh::daily_rv(vh::history_5m(hist.dir / "spot/banknifty/5m", d)), note)};
+            std::printf("    %s IV/RV inputs from %s: NIFTY sigma/day %.3f %%, BANKNIFTY %.3f %% %s\n", day.c_str(), hist.what.c_str(),
+                        100 * v[0].sigma_day, 100 * v[1].sigma_day, note.c_str());
+            (*cache)[day] = v;
+            return v;
+        };
+        for (auto& g : tn::obistop_grids(tn::obi_underlyings(root), vol, vh::read_holidays(root / "config/nse_holidays.csv")))
+            grids.push_back(std::move(g));
+    }
     std::vector<const tn::Grid*> chosen;
     std::size_t engines = 0;
     for (const auto& g : grids)
-        if (which == "all" || g.key == which || g.key.rfind(which + "_", 0) == 0 || (which == "obi" && g.key.rfind("obi_", 0) == 0)) {
+        if ((which == "all" && g.key.rfind("obistop_", 0) != 0) || g.key == which || g.key.rfind(which + "_", 0) == 0 || (which == "obi" && g.key.rfind("obi_", 0) == 0)) {
             chosen.push_back(&g);
             engines += g.points.size();
         }
@@ -227,6 +249,18 @@ int main(int argc, char** argv) {
                         f << d.day << "," << p << ",\"" << tn::params_text(g.points[p]) << "\"" << b;
                     }
             }
+            // The stop study keeps every trade: day, setting, net, hold.
+            if (g.key.rfind("obistop_", 0) == 0) {
+                std::ofstream f(root / "data/live/tune" / (g.key + "_trades.csv"), std::ios::trunc);
+                f << "day,setting,net,hold_s\n";
+                for (const auto& d : days)
+                    for (std::size_t p = 0; p < g.points.size(); ++p)
+                        for (std::size_t k = 0; k < d.rec[p].trade_net.size(); ++k) {
+                            char b[96];
+                            std::snprintf(b, sizeof b, ",%zu,%.2f,%.1f\n", p, d.rec[p].trade_net[k], k < d.rec[p].hold_s.size() ? d.rec[p].hold_s[k] : 0.0);
+                            f << d.day << b;
+                        }
+            }
             // The stats sheet: every setting over every day.
             std::vector<lv::StatsSheet> sheets(g.points.size());
             {
@@ -255,7 +289,7 @@ int main(int argc, char** argv) {
             std::printf("  out of sample: %.2f (defaults %.2f) over %zu test day(s); best overall %s, Romano-Wolf p %.3f\n",
                         w.oos_total, w.defaults_total, w.test_days.size(), tn::params_text(g.points[w.final_choice]).c_str(), w.p_rw);
             std::printf("  verdict: %s\n", w.why.c_str());
-            if (w.accept && !dry_run) {
+            if (w.accept && !dry_run && g.key.rfind("obistop_", 0) != 0) {   // the stop study is never written
                 if (tn::write_params(root, g, g.points[w.final_choice], w, days.size(), today_text())) {
                     std::printf("  written: config/model_params/%s.toml (the engine reads it at its next start)\n", g.key.c_str());
                     ++written;
