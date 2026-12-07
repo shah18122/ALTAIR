@@ -1,0 +1,52 @@
+{
+ "nifty": {
+  "H1": {
+   "events_dev": 4012,
+   "events_holdout": 3593,
+   "event_rate_pct_bars": 4.587187432112598,
+   "branching_ratio": 0.7959915509946326,
+   "decay_half_life_min": 102.26043038711202,
+   "branching_ratio_tod": 0.773489914507789,
+   "half_life_tod_min": 95.72449707918418,
+   "converged": [
+    false,
+    false
+   ],
+   "holdout_loglik_per_event": {
+    "Poisson constant": -5.578265349658202,
+    "Poisson time-of-day": -5.586272128822976,
+    "Hawkes": -5.274643920280578,
+    "Hawkes + time-of-day": -5.26622805425482
+   },
+   "observed_vs_clock_minutes": [
+    347350.0,
+    357740.0
+   ]
+  }
+ },
+ "banknifty": {
+  "H1": {
+   "events_dev": 4253,
+   "events_holdout": 3597,
+   "event_rate_pct_bars": 4.863350485991996,
+   "branching_ratio": 0.7910017928769046,
+   "decay_half_life_min": 119.56972177155973,
+   "branching_ratio_tod": 0.7584807437444809,
+   "half_life_tod_min": 108.88420588695624,
+   "converged": [
+    false,
+    false
+   ],
+   "holdout_loglik_per_event": {
+    "Poisson constant": -5.572127735772591,
+    "Poisson time-of-day": -5.5869395169777984,
+    "Hawkes": -5.290054413355189,
+    "Hawkes + time-of-day": -5.282591854602138
+   },
+   "observed_vs_clock_minutes": [
+    347340.0,
+    357740.0
+   ]
+  }
+ }
+}

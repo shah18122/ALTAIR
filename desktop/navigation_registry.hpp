@@ -29,7 +29,7 @@ inline constexpr std::array<RetiredNavigationGroup, 6> kRetiredNavigationGroups{
     {"market", "trade"}, {"trades", "models"}, {"strategies", "models"}, {"data", "system"},
 }};
 inline constexpr std::array<int, 6> kNavigationGroupOrder{{0, 1, 2, 3, 4, 5}};
-inline constexpr std::array<NavigationPage, 47> kNavigationPages{{
+inline constexpr std::array<NavigationPage, 48> kNavigationPages{{
     {"market.grid", "Live Grid", 5},
     {"market.chart", "Chart", 5},
     {"market.terminal", "Terminal", 1},
@@ -77,6 +77,7 @@ inline constexpr std::array<NavigationPage, 47> kNavigationPages{{
     {"data.pipeline", "Data & Recorder", 4},
     {"trade.option-chain", "Option Chain", 1},   // 45: the Terminal's live chain
     {"trade.simulator", "Simulator", 1},         // 46: recorded-tape player + batch (OBI sim plan)
+    {"models.live", "Live Models", 2},           // 47: every model trading now, one panel each (was in the Terminal)
 }};
 /// Labels before the 2026-11-13 tidy; the CLI and saved links still accept them.
 inline constexpr std::array<std::pair<const char*, int>, 8> kLegacyNavigationLabels{{
@@ -89,14 +90,14 @@ inline constexpr std::array<std::pair<const char*, int>, 8> kLegacyNavigationLab
     {"Order Book Imbalance", 42},
     {"Who Does What", 44},
 }};
-// Traversal order is NOT a legacy page index. The eleven main screens in
+// Traversal order is NOT a legacy page index. The twelve main screens in
 // workflow order, then the Lab in alphabetical order. Retired routes (Live
 // Grid, Chart, the three old broker pages, Demo Trading) redirect instead;
 // the pages a screen is built from are its tabs (kNavigationScreens).
-inline constexpr std::array<int, 27> kNavigationOrder{{
+inline constexpr std::array<int, 28> kNavigationOrder{{
     38,
     2, 45, 42,
-    32, 39, 13,
+    47, 32, 39, 13,
     15,
     44, 34, 41,
     37, 10, 31, 22, 26, 30, 23, 18, 27, 16, 29, 20, 8, 17, 36, 9

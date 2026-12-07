@@ -155,6 +155,21 @@ int main() {
         check(s.bought == 2 && s.legs_open == 0, "both strangle legs bought back by the square-off");
     }
     {
+        // IV/RV strikes (2026-12-04): calm RV forecast -> a strangle at ~1 forecast sd, each leg's bid IV >= RV.
+        LiveStraddleRules R;
+        R.ivrv_sd = 1.0;
+        const Run s = session(0.004, R);
+        std::printf("    IV/RV strangle: %s\n", s.why_in.c_str());
+        check(s.sold_calls == 1 && s.sold_puts == 1 && s.put_strike < 24000.0 && s.call_strike > 24000.0,
+              "IV/RV strikes: one put below and one call above the money sold");
+        check(s.why_in.find("25d RR") != std::string::npos && s.why_in.find("var swap") != std::string::npos
+                  && s.why_in.find("bid IV") != std::string::npos,
+              "IV/RV strikes: the reason logs the smile and each leg's IV against RV");
+        check(s.bought == 2 && s.legs_open == 0, "IV/RV legs bought back by the square-off");
+        const Run w = session(0.02, R);
+        check(w.sold_calls + w.sold_puts == 0, "IV/RV strikes: RV forecast above IV sells nothing");
+    }
+    {
         LiveStraddleRules R;
         R.events.insert(today);
         const Run s = session(0.004, R);

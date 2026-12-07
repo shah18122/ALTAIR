@@ -1,0 +1,9 @@
+[Unit]
+Description=ALTAIR: ClickHouse load, weekdays 16:20 IST (after the 15:47 push)
+
+[Timer]
+OnCalendar=Mon..Fri 16:20 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

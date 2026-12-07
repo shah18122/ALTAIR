@@ -1,0 +1,15 @@
+[Unit]
+Description=ALTAIR: copy the day's ticks, bars, IV and FYERS history into ClickHouse (files stay the backup)
+After=clickhouse-server.service
+ConditionPathExists=/etc/clickhouse-server/config.d/altair.xml
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@ROOT@
+Slice=system.slice
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/bin/python3 @ROOT@/ops/linux/tsdb.py load --days 3 --go
+ExecStart=/usr/bin/python3 @ROOT@/ops/linux/tsdb.py history --go
+TimeoutStartSec=3h
