@@ -11,6 +11,7 @@ Nothing here sends an order. FYERS rows only (`docs/DATA_POLICY.md`).
 | `signal_study.py` | Family B: 12 direction signals x 2 indices, deflated Sharpe, PBO |
 | `option_proxy.py` | Family C: straddle proxy, Kelly sizing, stress tests, crash probability, Bachelier, carry curve |
 | `portfolio.py` | Family D: efficient frontier, min variance, Black-Litterman, PCA, Carhart-style |
+| `hawkes_study.py` | Hawkes process on big 5-minute moves: self-excitation test, daily and next-hour vol vs HAR |
 | `descriptive.py` | Family E: bell curve, variance ratio, Ito drag, fractals, Poisson, Fourier, BDS/Lyapunov, topology, optimisers |
 
 Run (about 25 minutes on 4 cores; needs `scipy scikit-learn xgboost catboost statsmodels ripser matplotlib`):
