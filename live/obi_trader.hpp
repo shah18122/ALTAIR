@@ -40,6 +40,19 @@
 //     sold passively, futures stay at the touch) and fills through the queue
 //     model; unfilled after the entry timeout, it is cancelled.
 //
+// NAKED (Smit, 2026-12-07): OBI is a scalp, so every position is one leg,
+// unhedged: a sold option has no protective long, a future no offsetting
+// leg. Nothing here adds one.
+//
+// SAME STRIKE, SAME SIDE: CONTINUE (Smit, 2026-12-07). While a position is
+// open, a new signal of the same view that would open the SAME instrument
+// (the same strike and kind, or the same future) keeps the position running
+// instead of closing it and opening it again: no second round of brokerage
+// and spread. Its time stop restarts, and the target is not taken while that
+// signal lasts (the stops and the loss limits still apply). A signal that
+// picks a different strike changes nothing; the position runs its own exits.
+// Each continuation is logged with its reason.
+//
 // EXITS (whichever comes first): the target; the stop in points (futures) or
 // premium percent (options); a loss of `max_loss_trade` rupees after
 // expenses; for A and B, the pressure reversed (OBI5 persistently against
@@ -292,6 +305,8 @@ public:
     void on_new_day(LiveEngine& e) override {
         day_ = e.today();
         trades_today_ = 0;
+        continued_ = 0;
+        cont_streak_ = target_held_ = false;
         halted_ = false;
         cooldown_until_ = 0;
         last_blocked_ns_ = 0;
@@ -328,6 +343,7 @@ public:
             if (const auto* f = hub_->flow_of(held_))
                 if (const LiveInstrument* in = e.instrument(held_)) v.fields.emplace_back(in->symbol, ObiHub::describe(f->signals()));
         v.fields.emplace_back("Trades today", std::to_string(trades_today_) + " of " + std::to_string(r_.max_trades_day));
+        v.fields.emplace_back("Same-strike continues", std::to_string(continued_));
         v.fields.emplace_back("Limits", "Rs " + num(r_.max_loss_trade, 0) + " a trade, Rs " + num(r_.max_daily_loss, 0) + " a day (paper)");
         return v;
     }
@@ -485,6 +501,7 @@ private:
         }
         held_ = in.token;
         entry_ns_ = ns;
+        cont_streak_ = target_held_ = false;
         ++trades_today_;
         note_ = std::string(side > 0 ? "BUY " : "SELL ") + in.symbol + ": " + reason;
         e.note_decision(name(), note_);
@@ -502,14 +519,36 @@ private:
         const bool option = p->inst.kind == LiveKind::Call || p->inst.kind == LiveKind::Put;
         const double move = (mark - p->entry) * p->side;   // rupees a unit in the position's favour
         const double u = e.book().unrealised(*p, ns);
+        // A new signal on this same strike and side: continue, not exit and re-enter.
+        std::string sig;
+        const bool same = same_strike_signal(e, *p, ns, sig);
+        if (same) {
+            entry_ns_ = ns;   // the time stop restarts
+            if (!cont_streak_) {
+                ++continued_;
+                e.note_decision(name(), "CONTINUE " + p->inst.symbol + ": new " + sig
+                                            + "; same strike and side as the open position, so it is kept (no exit, no re-entry, no extra costs); time stop restarts");
+                note_ = "continuing " + p->inst.symbol + ": " + sig;
+            }
+        } else {
+            target_held_ = false;
+        }
+        cont_streak_ = same;
         std::string exit;
+        bool at_target = false;
         if (option) {
             const double chg = p->entry > 0.0 ? (mark - p->entry) / p->entry : 0.0;   // short: a fall is the profit
-            if (chg <= -r_.option_target_pct) exit = "target: premium down " + live_fmt::pct(-chg, 1);
+            if (chg <= -r_.option_target_pct) { exit = "target: premium down " + live_fmt::pct(-chg, 1); at_target = true; }
             else if (chg >= r_.option_stop_pct) exit = "stop: premium up " + live_fmt::pct(chg, 1);
         } else {
-            if (move >= r_.target_pts) exit = "target: +" + live_fmt::num(move) + " pts";
+            if (move >= r_.target_pts) { exit = "target: +" + live_fmt::num(move) + " pts"; at_target = true; }
             else if (move <= -r_.stop_pts) exit = "stop: " + live_fmt::num(move) + " pts";
+        }
+        if (at_target && same) {
+            if (!target_held_)
+                e.note_decision(name(), "HOLD " + p->inst.symbol + ": " + exit + " reached, but the signal on this same strike is still on; held while it lasts");
+            target_held_ = true;
+            exit.clear();
         }
         if (exit.empty() && std::isfinite(u) && -u >= r_.max_loss_trade) exit = "max loss a trade: Rs " + live_fmt::num(-u, 0);
         if (exit.empty() && ns - entry_ns_ >= r_.max_hold_ns) exit = "time stop after " + live_fmt::num(static_cast<double>(r_.max_hold_ns) / 60e9, 0) + " min";
@@ -533,6 +572,30 @@ private:
         if (e.book().position(name(), held_) == nullptr) finish(e, ns);   // it filled at once
     }
 
+    /// Smit, 2026-12-07: does the trade type fire NOW with the same view as the open
+    /// position `p`, on the very instrument it would open (option mode: the strike
+    /// pick_option() would sell, with its IV/RV check; futures mode: the near
+    /// future)? Only inside entry hours, on a live feed, not halted. The option's
+    /// own book, spread and cost checks are an ENTRY's: nothing new is traded here.
+    [[nodiscard]] bool same_strike_signal(const LiveEngine& e, const LivePosition& p, std::int64_t ns, std::string& text) const {
+        if (fut_ == nullptr || hub_ == nullptr || halted_ || e.paused() || e.stale()) return false;
+        const int mod = live_minute_of_day(live_ist_minute_index(ns));
+        if (mod < r_.first_entry_minute || mod >= r_.last_entry_minute) return false;
+        const flow::FlowEngine* fe = hub_->flow_of(fut_->token);
+        if (fe == nullptr) return false;
+        std::string blocked;
+        const int dir = setup(e, fe->signals(), text, blocked);
+        if (dir == 0) return false;
+        const bool option = p.inst.kind == LiveKind::Call || p.inst.kind == LiveKind::Put;
+        const int view = option ? (p.inst.kind == LiveKind::Put ? 1 : -1) : p.side;
+        if (dir != view) return false;
+        if (!option) return r_.mode == ObiMode::Futures && p.inst.token == fut_->token;
+        if (r_.mode != ObiMode::SellOptions) return false;
+        std::string iv_why;
+        const LiveInstrument* o = pick_option(e, p.inst.kind, iv_why);
+        return o != nullptr && o->token == p.inst.token;
+    }
+
     /// The position is gone: book its result into the day's limits.
     void finish(LiveEngine& e, std::int64_t ns) {
         double last = 0.0;
@@ -551,6 +614,7 @@ private:
         }
         note_ = found ? "last trade Rs " + live_fmt::num(last, 0) + ", today Rs " + live_fmt::num(day, 0) : "entry did not fill";
         held_ = 0;
+        cont_streak_ = target_held_ = false;
     }
 
     /// A signal that could not be acted on, recorded at most every 30 s.
@@ -569,7 +633,9 @@ private:
     std::uint32_t held_ = 0;
     std::int64_t entry_ns_ = 0, cooldown_until_ = 0, last_blocked_ns_ = 0;
     int trades_today_ = 0;
+    int continued_ = 0;                        ///< times today a same-strike signal kept the position running
     bool halted_ = false;
+    bool cont_streak_ = false, target_held_ = false;   ///< for logging each continuation / held target once
     std::string note_, last_blocked_;
     /// The future's last reading, for view().
     struct SignalSeen { bool valid = false; double obi_short = 0.0, ofi_norm = 0.0, score = 0.0; } sig_;

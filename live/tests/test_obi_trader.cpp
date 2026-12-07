@@ -3,7 +3,9 @@
 // instrument; each of the four trade types (A bid pressure, B ask pressure,
 // C absorption, D withdrawal) enters on its own picture with its reasons and
 // is taken off at the target; the option mode SELLS a put on a long view and
-// never buys an option; a stop starts the cooldown; the daily loss halts.
+// never buys an option; a stop starts the cooldown; the daily loss halts;
+// a new signal on the SAME strike and side keeps the open position running
+// (no exit and re-entry, no second set of costs), a different strike does not.
 //
 // No check description here may contain the substring "F" "AIL" joined.
 
@@ -157,6 +159,12 @@ struct Rig {
         }
         print(kFut, 2400015, 2'000, 0);
     }
+    /// Every decision logged since the last call, one per line.
+    [[nodiscard]] std::string log() {
+        std::string all;
+        for (const auto& d : e->take_decisions()) all += d.text + "\n";
+        return all;
+    }
     [[nodiscard]] bool noted(const std::string& what) {
         for (const auto& d : e->take_decisions()) if (d.text.find(what) != std::string::npos) return true;
         return false;
@@ -238,8 +246,75 @@ int main() {
         for (const auto& q : g.e->book().positions())
             bought = bought || (q.side > 0 && (q.inst.kind == LiveKind::Call || q.inst.kind == LiveKind::Put));
         check(!bought, "no option is ever bought to open");
+        g.book(kFut, 2400000, 2400005, 1000, 1000, 22'800);   // the pressure fades: no signal now
         g.book(pe, 4200, 4210, 500, 700, 23'000);   // premium down 16 %
         check(g.e->book().flat(g.m->name()), "premium down past 15 %: bought back at the target");
+    }
+    {
+        // Smit, 2026-12-07: OBI is a scalp, naked. A new signal on the SAME strike and
+        // side as the open sale keeps it running: no buy-back and re-sale, no extra costs.
+        ObiTraderRules r = nifty_rules();
+        r.passive_options = false;
+        Rig g(ObiMode::SellOptions, r);
+        const std::uint32_t pe = g.token_of("NIFTY26OCT23950PE"), ce = g.token_of("NIFTY26OCT24050CE");
+        for (std::int64_t t = 100; t <= 20'000; t += 1'000) {
+            g.book(pe, 5000, 5010, 500, 700, t);
+            g.book(ce, 5000, 5010, 500, 700, t);
+        }
+        g.long_setup(true);
+        check(g.e->book().position(g.m->name(), pe) != nullptr, "continue: the long signal sold the 23950 put");
+        std::size_t legs = 0;
+        for (const auto& q : g.e->book().positions()) legs += q.model == g.m->name();
+        check(legs == 1, "naked: one leg, no hedge bought or sold with it");
+        std::string log = g.log();
+        check(log.find("CONTINUE NIFTY26OCT23950PE") != std::string::npos && log.find("no extra costs") != std::string::npos,
+              "the signal firing again on the same strike is logged as a continuation, with its reason");
+        g.print(kFut, 2400005, 22'900, 300);
+        g.book(kFut, 2400100, 2400105, 3000, 800, 23'000);   // still bid-heavy, buyers lifting
+        g.book(pe, 4200, 4210, 500, 700, 23'100);            // premium down 16 %: the target
+        check(g.e->book().position(g.m->name(), pe) != nullptr, "target reached while the same-strike signal is on: held, not bought back");
+        log = g.log();
+        check(log.find("HOLD NIFTY26OCT23950PE") != std::string::npos, "and the hold is logged with why");
+        check(g.e->book().trades().empty(), "no round trip booked, so no second set of costs");
+        g.book(kFut, 2400100, 2400105, 1000, 1000, 23'500);  // the signal ends
+        check(g.e->book().flat(g.m->name()), "the signal over: the target is taken");
+        check(g.e->book().trades().size() == 1 && g.e->book().trades().back().why_out.find("target") != std::string::npos,
+              "one trade from entry to exit, closed at the target");
+    }
+    {
+        // A signal that would sell a DIFFERENT strike does not hold the position.
+        ObiTraderRules r = nifty_rules();
+        r.passive_options = false;
+        Rig g(ObiMode::SellOptions, r);
+        const std::uint32_t pe = g.token_of("NIFTY26OCT23950PE"), ce = g.token_of("NIFTY26OCT24050CE");
+        for (std::int64_t t = 100; t <= 20'000; t += 1'000) {
+            g.book(pe, 5000, 5010, 500, 700, t);
+            g.book(ce, 5000, 5010, 500, 700, t);
+        }
+        g.long_setup(true);
+        check(g.e->book().position(g.m->name(), pe) != nullptr, "different strike: the 23950 put is sold");
+        g.quote(kIdx, 2410000, 2410010, 1, 1, 22'700);       // the money moves up 100: one strike out is now 24050
+        g.print(kFut, 2400005, 22'900, 300);
+        g.book(kFut, 2400100, 2400105, 3000, 800, 23'000);   // the signal is still on
+        g.book(pe, 4200, 4210, 500, 700, 23'100);
+        check(g.e->book().flat(g.m->name()), "the signal now points at the 24050 put: the 23950 put takes its target");
+    }
+    {
+        // Futures mode, same rule: the same future and side restarts the time stop.
+        ObiTraderRules r = nifty_rules();
+        r.max_hold_ns = 2'000'000'000;
+        Rig g(ObiMode::Futures, r);
+        g.long_setup(false);
+        check(!g.e->book().flat(g.m->name()), "futures continue: entered long");
+        for (std::int64_t t = 23'000; t <= 27'000; t += 500) {
+            g.print(kFut, 2400005, t - 100, 300);
+            g.book(kFut, 2400000, 2400005, 3000, 800, t, 500);
+        }
+        check(!g.e->book().flat(g.m->name()) && g.e->book().trades().empty(),
+              "the signal keeps firing on the same future past the 2 s time stop: kept, not closed and reopened");
+        for (std::int64_t t = 27'500; t <= 31'000; t += 500) g.book(kFut, 2400000, 2400005, 1000, 1000, t);
+        check(g.e->book().flat(g.m->name()) && g.e->book().trades().back().why_out.find("time stop") != std::string::npos,
+              "the signal gone: the time stop closes it");
     }
     {
         Rig g(ObiMode::SellOptions);   // the default: the sale rests at the ask
