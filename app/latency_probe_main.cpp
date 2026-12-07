@@ -11,7 +11,7 @@
 //      would have to beat to matter.
 //   2. TIMER WAKE-UP: a 100 us clock_nanosleep, --wakeups times, on --core
 //      (default: the "feed" core in config/latency.toml), with the plan's
-//      priority. The overshoot is the scheduling jitter a blocked thread pays
+//      priority (skipped in market hours unless --force). The overshoot is the scheduling jitter a blocked thread pays
 //      when its data arrives: what isolcpus/nohz_full/SCHED_FIFO shrink.
 //   4. SPIN JITTER (what a busy-polling thread loses): one thread per core,
 //      pinned, reads the clock in a tight loop for --spin-ms; every gap over
@@ -283,6 +283,10 @@ int main(int argc, char** argv) {
         json += "]";
     }
 
+    // Market hours (09:00-15:35 IST weekdays): the trading cores are in use.
+    const std::int64_t ist_min = ((ms_now / 60'000) + 330) % 1440;
+    const int ist_dow = static_cast<int>(((ms_now / 60'000 + 330) / 1440 + 4) % 7);   // 0 = Sunday
+    const bool market = ist_dow >= 1 && ist_dow <= 5 && ist_min >= 9 * 60 && ist_min < 15 * 60 + 35;
     // The wake-up test runs where the feed thread would: its core and priority.
     if (core == -2) {
         const auto it = plan.roles.find("feed");
@@ -291,15 +295,18 @@ int main(int argc, char** argv) {
     if (core >= 0) plan.roles["feed"].core = core;
     std::string where;
     LatencyHistogram wake;
-    std::thread th([&] { where = altair::latency::apply_thread(plan, "feed"); wake = wakeups(nwake); });
-    th.join();
-    line("\ntimer wake-up overshoot, 100 us sleeps (" + where + "): " + wake.text(1e3, "us"));
-    json += ", \"wakeup_where\": \"" + json_escape(where) + "\", \"wakeup_us\": " + wake.json(1e3);
+    if (market && !force) {
+        // The feed's core belongs to the live feed thread (same SCHED_FIFO priority) in the session:
+        // the probe would wait behind it and could delay it. Skipped unless --force.
+        line("\ntimer wake-up: skipped (market hours; the feed's core is live). --force to run it anyway.");
+    } else {
+        std::thread th([&] { where = altair::latency::apply_thread(plan, "feed"); wake = wakeups(nwake); });
+        th.join();
+        line("\ntimer wake-up overshoot, 100 us sleeps (" + where + "): " + wake.text(1e3, "us"));
+        json += ", \"wakeup_where\": \"" + json_escape(where) + "\", \"wakeup_us\": " + wake.json(1e3);
+    }
 
     // Spin jitter: what a busy-polling pinned thread loses, every chosen core at once.
-    const std::int64_t ist_min = ((ms_now / 60'000) + 330) % 1440;
-    const int ist_dow = static_cast<int>(((ms_now / 60'000 + 330) / 1440 + 4) % 7);   // 0 = Sunday
-    const bool market = ist_dow >= 1 && ist_dow <= 5 && ist_min >= 9 * 60 && ist_min < 15 * 60 + 35;
     if (spin_ms > 0 && market && !force) {
         line("\nspin jitter: skipped (market hours; it would take the trading cores). --force to run it anyway.");
     } else if (spin_ms > 0) {
