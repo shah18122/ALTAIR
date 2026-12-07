@@ -11,6 +11,13 @@
     <background_pool_size>2</background_pool_size>
     <background_merges_mutations_concurrency_ratio>2</background_merges_mutations_concurrency_ratio>
     <background_schedule_pool_size>4</background_schedule_pool_size>
+    <!-- With 2 x 2 = 4 merge slots, ClickHouse refuses to start unless these
+         MergeTree thresholds (defaults 20 and 8) fit inside the pool. -->
+    <merge_tree>
+        <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>
+        <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+        <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>2</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+    </merge_tree>
     <max_concurrent_queries>16</max_concurrent_queries>
     <!-- No telemetry-style logs filling the disk. -->
     <query_thread_log remove="1"/>
