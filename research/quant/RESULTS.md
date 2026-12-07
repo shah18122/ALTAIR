@@ -165,3 +165,33 @@ transforms above.
 4. Portfolio Sharpe difference is tested by a circular block bootstrap
    (6 months, 5000 draws), not the Ledoit-Wolf HAC formula.
 5. The BANKNIFTY stress uses the 48-day expiry recorded on 11-11.
+
+## Addendum 2026-12-07: Hawkes process
+
+Pre-registered in the HYPOTHESES.md addendum; code `hawkes_study.py`; numbers
+`results/hawkes_*.{csv,json}`. Events: 5-minute bars with |r| > 4x the slot's
+40-session median (about 4.7 % of bars).
+
+**H1, is it self-exciting? Yes, clearly.** Branching ratio 0.79 on both
+indices (about 4 in 5 big moves are triggered by an earlier one), excitement
+half-life about 100 minutes (NIFTY) and 120 minutes (BANKNIFTY). On the
+2023-26 holdout, with parameters fitted on 2018-22, Hawkes scores -5.27 /
+-5.29 log-likelihood per event against -5.58 / -5.57 for a constant-rate
+Poisson and -5.59 for a time-of-day Poisson: a large gain, out of sample.
+(Conservative: the Hawkes compensator counts the 3 % of clock minutes with
+no valid bar. BFGS flagged "not converged" from precision loss, as with GARCH.)
+
+**H2 / H3, does it forecast volatility beyond HAR? No.**
+
+| Test | NIFTY dev | NIFTY holdout | BANKNIFTY dev | BANKNIFTY holdout | Pass |
+|---|---|---|---|---|---|
+| H2 next-day vol, HAR + Hawkes intensity | -10.5 % | -1.1 % (Holm p 0.42) | -8.1 % | -1.8 % (Holm p 0.38) | No |
+| H3 next-hour vol, baseline + Hawkes intensity | +1.6 % | +0.1 % | +1.1 % | +0.3 % | No |
+
+Read: the clustering is real, but the recent realised variance HAR and the
+hourly baseline already use carries the same information, so the intensity
+adds nothing to the forecast. `models/hawkes.hpp` can stay in the curriculum
+as a feature; it does not earn a trading model. Trade-arrival Hawkes on ticks
+(order flow) needs the recorder's tapes, which are too few sessions so far.
+Deviation: H2's dev window starts 2021 (Hawkes parameters need 500 sessions
+of events, then 250 rows of training).
