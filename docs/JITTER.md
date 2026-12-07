@@ -26,9 +26,20 @@ thread sees. Results land in `data/verified/latency/probe-<day>.json`.
 | When | Kernel / tuning | Worst gap (any core) | Gaps >10 us / s | Gaps >100 us / s | Time lost |
 |---|---|---|---|---|---|
 | 2026-12-07 19:11 IST, before | 7.0.0-1014-aws, isolcpus/nohz_full/rcu_nocbs 2-7, C-state limit 2 us on 2-7 (core_qos), SMT on | 35.1 us (core 4); cores 6/7 under 8 us | 0 to 3.4 | 0 | 0.08-0.16 % |
-| after `--deep` | | | | | |
+| 2026-12-08 01:24 IST, after `--deep` | 7.0.0-1021-aws, isolcpus/nohz_full/rcu_nocbs 1-3,5-7, housekeeping 0,4, idle=poll (no C-states), no watchdogs, SMT on | 28.3 us (core 6); core 7 12.3 us | 0.2 to 0.8 | 0 | 0.088-0.093 % |
 
-Same run: timer wake-up p50 4.2 / p99 10.8 / max 62 us on core 2 (SCHED_FIFO 20).
+Timer wake-up on core 2 (SCHED_FIFO 20): before p50 4.2 / p99 10.8 / max 62 us; after p50 5.0 / p99 9.0 / max 16.4 us.
+
+After the reboot (2026-12-08, 4 minutes of uptime, one 10 s run):
+- No cpuidle on any cpu (idle=poll); IRQs only on 0 and 4. The NVMe queues now
+  fire on core 4 only (`nvme0q2` on core 7: 0), so core 7 has no device IRQs.
+- The local timer still ticks about 1000/s on the isolated cores while they
+  are idle; nohz_full stops it only when one task runs there.
+- Worst gap fell from 35.1 to 28.3 us and the >10 us gaps from up to 3.4/s to
+  0.8/s at most. Cores 6/7 were quieter in the baseline (7.9/7.3 us); one 10 s
+  run is noisy, so re-run during a quiet evening to confirm.
+- Chrony right after boot: 6.7 us RMS (0.8 us the day before; it settles over
+  an hour). No PTP clock: the PHC is still off.
 
 Notes from the server (2026-12-07):
 - The 2.1 M device interrupts on core 7 (the engine's) are the NVMe disk queue
