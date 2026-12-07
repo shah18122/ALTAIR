@@ -802,7 +802,7 @@ private:
                          [this, i] { show_page(i); }});
         }
         for (const auto& [view, label] : {std::pair{"watch", "Terminal: market watch"}, std::pair{"chain", "Terminal: option chain"},
-                                         std::pair{"models", "Terminal: models"}, std::pair{"positions", "Terminal: net positions"},
+                                         std::pair{"positions", "Terminal: net positions"},
                                          std::pair{"operations", "Terminal: operations"}})
             e.push_back({QString::fromUtf8(label), QStringLiteral("View"), QString{}, [this, v = QString::fromLatin1(view)] {
                              show_page(QStringLiteral("market.terminal"));
@@ -1844,6 +1844,18 @@ private:
         pages_->addWidget(new QWidget);
         // 46: Simulator -- a recorded session on the bus, and the batch scorer (desktop/simulator_page.hpp).
         pages_->addWidget(new SimulatorPage(source_root()));
+        // 47: Live Models -- the Terminal's models panel, moved to a page of
+        // its own (one panel per model). The Terminal still runs it, on its stream.
+        {
+            auto* live_models = new QWidget;
+            live_models->setObjectName(QStringLiteral("liveModelsPage"));
+            auto* lv = new QVBoxLayout(live_models);
+            lv->setContentsMargins(0, 0, 0, 0);
+            lv->addWidget(terminal_->live_models());
+            terminal_->live_models()->show();
+            terminal_->open_models = [this] { show_page(47); };
+            pages_->addWidget(live_models);
+        }
 
         // NAV ROWS AND PAGES MUST BE THE SAME NUMBER, and this is checked
         // rather than trusted.

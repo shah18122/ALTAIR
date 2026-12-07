@@ -618,8 +618,15 @@ int main(int argc, char** argv)
         check(term.findChild<QLabel*>(QStringLiteral("moversStrip")) != nullptr
                   && term.movers_text().contains(QStringLiteral("movers")),
               "the movers strip sits beside LIVE (waiting until prices arrive)");
-        check(term.show_view(QStringLiteral("models")) && term.show_view(QStringLiteral("watch")),
-              "Models (Ctrl+M) and back to the watch (F4)");
+        check(!term.show_view(QStringLiteral("models")) && term.show_view(QStringLiteral("watch")),
+              "no Models view on the Terminal any more (its own page); the watch (F4)");
+        bool opened = false;
+        term.open_models = [&opened] { opened = true; };
+        check(term.show_view(QStringLiteral("models")) && opened, "Ctrl+M / --terminal-view models open the Live Models page");
+        term.open_models = {};
+        bool models_btn = false;
+        for (auto* b : term.findChildren<QPushButton*>()) models_btn = models_btn || b->text() == QStringLiteral("Models");
+        check(!models_btn, "no Models button on the Terminal strip");
         MasterScrip ce;
         ce.token = 9030; ce.symbol = QStringLiteral("SBIN26OCT800CE"); ce.exchange = QStringLiteral("NFO");
         ce.segment = QStringLiteral("NFO-OPT"); ce.name = QStringLiteral("SBIN"); ce.type = QStringLiteral("CE");

@@ -1,0 +1,25 @@
+<!-- ALTAIR (ops/linux/clickhouse_setup.sh): /etc/clickhouse-server/config.d/altair.xml
+     ClickHouse shares the box with the recorder and the engine, so it is kept small
+     and quiet: localhost only, a quarter of RAM at most, few background threads,
+     and it never runs on the isolated cores (cpuset.sh keeps system.slice off them
+     08:45-15:50; the unit's drop-in nices it). -->
+<clickhouse>
+    <listen_host>127.0.0.1</listen_host>
+    <logger><level>warning</level><size>100M</size><count>3</count></logger>
+    <max_server_memory_usage_to_ram_ratio>0.25</max_server_memory_usage_to_ram_ratio>
+    <mark_cache_size>268435456</mark_cache_size>
+    <background_pool_size>2</background_pool_size>
+    <background_merges_mutations_concurrency_ratio>2</background_merges_mutations_concurrency_ratio>
+    <background_schedule_pool_size>4</background_schedule_pool_size>
+    <max_concurrent_queries>16</max_concurrent_queries>
+    <!-- No telemetry-style logs filling the disk. -->
+    <query_thread_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <latency_log remove="1"/>
+    <!-- Every table: ZSTD (ticks compress 8-15x; the CSVs stay as the backup). -->
+    <compression><case><method>zstd</method><level>3</level></case></compression>
+</clickhouse>

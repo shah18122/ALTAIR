@@ -2,7 +2,9 @@
 //
 // altair_live_engine runs every live model on the price service's stream and
 // paper-trades their signals (app/live_engine_main.cpp). This panel is its
-// window, inside the Terminal so it shares the Terminal's price stream:
+// window -- its own page, Models > Live Models (desktop page 47), on the
+// Terminal's price stream. Each model gets a panel of its own (mode, status,
+// state, why, open P&L, net today); the Table tab keeps the old grid:
 //   * every model: its state (watching, in position, done today, abstaining),
 //     its current reading, and -- always -- WHY it is or is not acting, from
 //     data/live/engine_state.json, refreshed every second;
@@ -34,6 +36,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFile>
+#include <QFrame>
+#include <QGridLayout>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -43,6 +47,8 @@
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -54,6 +60,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace altair::ui {
@@ -193,6 +200,20 @@ public:
         split->addWidget(fields_);
         split->setStretchFactor(0, 78);
         split->setStretchFactor(1, 22);
+        // One panel per model (default), or the table.
+        cards_area_ = new QScrollArea(this);
+        cards_area_->setObjectName(QStringLiteral("modelPanels"));
+        cards_area_->setWidgetResizable(true);
+        cards_area_->setFrameShape(QFrame::NoFrame);
+        cards_host_ = new QWidget(cards_area_);
+        cards_grid_ = new QGridLayout(cards_host_);
+        cards_grid_->setContentsMargins(0, 0, 0, 0);
+        cards_grid_->setSpacing(8);
+        cards_area_->setWidget(cards_host_);
+        view_ = new QTabWidget(this);
+        view_->setObjectName(QStringLiteral("modelsView"));
+        view_->addTab(cards_area_, QStringLiteral("Panels"));
+        view_->addTab(split, QStringLiteral("Table"));
 
         positions_ = make_live_table(10, {QStringLiteral("Model"), QStringLiteral("Symbol"), QStringLiteral("Side"),
                                           QStringLiteral("Qty"), QStringLiteral("Entry"), QStringLiteral("Mark"),
@@ -241,10 +262,10 @@ public:
         tabs_->addTab(by_model_, QStringLiteral("P&&L by model"));
         // Models above, money below: both always on screen.
         auto* stack = new QSplitter(Qt::Vertical, this);
-        stack->addWidget(split);
+        stack->addWidget(view_);
         stack->addWidget(tabs_);
-        stack->setStretchFactor(0, 55);
-        stack->setStretchFactor(1, 45);
+        stack->setStretchFactor(0, 62);
+        stack->setStretchFactor(1, 38);
         v->addWidget(stack, 1);
         simple_mode::watch(this, [this](bool simple) { apply_simple(simple); });
 
@@ -306,6 +327,13 @@ public:
         mark();
     }
     [[nodiscard]] QTableWidget* models_table() const noexcept { return models_; }
+    /// The per-model panels, in engine order (tests, screenshots).
+    [[nodiscard]] QList<QFrame*> model_panels() const {
+        QList<QFrame*> out;
+        for (const QString& n : card_order_) if (const auto it = cards_.find(n); it != cards_.end()) out << it->second.frame;
+        return out;
+    }
+    [[nodiscard]] QTabWidget* models_view() const noexcept { return view_; }
 
     /// A model's Paper/Live state, for its Mode button: 0 paper, 1 live,
     /// 2 live but the Terminal's LIVE is off, 3 paper only. Set by the Terminal.
@@ -365,6 +393,11 @@ private:
                 if (on_mode && m != 3) on_mode(name, m == 0);
             });
         }
+        style_mode(b, model);
+    }
+
+    /// A Mode button's label, colour and tip for `model` (table and panels alike).
+    void style_mode(QPushButton* b, const QString& model) {
         b->setProperty("model", model);
         const int m = mode_of ? mode_of(model) : 0;
         b->setEnabled(m != 3 && static_cast<bool>(on_mode));
@@ -379,7 +412,9 @@ private:
     }
 
     /// The Status cell: the nightly scoreboard's verdict (research/scoreboard/RULES.md).
-    void status_chip(int r, const QString& model) {
+    struct Verdict { QString status, tip; QColor color; };
+    /// A model's scoreboard verdict, from data/live/scoreboard.csv (read when it changes).
+    [[nodiscard]] Verdict verdict(const QString& model) {
         const QString path = root_ + QStringLiteral("/data/live/scoreboard.csv");
         const QDateTime mt = QFileInfo(path).lastModified();
         if (mt != scoreboard_mtime_) {
@@ -387,22 +422,116 @@ private:
             scoreboard_ = live::load_scoreboard(path.toStdString());
         }
         const live::ScoreRow* row = live::scoreboard_find(scoreboard_, model.toStdString());
-        const QString st = row ? QString::fromStdString(row->status) : QStringLiteral("—");
-        const QColor c = st == QLatin1String("FAILED")       ? QColor(0xF0, 0x7A, 0x6A)
-                       : st == QLatin1String("PAPER-PASS")   ? QColor(0x7E, 0xE7, 0x87)
-                       : st == QLatin1String("LIVE")         ? QColor(0xFF, 0xFF, 0xFF)
-                                                             : QColor(0x8A, 0x93, 0xA2);
-        live_set(models_, r, 6, st, c);
+        Verdict v;
+        v.status = row ? QString::fromStdString(row->status) : QStringLiteral("—");
+        v.color = v.status == QLatin1String("FAILED")     ? QColor(0xF0, 0x7A, 0x6A)
+                : v.status == QLatin1String("PAPER-PASS") ? QColor(0x7E, 0xE7, 0x87)
+                : v.status == QLatin1String("LIVE")       ? QColor(0xFF, 0xFF, 0xFF)
+                                                          : QColor(0x8A, 0x93, 0xA2);
+        v.tip = row ? QStringLiteral("%1\n%2 trades, %3 sessions, net after brokerage Rs %4, t %5")
+                          .arg(QString::fromStdString(row->why), QString::fromStdString(row->trades),
+                               QString::fromStdString(row->sessions),
+                               QString::fromStdString(row->net_after_brokerage),
+                               QString::fromStdString(row->t_session.empty() ? "-" : row->t_session))
+                    : QStringLiteral("Not on the scoreboard yet (nightly).");
+        return v;
+    }
+
+    void status_chip(int r, const QString& model) {
+        const Verdict v = verdict(model);
+        live_set(models_, r, 6, v.status, v.color);
         if (auto* it = models_->item(r, 6)) {
             it->setTextAlignment(Qt::AlignCenter);
-            it->setBackground(st == QLatin1String("LIVE") ? QColor(0xB3, 0x26, 0x1E) : QColor());
-            it->setToolTip(row ? QStringLiteral("%1\n%2 trades, %3 sessions, net after brokerage Rs %4, t %5")
-                                     .arg(QString::fromStdString(row->why), QString::fromStdString(row->trades),
-                                          QString::fromStdString(row->sessions),
-                                          QString::fromStdString(row->net_after_brokerage),
-                                          QString::fromStdString(row->t_session.empty() ? "-" : row->t_session))
-                               : QStringLiteral("Not on the scoreboard yet (nightly)."));
+            it->setBackground(v.status == QLatin1String("LIVE") ? QColor(0xB3, 0x26, 0x1E) : QColor());
+            it->setToolTip(v.tip);
         }
+    }
+
+    /// One model's panel: made once, filled from the state file and the marks.
+    struct Card {
+        QFrame* frame = nullptr;
+        QLabel *name = nullptr, *status = nullptr, *state = nullptr, *why = nullptr, *pos = nullptr, *pnl = nullptr;
+        QPushButton* mode = nullptr;
+        QPushButton* trades = nullptr;
+    };
+
+    Card& card(const QString& model) {
+        auto it = cards_.find(model);
+        if (it != cards_.end()) return it->second;
+        Card c;
+        c.frame = new QFrame(cards_host_);
+        c.frame->setObjectName(QStringLiteral("modelPanel"));
+        c.frame->setProperty("model", model);
+        c.frame->setFrameShape(QFrame::StyledPanel);
+        c.frame->setStyleSheet(QStringLiteral("QFrame#modelPanel{border:1px solid #2A313B;border-radius:6px;background:#12161C}"));
+        c.frame->setMinimumWidth(kCardMinWidth);
+        auto* v = new QVBoxLayout(c.frame);
+        v->setContentsMargins(10, 8, 10, 8);
+        v->setSpacing(4);
+        auto* head = new QHBoxLayout;
+        c.name = new QLabel(model, c.frame);
+        c.name->setStyleSheet(QStringLiteral("font-weight:700;font-size:13px"));
+        c.status = new QLabel(c.frame);
+        c.status->setObjectName(QStringLiteral("panelStatus"));
+        c.mode = new QPushButton(c.frame);
+        c.mode->setObjectName(QStringLiteral("modelMode"));
+        c.mode->setCursor(Qt::PointingHandCursor);
+        connect(c.mode, &QPushButton::clicked, this, [this, b = c.mode] {
+            const QString n = b->property("model").toString();
+            const int m = mode_of ? mode_of(n) : 0;
+            if (on_mode && m != 3) on_mode(n, m == 0);
+        });
+        head->addWidget(c.name, 1);
+        head->addWidget(c.status);
+        head->addWidget(c.mode);
+        v->addLayout(head);
+        c.state = new QLabel(c.frame);
+        c.state->setTextFormat(Qt::RichText);
+        v->addWidget(c.state);
+        c.why = new QLabel(c.frame);
+        c.why->setObjectName(QStringLiteral("panelWhy"));
+        c.why->setWordWrap(true);
+        c.why->setStyleSheet(QStringLiteral("color:#B8C0CC"));
+        v->addWidget(c.why);
+        c.pos = new QLabel(c.frame);
+        c.pos->setTextFormat(Qt::RichText);
+        c.pos->setWordWrap(true);
+        v->addWidget(c.pos);
+        auto* foot = new QHBoxLayout;
+        c.pnl = new QLabel(c.frame);
+        c.pnl->setObjectName(QStringLiteral("panelPnl"));
+        c.pnl->setTextFormat(Qt::RichText);
+        c.trades = new QPushButton(QStringLiteral("Trades"), c.frame);
+        c.trades->setCursor(Qt::PointingHandCursor);
+        connect(c.trades, &QPushButton::clicked, this, [this, model] { open_trades(model); });
+        foot->addWidget(c.pnl, 1);
+        foot->addWidget(c.trades);
+        v->addLayout(foot);
+        v->addStretch();
+        return cards_.emplace(model, c).first->second;
+    }
+
+    /// Lay the panels out in as many columns as fit.
+    void place_cards() {
+        const int w = cards_area_ != nullptr ? cards_area_->viewport()->width() : 0;
+        const int cols = std::max(1, w / (kCardMinWidth + 8));
+        while (cards_grid_->count() > 0) delete cards_grid_->takeAt(0);
+        int i = 0;
+        for (const QString& n : card_order_) {
+            const auto it = cards_.find(n);
+            if (it == cards_.end()) continue;
+            cards_grid_->addWidget(it->second.frame, i / cols, i % cols);
+            ++i;
+        }
+        for (int c = 0; c < cols; ++c) cards_grid_->setColumnStretch(c, 1);
+        cards_grid_->setRowStretch(i / cols + 1, 1);
+        cards_cols_ = cols;
+    }
+
+    void resizeEvent(QResizeEvent* e) override {
+        QWidget::resizeEvent(e);
+        const int w = cards_area_->viewport()->width();
+        if (std::max(1, w / (kCardMinWidth + 8)) != cards_cols_) place_cards();
     }
 
     void read_state() {
@@ -413,6 +542,9 @@ private:
                                             "themselves once the feed streams.</span>").arg(muted));
             models_->setRowCount(0);
             positions_cache_.clear();
+            for (auto& [n, c] : cards_) c.frame->deleteLater();
+            cards_.clear();
+            if (!card_order_.isEmpty()) { card_order_.clear(); place_cards(); }
             return;
         }
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
@@ -481,6 +613,36 @@ private:
             fields_by_row_.push_back(fv);
         }
         show_fields(models_->currentRow() < 0 ? 0 : models_->currentRow());
+        // The panels: one per model, in the engine's order; a model gone from the state loses its panel.
+        QStringList order;
+        for (int r = 0; r < ms.size(); ++r) {
+            const QJsonObject m = ms.at(r).toObject();
+            const QString name = m.value(QStringLiteral("name")).toString();
+            order << name;
+            Card& c = card(name);
+            style_mode(c.mode, name);
+            const Verdict vd = verdict(name);
+            c.status->setText(vd.status);
+            c.status->setToolTip(vd.tip);
+            c.status->setStyleSheet(QStringLiteral("padding:1px 6px;border-radius:3px;font-weight:700;color:%1;%2")
+                                        .arg(vd.color.name(), vd.status == QLatin1String("LIVE")
+                                                                  ? QStringLiteral("background:#B3261E") : QStringLiteral("border:1px solid #3A424E")));
+            const QString state = m.value(QStringLiteral("state")).toString();
+            const QString sc = state == QLatin1String("in position") ? QStringLiteral("#F4C95D")
+                             : state == QLatin1String("abstaining") ? QStringLiteral("#F07A6A") : QStringLiteral("#D0D6DE");
+            const QString sig = m.value(QStringLiteral("signal")).toString();
+            c.state->setText(QStringLiteral("<b style='color:%1'>%2</b>%3")
+                                 .arg(sc, state.toHtmlEscaped(),
+                                      sig.isEmpty() ? QString()
+                                                    : QStringLiteral(" <span style='color:#8A93A2'>· %1</span>").arg(sig.toHtmlEscaped())));
+            c.why->setText(m.value(QStringLiteral("reason")).toString());
+        }
+        for (auto it = cards_.begin(); it != cards_.end();) {
+            if (order.contains(it->first)) { ++it; continue; }
+            it->second.frame->deleteLater();
+            it = cards_.erase(it);
+        }
+        if (order != card_order_) { card_order_ = order; place_cards(); }
         positions_cache_.clear();
         for (const auto& x : o.value(QStringLiteral("positions")).toArray()) {
             const QJsonObject p = x.toObject();
@@ -591,6 +753,7 @@ private:
         const int n = static_cast<int>(positions_cache_.size());
         positions_->setRowCount(n);
         std::map<QString, double> open_pnl;
+        std::set<QString> unmarked;   ///< models with a leg no fresh quote marks
         double open_total = 0.0;
         bool open_complete = true;
         for (int i = 0; i < n; ++i) {
@@ -607,7 +770,7 @@ private:
             const double u = p.qty == 0 ? 0.0
                            : px > 0 ? static_cast<double>(p.side) * (mark_px - p.entry) * static_cast<double>(p.qty)
                                     : std::numeric_limits<double>::quiet_NaN();
-            if (std::isfinite(u)) { open_pnl[p.model] += u; open_total += u; } else { open_complete = false; }
+            if (std::isfinite(u)) { open_pnl[p.model] += u; open_total += u; } else { open_complete = false; unmarked.insert(p.model); }
             live_set(positions_, i, 0, p.model);
             live_set(positions_, i, 1, p.symbol);
             live_set(positions_, i, 2, p.side > 0 ? QStringLiteral("long") : QStringLiteral("short"),
@@ -654,6 +817,32 @@ private:
             live_set(by_model_, r, 5, live_models_detail::rupees(o), live_models_detail::pnl_color(o));
             live_set(by_model_, r, 6, s.unpriced ? QStringLiteral("—") : live_models_detail::rupees(s.today), live_models_detail::pnl_color(s.today));
             ++r;
+        }
+        // Each panel: its open positions, marked, and its money.
+        std::map<QString, QStringList> legs;
+        for (const Pos& p : positions_cache_)
+            legs[p.model] << QStringLiteral("%1 %2 %3").arg(p.side > 0 ? QStringLiteral("long") : QStringLiteral("short"))
+                                 .arg(p.qty).arg(p.symbol.toHtmlEscaped());
+        for (auto& [name, c] : cards_) {
+            const auto l = legs.find(name);
+            c.pos->setText(l == legs.end() ? QStringLiteral("<span style='color:#8A93A2'>flat</span>")
+                                           : l->second.join(QStringLiteral(" · ")));
+            const auto o = open_pnl.find(name);
+            const double op = unmarked.count(name) != 0 ? std::numeric_limits<double>::quiet_NaN()
+                            : o == open_pnl.end() ? 0.0 : o->second;
+            const auto s = by.find(name);
+            const bool priced = s == by.end() || !s->second.unpriced;
+            const double td = s == by.end() ? 0.0 : s->second.today, all = s == by.end() ? 0.0 : s->second.net;
+            const int n = s == by.end() ? 0 : s->second.trades;
+            c.pnl->setText(QStringLiteral("<span style='color:#8A93A2'>open</span> <b style='color:%1'>%2</b> "
+                                          "<span style='color:#8A93A2'>· today</span> <b style='color:%3'>%4</b> "
+                                          "<span style='color:#8A93A2'>· all %5 trips</span> <b style='color:%6'>%7</b>")
+                               .arg(live_models_detail::pnl_color(op).name(), live_models_detail::rupees(op),
+                                    live_models_detail::pnl_color(td).name(),
+                                    priced ? live_models_detail::rupees(td) : QStringLiteral("—"))
+                               .arg(n)
+                               .arg(live_models_detail::pnl_color(all).name(),
+                                    priced ? live_models_detail::rupees(all) : QStringLiteral("—")));
         }
         const QString muted = QString::fromLatin1(theme_token::kTextMuted);
         totals_->setText(QStringLiteral("<span style='color:%1'>%2 trips · gross</span> <b>%3</b> "
@@ -742,6 +931,14 @@ private:
     bool filling_ = false;
     QString trades_day_;
     QTableWidget* by_model_ = nullptr;
+    static constexpr int kCardMinWidth = 380;
+    QTabWidget* view_ = nullptr;
+    QScrollArea* cards_area_ = nullptr;
+    QWidget* cards_host_ = nullptr;
+    QGridLayout* cards_grid_ = nullptr;
+    int cards_cols_ = 0;
+    std::map<QString, Card> cards_;
+    QStringList card_order_;
     QProcess* engine_ = nullptr;
     QTimer file_timer_, mark_timer_;
     std::map<std::string, live::ScoreRow> scoreboard_;
