@@ -303,7 +303,7 @@ public:
         if (arb.isEmpty()) {
             demo_state_->setText(QStringLiteral(
                 "<span style='color:#E3B341'>Demo trading is waiting: the models engine has not reported the cross-exchange "
-                "arbitrage yet. It starts by itself once the live feed (or SIM) streams — Terminal → Models.</span>"));
+                "arbitrage yet. It starts by itself once the live feed (or SIM) streams — Trade → Live Models.</span>"));
         } else {
             const QString src = st.value(QStringLiteral("source")).toString();
             demo_state_->setText(QStringLiteral("<b style='color:%1'>DEMO TRADING %2</b> · %3 · <b>%4</b> — %5<br>%6")

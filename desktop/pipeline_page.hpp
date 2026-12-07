@@ -117,7 +117,7 @@ inline constexpr std::array<PipelineStep, 10> kPipelineSteps{{
      "data/live/feed_status.json", 30},
     {"3  Tape recorder", "altair_feed_recorder (started by step 2)", "08:50 to 15:45",
      "the bus 127.0.0.1:7421", "every tick and book: data/store/tapes/<day>/", "data/store/tapes/{day}", 120},
-    {"4  Models engine", "altair_live_engine, started by the desktop (Terminal → Models) once the feed streams",
+    {"4  Models engine", "altair_live_engine, started by the desktop (Trade → Live Models) once the feed streams",
      "09:15 to 15:30, only while the desktop is open",
      "the bus 127.0.0.1:7421 + history (data/store/fyers, newest snapshot) + config/model_params",
      "data/live/engine_state.json, paper trades data/live/paper/trades.csv, decisions + journal",
@@ -153,12 +153,12 @@ struct PipelineModel {
 inline constexpr std::array<PipelineModel, 10> kPipelineModels{{
     {"Straddle IV>=RV NIFTY / BANKNIFTY", "ATM straddle bid/ask, spot, INDIA VIX off the bus; HAR realised vol from FYERS history",
      "sells the nearest-expiry ATM straddle when forecast IV (bid) >= forecast RV; buys a leg back 50 % above its sale",
-     "data/live/paper/trades.csv + decisions (why it did or did not sell)", "Terminal → Models"},
+     "data/live/paper/trades.csv + decisions (why it did or did not sell)", "Trade → Live Models"},
     {"Strangle (band edge) NIFTY / BANKNIFTY", "the 80 % volatility band from history, option bids off the bus",
      "sells the band's edges at 09:20, buys back at 15:20 (stop2x variant: at double)",
-     "data/live/paper/trades.csv", "Terminal → Models"},
+     "data/live/paper/trades.csv", "Trade → Live Models"},
     {"Volatility band", "spot and realised vol", "nothing: the reading the strangle sells on", "engine_state.json",
-     "Terminal → Models"},
+     "Trade → Live Models"},
     {"OBI A-D BANKNIFTY / NIFTY", "every 5- or 50-level book and trade print of the future and ATM +/-5 strikes",
      "A bid pressure, B ask pressure, C absorption, D withdrawal: the near future, or sells a put / call one strike out",
      "data/live/paper/trades.csv (each entry and exit with its OBI numbers)", "Trade → Order Book"},
@@ -166,15 +166,15 @@ inline constexpr std::array<PipelineModel, 10> kPipelineModels{{
      "data/live/paper/trades.csv", "Trade → Order Book"},
     {"Diffusion BANKNIFTY / NIFTY", "who moves first: future, index, bank stocks, ATM +/-2 options (lead-lag every tick)",
      "sells the option still above the price the future implies, or the future behind its stocks",
-     "data/live/diffusion/trades.csv + diffusion_<day>.csv every 15 min", "Terminal → Models"},
+     "data/live/diffusion/trades.csv + diffusion_<day>.csv every 15 min", "Trade → Live Models"},
     {"Direction models", "1-minute bars and the forecast curriculum's trained models",
-     "the near future at 10:15 when a forecast clears its cost", "data/live/paper/trades.csv", "Terminal → Models"},
+     "the near future at 10:15 when a forecast clears its cost", "data/live/paper/trades.csv", "Trade → Live Models"},
     {"Pairs / Stat-arb", "BANKNIFTY vs NIFTY spread; NIFTY 50 residuals", "futures at 15:15, carried overnight",
      "data/live/paper/trades.csv", "Lab → Pair Trading"},
     {"Arbitrage / OHL (threshold)", "NSE vs BSE quotes; every near future at 09:15", "can send REAL orders only with its own switch on and LIVE armed",
      "data/live/paper/trades.csv, LIVE: data/live_orders/strategy_trades.csv", "Lab → Arbitrage / Threshold"},
     {"Desk Trader", "every model above + altair_trader's call + the vol premium's reading",
-     "one consensus call at 10:30, paper only", "data/live/paper/trades.csv", "Terminal → Models"},
+     "one consensus call at 10:30, paper only", "data/live/paper/trades.csv", "Trade → Live Models"},
 }};
 
 /// The three status-bar questions: is today's token there, is the recorder
@@ -238,7 +238,7 @@ public:
             "Every step of the trading day in the order it runs, then every model the engine runs: what each one reads, "
             "what it writes and whether it has done it today. FYERS is the only source of data and the only broker. "
             "The recorder runs on the server whether or not this window is open; the models run only while this "
-            "desktop is open (Terminal → Models). Every model trades paper unless the LIVE switch names it."), this);
+            "desktop is open (Trade → Live Models). Every model trades paper unless the LIVE switch names it."), this);
         note->setWordWrap(true);
         set_role(note, QStringLiteral("note"));
         v->addWidget(note);

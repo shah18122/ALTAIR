@@ -16,7 +16,7 @@ public:
         setCursor(Qt::SplitHCursor);
         setFocusPolicy(Qt::StrongFocus);
         setStyleSheet(QStringLiteral(
-            "#navigationResizeHandle{background:#293942;}"
+            "#navigationResizeHandle{background:transparent;}"
             "#navigationResizeHandle:hover,#navigationResizeHandle:focus{background:#B5803F;}"));
     }
 protected:

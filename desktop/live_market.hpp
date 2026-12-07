@@ -1151,7 +1151,7 @@ public:
         search_->setPlaceholderText(QStringLiteral("Find in watch  (Ctrl+F)"));
         search_->setClearButtonEnabled(true);
         search_->setMaximumWidth(180);
-        sim_btn_ = new QPushButton(QStringLiteral("SIMULATION"), this);
+        sim_btn_ = new QPushButton(QStringLiteral("Simulation\u2026"), this);
         sim_btn_->setObjectName(QStringLiteral("simulationButton"));
         sim_btn_->setToolTip(QStringLiteral("Replay a chosen day through the simulator: date, start time, speed, start and stop"));
         bar->addWidget(search_);

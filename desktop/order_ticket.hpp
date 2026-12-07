@@ -561,10 +561,8 @@ public:
         auto* row = new QHBoxLayout;
         buy_ = new QPushButton(QStringLiteral("REQUEST BUY"), this);
         sell_ = new QPushButton(QStringLiteral("REQUEST SELL"), this);
-        buy_->setStyleSheet(QStringLiteral(
-            "background:#1E6B3A;color:#EAF7EE;padding:8px;font-weight:bold;"));
-        sell_->setStyleSheet(QStringLiteral(
-            "background:#8C2F2F;color:#FBEAEA;padding:8px;font-weight:bold;"));
+        buy_->setProperty("variant", QStringLiteral("buy"));
+        sell_->setProperty("variant", QStringLiteral("sell"));
         const bool allowed = may(role_, Capability::RequestOrder);
         buy_->setEnabled(allowed);
         sell_->setEnabled(allowed);

@@ -77,7 +77,7 @@ inline constexpr std::array<NavigationPage, 48> kNavigationPages{{
     {"data.pipeline", "Data & Recorder", 4},
     {"trade.option-chain", "Option Chain", 1},   // 45: the Terminal's live chain
     {"trade.simulator", "Simulator", 1},         // 46: recorded-tape player + batch (OBI sim plan)
-    {"models.live", "Live Models", 2},           // 47: every model trading now, one panel each (was in the Terminal)
+    {"models.live", "Live Models", 1},           // 47: every model trading now, one panel each (was in the Terminal)
 }};
 /// Labels before the 2026-11-13 tidy; the CLI and saved links still accept them.
 inline constexpr std::array<std::pair<const char*, int>, 8> kLegacyNavigationLabels{{

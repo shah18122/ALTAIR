@@ -329,11 +329,7 @@ public:
             into->addWidget(r);
         };
         const auto rule = [&rule_in, h] { rule_in(h); };
-        auto* title = new QLabel(QStringLiteral(
-            "<span style='color:#F0B765;font-weight:800;letter-spacing:2px'>"
-            "TERMINAL</span>"), strip);
-        h->addWidget(title);
-        rule();
+        // The page name is in the app bar; the strip starts with the indices.
         nifty_ = make_tile(strip, h);
         bnf_ = make_tile(strip, h);
         vix_ = make_tile(strip, h);
@@ -364,14 +360,17 @@ public:
         // The market watch is home; Enter on a scrip opens its option chain.
         // The live models have a page of their own (Models > Live Models, Ctrl+M).
         // Simple / Advanced, for the watch, the chain and the models alike.
-        ctl->addWidget(simple_mode::button(strip));
-        rule_in(ctl);
+        // Simple / Advanced is in the app bar, for every page alike.
         live_orders_btn_ = new QPushButton(QStringLiteral("Live orders"), strip);
         live_orders_btn_->setObjectName(QStringLiteral("liveOrdersButton"));
         live_orders_btn_->setToolTip(QStringLiteral("Every order sent to FYERS today and what became of it; cancel from here"));
         ctl->addWidget(live_orders_btn_);
         // LIVE: off by default. On sends Buy/Sell to FYERS through the order
         // router after a typed confirmation (live_trading.hpp).
+        auto* orders_caption = new QLabel(QStringLiteral("Orders"), strip);
+        set_role(orders_caption, QStringLiteral("faint"));
+        orders_caption->setToolTip(QStringLiteral("Where Buy/Sell from the Terminal go: PAPER (simulated) or LIVE (FYERS)"));
+        ctl->addWidget(orders_caption);
         live_btn_ = new QPushButton(QStringLiteral("PAPER"), strip);
         live_btn_->setObjectName(QStringLiteral("liveSwitch"));
         live_btn_->setProperty("variant", QStringLiteral("paper"));
