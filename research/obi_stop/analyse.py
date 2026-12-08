@@ -66,6 +66,10 @@ def boot_se(xs, reps=20000, seed=11):
 
 
 def pbo(mat):
+    return pbo_matrix(mat)
+
+
+def pbo_matrix(mat):
     """CSCV (Bailey et al.): days split into S blocks, every half in-sample; the share of
     splits where the in-sample best is below the median out of sample."""
     T = len(mat)
@@ -77,15 +81,20 @@ def pbo(mat):
     for ins in itertools.combinations(range(S), S // 2):
         i_rows = [r for b in ins for r in blocks[b]]
         o_rows = [r for b in range(S) if b not in ins for r in blocks[b]]
-        i_perf = [sum(mat[r][s] for r in i_rows) for s in range(N)]
-        o_perf = [sum(mat[r][s] for r in o_rows) for s in range(N)]
-        best = max(range(N), key=lambda s: i_perf[s])
-        rank = sum(o_perf[s] <= o_perf[best] for s in range(N)) / (N + 1)
+        n = len(mat[0])
+        i_perf = [sum(mat[r][s] for r in i_rows) for s in range(n)]
+        o_perf = [sum(mat[r][s] for r in o_rows) for s in range(n)]
+        best = max(range(n), key=lambda s: i_perf[s])
+        rank = sum(o_perf[s] <= o_perf[best] for s in range(n)) / (n + 1)
         logits.append(math.log(rank / (1 - rank)))
     return sum(l <= 0 for l in logits) / len(logits)
 
 
 def dsr(xs, srs_all):
+    return dsr_n(xs, srs_all, N)
+
+
+def dsr_n(xs, srs_all, N):
     """Deflated Sharpe Ratio (Bailey & Lopez de Prado) of daily series xs, N trials."""
     T = len(xs)
     sr = sharpe(xs)

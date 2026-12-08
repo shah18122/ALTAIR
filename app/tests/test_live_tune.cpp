@@ -216,6 +216,18 @@ int main() {
         check(s6.max_hold_ns == 120'000'000'000 && s6.option_stop_pct > 1e6, "S6: a 2-minute time stop, no price stop");
     }
     {
+        // The pre-registered fine-tune: A/B 8 points, C/D 6, the Rs 1,000 stop in all, today's rules first.
+        const auto tg = tn::obitune_grids({{"NIFTY", 10.0, 6.0, 1.0}, {"NYKAA", 0.80, 0.40, 0.05}});
+        check(tg.size() == 4 && tg[0].key == "obitune_nifty_A" && tg[0].points.size() == 8 && tg[3].key == "obitune_nifty_D"
+                  && tg[3].points.size() == 6 && tg[0].make_all_day != nullptr,
+              "the fine-tune: one grid a trade type, 8 points for A/B, 6 for C/D, no stock");
+        const live::ObiTraderRules d = tn::obi_base_rules({"NIFTY", 10.0, 6.0, 1.0}, live::ObiType::D, live::ObiMode::SellOptions);
+        live::ObiTraderRules r0 = d;
+        tn::apply_obi_params(r0, tg[3].points[0]);
+        check(r0.max_loss_trade == 1'000.0 && r0.option_stop_pct > 1e6 && r0.max_hold_ns == d.max_hold_ns && r0.option_target_pct == d.option_target_pct,
+              "the fine-tune's first point is today's rules with the Rs 1,000 stop");
+    }
+    {
         const auto qg = tn::quoter_grids({{"BANKNIFTY", 25.0, 15.0, 2.0}, {"NYKAA", 0.80, 0.40, 0.05}});
         check(qg.size() == 2 && qg[0].key == "obiq_banknifty" && qg[0].points.size() == 27 && qg[0].model == "OBI quoter BANKNIFTY"
                   && qg[0].make_all != nullptr,
