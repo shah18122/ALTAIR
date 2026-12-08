@@ -1,8 +1,9 @@
 # The DCV desktop over Cloudflare (altair.thesmitshah.com)
 
 Open the ALTAIR desktop at `https://altair.thesmitshah.com` from any network,
-with no pem key and no SSH tunnel. Only Smit's email gets past Cloudflare
-Access; DCV's own Linux-password login still follows. `/fyers/*` on the same
+with no pem key and no SSH tunnel. Since 2026-12-08 there is no Cloudflare
+Access gate on the desktop (Smit's choice: the email OTP never arrived), so the
+DCV Linux-password login is the only lock: keep that password long and unique. `/fyers/*` on the same
 host stays open for the FYERS redirect and webhook.
 
 ## What carries what
@@ -13,7 +14,7 @@ One Cloudflare tunnel, `altair`, run by `cloudflared` on the server
 | Path on altair.thesmitshah.com | Goes to | Access |
 |---|---|---|
 | `/fyers/*` | `http://127.0.0.1:80` (altair-fyers-callback.service) | Bypass (everyone) |
-| everything else | `https://localhost:8443` (DCV, noTLSVerify) | Allow: Smit's email only |
+| everything else | `https://localhost:8443` (DCV, noTLSVerify) | none (DCV password only) |
 
 - The market feed, the recorder and FYERS orders do **not** use the tunnel:
   they keep their direct path (AF_XDP on enp39s0, DPDK on the spare card).
@@ -29,8 +30,10 @@ One Cloudflare tunnel, `altair`, run by `cloudflared` on the server
 1. **Server login:** `cloudflared tunnel login` as ubuntu, open the link,
    authorize thesmitshah.com. This leaves `~/.cloudflared/cert.pem` (server only).
 2. **Access apps** (Zero Trust -> Access -> Applications -> Add -> Self-hosted):
-   - *ALTAIR desktop*: domain `altair.thesmitshah.com`, path empty;
-     policy Allow, Include -> Emails -> Smit's email; One-time PIN login.
+   - *ALTAIR desktop* (optional, removed 2026-12-08): domain
+     `altair.thesmitshah.com`, path empty; policy Allow, Include -> Emails ->
+     Smit's email. Without it, the script prints a WARNING that the desktop is
+     public; that is expected now.
    - *ALTAIR FYERS*: domain `altair.thesmitshah.com`, path `fyers`;
      policy **Bypass**, Include -> Everyone.
 3. **Tunnel:** `sudo ops/linux/desk_tunnel.sh --dns` creates the tunnel,
