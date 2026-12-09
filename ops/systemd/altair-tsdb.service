@@ -1,5 +1,5 @@
 [Unit]
-Description=ALTAIR: copy the day's ticks, bars, IV and FYERS history into ClickHouse (files stay the backup)
+Description=ALTAIR: copy the day's ticks, bars, IV, FYERS history and chains into ClickHouse, build the timeline and gap report (files stay the backup)
 After=clickhouse-server.service
 ConditionPathExists=/etc/clickhouse-server/config.d/altair.xml
 
@@ -12,4 +12,6 @@ Nice=19
 IOSchedulingClass=idle
 ExecStart=/usr/bin/python3 @ROOT@/ops/linux/tsdb.py load --days 3 --go
 ExecStart=/usr/bin/python3 @ROOT@/ops/linux/tsdb.py history --go
+# Every other source, the one timeline, and the gap report (ops/linux/datalib.py).
+ExecStart=/usr/bin/python3 @ROOT@/ops/linux/datalib.py all --go
 TimeoutStartSec=3h

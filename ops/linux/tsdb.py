@@ -190,7 +190,9 @@ class ClickHouse:
     def _post(self, sql: str, body=None, timeout: float = 3600) -> str:
         params = {"query": sql, "date_time_input_format": "best_effort",
                   "input_format_csv_empty_as_default": "1", "input_format_with_names_use_header": "1",
-                  "input_format_skip_unknown_fields": "1", "max_insert_threads": "1", "max_threads": "2"}
+                  "input_format_skip_unknown_fields": "1", "max_insert_threads": "1", "max_threads": "2",
+                  # FYERS history spans years of monthly partitions in one file.
+                  "max_partitions_per_insert_block": "1000"}
         c = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         headers = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password}
         if body is not None:
