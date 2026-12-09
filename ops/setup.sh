@@ -303,6 +303,8 @@ install -d -o "$user" -g "$user" "$home/.config" "$auto"
 sed -e '/^Categories=/a X-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=5' "$apps/altair.desktop" > "$auto/altair.desktop"
 chown "$user:$user" "$auto/altair.desktop"
 echo "launchers in $apps; ALTAIR opens at login ($auto/altair.desktop)"
+# A trading server never sleeps, blanks or locks.
+ALTAIR_USER="$user" "$root/ops/linux/no_sleep.sh" >/dev/null
 
 step "9/9 latency tuning"
 if [ "$tune" = 1 ] && [ -n "$blocked" ]; then
