@@ -12,6 +12,8 @@ Nice=19
 IOSchedulingClass=idle
 ExecStart=/usr/bin/python3 @ROOT@/ops/linux/tsdb.py load --days 3 --go
 ExecStart=/usr/bin/python3 @ROOT@/ops/linux/tsdb.py history --go
+# NSE F&O bhavcopy of the last 10 days (separate source: expired F&O, daily; docs/DATA_POLICY.md).
+ExecStart=/usr/bin/python3 @ROOT@/ops/linux/bhavcopy.py --go
 # Every other source, the one timeline, and the gap report (ops/linux/datalib.py).
 ExecStart=/usr/bin/python3 @ROOT@/ops/linux/datalib.py all --go
 TimeoutStartSec=3h

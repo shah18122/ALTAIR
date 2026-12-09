@@ -8,8 +8,9 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || dirname "$0"/..)"
 
-# The only files allowed to name the source: the rule, its lock, and this scan.
-allow='^(docs/DATA_POLICY\.md|app/data_policy\.hpp|tools/check_data_policy\.sh)$'
+# The only files allowed to name the source: the rule, its lock, this scan, and
+# (since 2026-12-10) the ClickHouse library's separate, tagged loader and its docs.
+allow='^(docs/DATA_POLICY\.md|app/data_policy\.hpp|tools/check_data_policy\.sh|ops/linux/bhavcopy\.py|ops/linux/datalib\.py|ops/systemd/altair-tsdb\.service|docs/TSDB\.md|ops/linux/tests/test_bhavcopy\.py)$'
 # Company names that merely contain the letters (NSE equity master).
 benign='SADBHAV|VAIBHAV'
 pattern='bhav|udiff|_(fo|cm)_0_0_0_'
