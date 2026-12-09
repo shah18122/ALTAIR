@@ -27,6 +27,8 @@
     <text_log remove="1"/>
     <processors_profile_log remove="1"/>
     <latency_log remove="1"/>
+    <!-- ops/linux/ch_backup.py: BACKUP ... TO File() writes only here (daily, to altair-data releases). -->
+    <backups><allowed_path>/srv/altair-chbackup/</allowed_path></backups>
     <!-- Every table: ZSTD (ticks compress 8-15x; the CSVs stay as the backup). -->
     <compression><case><method>zstd</method><level>3</level></case></compression>
 </clickhouse>

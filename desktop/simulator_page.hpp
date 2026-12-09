@@ -17,7 +17,8 @@
 //     (altair.timeline_1m: FYERS first, recorder where FYERS has none) over any
 //     date range; summary, days and trades show here.
 //   * GAPS: data/live/chsim/gaps.csv (ops/linux/datalib.py gaps): per trading
-//     day, what the library has and what is missing.
+//     day, what the library has and what is missing; conflicts.csv and
+//     conflicts_worst.csv: where sources disagree (ops/linux/ticklib.py).
 
 #pragma once
 
@@ -364,6 +365,13 @@ private:
         gap_note_->setWordWrap(true);
         auto* refresh = new QPushButton(QStringLiteral("Refresh"), w);
         refresh->setObjectName(QStringLiteral("gapRefresh"));
+        gap_view_ = new QComboBox(w);
+        gap_view_->setObjectName(QStringLiteral("gapView"));
+        gap_view_->addItem(QStringLiteral("Gaps"), QStringLiteral("gaps.csv"));
+        gap_view_->addItem(QStringLiteral("Conflicts"), QStringLiteral("conflicts.csv"));
+        gap_view_->addItem(QStringLiteral("Worst conflicts"), QStringLiteral("conflicts_worst.csv"));
+        connect(gap_view_, &QComboBox::currentIndexChanged, this, [this] { show_gaps(); });
+        row->addWidget(gap_view_);
         row->addWidget(gap_note_, 1);
         row->addWidget(refresh);
         gv->addLayout(row);
@@ -396,7 +404,7 @@ private:
                                        : QStringLiteral("%1 trading days since %2. Complete: %3")
                                              .arg(o.value(QStringLiteral("days")).toInt())
                                              .arg(o.value(QStringLiteral("since")).toString(), full.isEmpty() ? QStringLiteral("none") : full.join(QStringLiteral(", "))));
-        simulator_detail::fill_table(gaps_, simulator_detail::read_csv(base + QStringLiteral("gaps.csv"), 5000));
+        simulator_detail::fill_table(gaps_, simulator_detail::read_csv(base + gap_view_->currentData().toString(), 5000));
     }
 
     QPushButton* button(const QString& text, const QString& name) {
@@ -501,6 +509,7 @@ private:
     QDateEdit *bt_from_ = nullptr, *bt_to_ = nullptr;
     QLineEdit* bt_params_ = nullptr;
     QLabel *bt_summary_ = nullptr, *gap_note_ = nullptr;
+    QComboBox* gap_view_ = nullptr;
     QTableWidget *bt_days_ = nullptr, *bt_trades_ = nullptr, *gaps_ = nullptr;
     QTimer timer_;
     quint64 seq_ = 1;
