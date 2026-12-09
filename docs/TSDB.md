@@ -25,3 +25,24 @@ column becomes a new table column; a ClickHouse that is down means nothing is
 loaded and nothing else changes.
 
     clickhouse-client -q "SELECT fyers, count(), min(recv_time), max(recv_time) FROM altair.trades WHERE day = today() GROUP BY fyers"
+
+## One library, one timeline (2026-12-09)
+
+`ops/linux/datalib.py` puts every other source next to the recorder's tables and
+lines them up (`all --go` runs in `altair-tsdb.service` after the day's load):
+
+| Table | From |
+|---|---|
+| `fyers_candles` | every FYERS candle series (NIFTY, BANKNIFTY, VIX, continuous futures; 1m-1d): `data/store/fyers` + altair-data `candles/` |
+| `fyers_chain_1m` | FYERS 1-minute bars of every saved option chain (all strikes and expiries FYERS listed that day) |
+| `chain_snap` | the 09:20 and 15:27 FYERS chain snapshots |
+| `other_1m` | drive-ticks and dataset bars (altair-data `merged/`): **not FYERS**, never in the timeline |
+| `timeline_1m` | one row per (symbol, minute) 09:15-15:29: FYERS candle where FYERS has one, else the recorder's bar; OI from the recorder; `source` says which |
+
+`datalib.py gaps` writes `data/live/chsim/gaps.csv` (+ `gaps.md`): per trading day
+what each source has and what is missing, and what altair-data on GitHub lacks.
+
+Backtests on it: `ops/linux/chsim.py run --strategy orb|ma_cross|straddle_sell|strangle_sell
+--under NIFTY --from D --to D [--params k=v,...]`, or the desktop's Simulator > Backtest tab.
+Results in `data/live/chsim/runs/`. A day without the data a strategy needs is skipped and
+listed, never filled from another source. Simulator > Gaps shows the gap table.
