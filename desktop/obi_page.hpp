@@ -59,6 +59,9 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QFontDatabase>
+#include <QFrame>
+#include <QResizeEvent>
 #include <QFile>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -69,6 +72,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTabWidget>
@@ -350,8 +354,15 @@ class FlowLadder final : public QWidget {
 public:
     explicit FlowLadder(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("flowLadder"));
-        setMinimumWidth(360);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        measure();
+    }
+
+    /// The ladder's font: the system monospace at the app's size (never smaller).
+    [[nodiscard]] QFont ladder_font() const {
+        QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        f.setPointSizeF(std::max(9.0, font().pointSizeF()));
+        return f;
     }
 
     /// The book to draw, `rows` levels a side at most. Null: never delivered.
@@ -393,41 +404,47 @@ public:
         mark(bids_, last_bid_, bid_change_);
         mark(asks_, last_ask_, ask_change_);
         const int shown = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(rows_), std::max(bids_.size(), asks_.size())));
-        setFixedHeight(kHead + (2 * std::max(shown, 1) + 1) * kRow + 4);
+        setFixedHeight(head_h_ + (2 * std::max(shown, 1) + 1) * row_h_ + 4);
         update();
     }
+    /// The width with the orders and sweep columns; narrower than this they are left out.
+    [[nodiscard]] int full_width() const noexcept { return full_w_; }
     void clear_history() { last_bid_.clear(); last_ask_.clear(); bid_change_.clear(); ask_change_.clear(); }
     [[nodiscard]] int bid_rows() const noexcept { return static_cast<int>(std::min<std::size_t>(bids_.size(), static_cast<std::size_t>(rows_))); }
     [[nodiscard]] int ask_rows() const noexcept { return static_cast<int>(std::min<std::size_t>(asks_.size(), static_cast<std::size_t>(rows_))); }
 
 protected:
+    void changeEvent(QEvent* e) override {
+        if (e->type() == QEvent::FontChange) measure();
+        QWidget::changeEvent(e);
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter g(this);
         g.fillRect(rect(), QColor(theme_token::kCanvas));
-        QFont f = font();
-        f.setStyleHint(QFont::Monospace);
-        f.setFamily(QStringLiteral("Consolas"));
-        f.setPointSizeF(std::max(7.5, f.pointSizeF() - 0.5));
-        g.setFont(f);
+        g.setFont(ladder_font());
         const int w = width();
-        // Columns: orders | change | bid qty (bar) | price | ask qty (bar) | change | orders | cumulative
-        const int c_ord = 34, c_chg = 52, c_cum = 70;
-        const int c_px = 84;
-        const int c_qty = std::max(60, (w - 2 * c_ord - 2 * c_chg - c_px - c_cum) / 2);
+        const int kRow = row_h_, kHead = head_h_;
+        // Columns: orders | change | bid qty (bar) | price | ask qty (bar) | change | orders | cumulative.
+        // Every width comes from the font (measure()), so nothing overlaps or clips.
+        const bool extra = w >= full_w_;
+        const int c_ord = extra ? c_ord_ : 0, c_chg = c_chg_, c_cum = extra ? c_cum_ : 0, c_px = c_px_;
+        const int c_qty = std::max(c_qty_min_, (w - 2 * c_ord - 2 * c_chg - c_px - c_cum) / 2);
         const int x_bord = 0, x_bchg = x_bord + c_ord, x_bq = x_bchg + c_chg, x_px = x_bq + c_qty, x_aq = x_px + c_px,
                   x_achg = x_aq + c_qty, x_aord = x_achg + c_chg, x_cum = x_aord + c_ord;
         g.setPen(QColor(theme_token::kTextMuted));
         const auto head = [&](int x, int cw, const char* t, int align) {
             g.drawText(QRect(x, 0, cw, kHead), align | Qt::AlignVCenter, QString::fromUtf8(t));
         };
-        head(x_bord, c_ord, "ord", Qt::AlignRight);
+        if (extra) head(x_bord, c_ord, "ord", Qt::AlignRight);
         head(x_bchg, c_chg, "Δ", Qt::AlignRight);
-        head(x_bq, c_qty, "bid size", Qt::AlignRight);
+        head(x_bq, c_qty - 3, "bid size", Qt::AlignRight);
         head(x_px, c_px, "price", Qt::AlignHCenter);
-        head(x_aq, c_qty, "ask size", Qt::AlignLeft);
+        head(x_aq + 3, c_qty - 3, "ask size", Qt::AlignLeft);
         head(x_achg, c_chg, "Δ", Qt::AlignLeft);
-        head(x_aord, c_ord, "ord", Qt::AlignLeft);
-        head(x_cum, c_cum, "sweep", Qt::AlignRight);
+        if (extra) {
+            head(x_aord, c_ord, "ord", Qt::AlignLeft);
+            head(x_cum, c_cum, "sweep", Qt::AlignRight);
+        }
         if (never_) {
             g.setPen(QColor(theme_token::kTextFaint));
             g.drawText(rect().adjusted(0, kHead, 0, 0), Qt::AlignHCenter | Qt::AlignTop,
@@ -460,8 +477,8 @@ protected:
             g.setPen(QColor(theme_token::kText));
             g.drawText(QRect(x_aq + 3, y, c_qty - 3, kRow), Qt::AlignLeft | Qt::AlignVCenter, order_flow_detail::units(l.qty));
             g.setPen(QColor(theme_token::kTextFaint));
-            if (l.orders > 0) g.drawText(QRect(x_aord, y, c_ord, kRow), Qt::AlignLeft | Qt::AlignVCenter, QString::number(l.orders));
-            g.drawText(QRect(x_cum, y, c_cum - 4, kRow), Qt::AlignRight | Qt::AlignVCenter, order_flow_detail::units(ask_cum[static_cast<std::size_t>(i)]));
+            if (extra && l.orders > 0) g.drawText(QRect(x_aord, y, c_ord, kRow), Qt::AlignLeft | Qt::AlignVCenter, QString::number(l.orders));
+            if (extra) g.drawText(QRect(x_cum, y, c_cum - 4, kRow), Qt::AlignRight | Qt::AlignVCenter, order_flow_detail::units(ask_cum[static_cast<std::size_t>(i)]));
             QColor col;
             const QString c = chg_text(ask_change_, l.price_paise, col);
             if (!c.isEmpty()) { g.setPen(col); g.drawText(QRect(x_achg + 2, y, c_chg - 2, kRow), Qt::AlignLeft | Qt::AlignVCenter, c); }
@@ -485,6 +502,7 @@ protected:
                 g.setPen(QColor(theme_token::kTextFaint));
                 t = QStringLiteral("one side of the book is empty");
             }
+            if (g.fontMetrics().horizontalAdvance(t) > w - 8) t.remove(QStringLiteral("spread ")).replace(QStringLiteral("mid "), QString()).replace(QStringLiteral("micro "), QStringLiteral("µ "));
             g.drawText(QRect(0, y, w, kRow), Qt::AlignHCenter | Qt::AlignVCenter, t);
         }
         cum = 0;
@@ -500,8 +518,8 @@ protected:
             g.setPen(QColor(theme_token::kText));
             g.drawText(QRect(x_bq, y, c_qty - 3, kRow), Qt::AlignRight | Qt::AlignVCenter, order_flow_detail::units(l.qty));
             g.setPen(QColor(theme_token::kTextFaint));
-            if (l.orders > 0) g.drawText(QRect(x_bord, y, c_ord - 2, kRow), Qt::AlignRight | Qt::AlignVCenter, QString::number(l.orders));
-            g.drawText(QRect(x_cum, y, c_cum - 4, kRow), Qt::AlignRight | Qt::AlignVCenter, order_flow_detail::units(cum));
+            if (extra && l.orders > 0) g.drawText(QRect(x_bord, y, c_ord - 2, kRow), Qt::AlignRight | Qt::AlignVCenter, QString::number(l.orders));
+            if (extra) g.drawText(QRect(x_cum, y, c_cum - 4, kRow), Qt::AlignRight | Qt::AlignVCenter, order_flow_detail::units(cum));
             QColor col;
             const QString c = chg_text(bid_change_, l.price_paise, col);
             if (!c.isEmpty()) { g.setPen(col); g.drawText(QRect(x_bchg, y, c_chg - 2, kRow), Qt::AlignRight | Qt::AlignVCenter, c); }
@@ -510,7 +528,23 @@ protected:
 
 private:
     struct Change { qint64 d = 0; qint64 ms = 0; };
-    static constexpr int kRow = 17, kHead = 18;
+    /// Column widths and row height from the font; the minimum width is their sum.
+    void measure() {
+        const QFontMetrics fm(ladder_font());
+        const auto adv = [&](const char* t) { return fm.horizontalAdvance(QString::fromUtf8(t)); };
+        c_ord_ = adv("999") + 8;
+        c_chg_ = adv("+99,999") + 6;
+        c_px_ = adv("99999.95") + 12;
+        c_cum_ = adv("99,99,999") + 8;
+        c_qty_min_ = adv("9,99,999") + 8;
+        row_h_ = fm.height() + 6;
+        head_h_ = fm.height() + 8;
+        full_w_ = 2 * c_ord_ + 2 * c_chg_ + c_px_ + c_cum_ + 2 * c_qty_min_;
+        setMinimumWidth(2 * c_chg_ + c_px_ + 2 * c_qty_min_);
+    }
+    int full_w_ = 0;
+    int c_ord_ = 34, c_chg_ = 52, c_px_ = 84, c_cum_ = 70, c_qty_min_ = 60;
+    int row_h_ = 20, head_h_ = 22;
     bool never_ = true;
     int rows_ = 20;
     int levels_ = 0;
@@ -575,56 +609,166 @@ public:
         head_->setWordWrap(true);
         v->addWidget(head_);
 
+        // Sizing (Smit, 2026-12-09: "do sizing properly"). The ladder keeps the
+        // width its columns need and no more; the rest goes to the right side:
+        // the four types and the strikes (sized to their 11 rows, no scroll,
+        // no empty band) beside a fixed-width punch column, then the tape and
+        // the trader's record side by side. Narrower windows stack the punch
+        // under the strikes and move the record into the tabs (relayout()).
         auto* split = new QSplitter(Qt::Horizontal, this);
         split->setObjectName(QStringLiteral("flowSplit"));
         split->setChildrenCollapsible(false);
+        split->setHandleWidth(6);
+        split_ = split;
 
         // Left: the ladder of the open contract.
         ladder_ = new FlowLadder;
-        auto* scroll = new QScrollArea(split);
-        scroll->setObjectName(QStringLiteral("flowLadderScroll"));
-        scroll->setWidget(ladder_);
-        scroll->setWidgetResizable(true);
-        scroll->setMinimumWidth(380);
-        split->addWidget(scroll);
+        ladder_scroll_ = new QScrollArea(split);
+        ladder_scroll_->setObjectName(QStringLiteral("flowLadderScroll"));
+        ladder_scroll_->setWidget(ladder_);
+        ladder_scroll_->setWidgetResizable(true);
+        ladder_scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        ladder_scroll_->setFrameShape(QFrame::NoFrame);
+        split->addWidget(ladder_scroll_);
 
-        // Middle: the four types, the strikes, then the tabs.
-        auto* mid = new QWidget(split);
-        auto* mv = new QVBoxLayout(mid);
-        mv->setContentsMargins(0, 0, 0, 0);
-        mv->setSpacing(6);
-        auto* cards = new QGridLayout;
-        cards->setSpacing(6);
+        // Right: everything else.
+        auto* right_scroll = new QScrollArea(split);
+        right_scroll->setObjectName(QStringLiteral("obiRightScroll"));
+        right_scroll->setWidgetResizable(true);
+        right_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        right_scroll->setFrameShape(QFrame::NoFrame);
+        right_ = new QWidget;
+        right_->setObjectName(QStringLiteral("obiRight"));
+        right_scroll->setWidget(right_);
+        auto* rv = new QVBoxLayout(right_);
+        rv->setContentsMargins(0, 0, 0, 0);
+        rv->setSpacing(8);
+        split->addWidget(right_scroll);
+
+        top_grid_ = new QGridLayout;
+        top_grid_->setSpacing(8);
+        rv->addLayout(top_grid_, 0);
+
+        // The four types, then the strikes.
+        auto* centre = new QWidget(right_);
+        cards_w_ = centre;
+        cards_grid_ = new QGridLayout(centre);
+        cards_grid_->setContentsMargins(0, 0, 0, 0);
+        cards_grid_->setSpacing(8);
         for (std::size_t k = 0; k < 4; ++k) {
-            auto* c = new QLabel(mid);
+            auto* c = new QLabel(centre);
             c->setObjectName(QStringLiteral("obiSignal") + QString::fromLatin1(live::obi_type_letter(live::kObiTypes[k])));
             c->setTextFormat(Qt::RichText);
             c->setWordWrap(true);
-            c->setMinimumHeight(58);
+            c->setMinimumHeight(64);
+            c->setMinimumWidth(150);
+            c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             c->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-            c->setStyleSheet(QStringLiteral("QLabel{border:1px solid %1;border-radius:4px;padding:5px;}").arg(QString::fromLatin1(theme_token::kBorder)));
             cards_[k] = c;
-            cards->addWidget(c, static_cast<int>(k / 2), static_cast<int>(k % 2));
+            style_card(k, 0);
         }
-        mv->addLayout(cards);
-        strikes_ = make_live_table(9, {QStringLiteral("CE OBI5"), QStringLiteral("CE OBI-N w"), QStringLiteral("CE bid × ask"), QStringLiteral("CE book"),
+        strikes_ = make_live_table(9, {QStringLiteral("CE OBI5"), QStringLiteral("CE OBI-N"), QStringLiteral("CE bid × ask"), QStringLiteral("CE book"),
                                        QStringLiteral("Strike"), QStringLiteral("PE book"), QStringLiteral("PE bid × ask"), QStringLiteral("PE OBI5"),
-                                       QStringLiteral("PE OBI-N w")}, mid);
+                                       QStringLiteral("PE OBI-N")}, right_);
         strikes_->setObjectName(QStringLiteral("obiStrikes"));
         strikes_->setToolTip(QStringLiteral("Click a call or put to open it on the ladder; click the strike column for the future."));
-        strikes_->setMinimumHeight(12 * 22);
-        mv->addWidget(strikes_, 3);
+        strikes_->verticalHeader()->setDefaultSectionSize(26);
+        strikes_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        strikes_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        strikes_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        // Every column as wide as its text; the strike column in the middle takes the spare.
+        strikes_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        strikes_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
         QObject::connect(strikes_, &QTableWidget::cellClicked, this, [this](int row, int col) { strike_clicked(row, col); });
 
-        tabs_ = new QTabWidget(mid);
+        // Punch: a fixed-width column, the buttons stacked full width.
+        punch_box_ = new QFrame(right_);
+        punch_box_->setObjectName(QStringLiteral("obiPunchBox"));
+        punch_box_->setStyleSheet(QStringLiteral("#obiPunchBox{border:1px solid %1;border-radius:8px;background:%2;}")
+                                      .arg(QString::fromLatin1(theme_token::kBorder), QString::fromLatin1(theme_token::kSurface)));
+        auto* pv = new QVBoxLayout(punch_box_);
+        pv->setContentsMargins(10, 8, 10, 10);
+        pv->setSpacing(6);
+        pv->addWidget(new QLabel(QStringLiteral("<b>PUNCH</b> &nbsp;<span style='color:%1'>paper · options sold only</span>").arg(muted), punch_box_));
+        suggest_ = new QLabel(punch_box_);
+        suggest_->setObjectName(QStringLiteral("obiSuggest"));
+        suggest_->setTextFormat(Qt::RichText);
+        suggest_->setWordWrap(true);
+        pv->addWidget(suggest_);
+        ready_fut_ = new QPushButton(punch_box_);
+        ready_fut_->setObjectName(QStringLiteral("obiReadyFuture"));
+        ready_opt_ = new QPushButton(punch_box_);
+        ready_opt_->setObjectName(QStringLiteral("obiReadyOption"));
+        for (auto* b : {ready_fut_, ready_opt_}) {
+            b->setMinimumHeight(34);
+            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            pv->addWidget(b);
+        }
+        QObject::connect(ready_fut_, &QPushButton::clicked, this, [this] { if (ready_fut_tok_ != 0) (void)punch(ready_fut_tok_, ready_fut_side_, lots_->value()); });
+        QObject::connect(ready_opt_, &QPushButton::clicked, this, [this] { if (ready_opt_tok_ != 0) (void)punch(ready_opt_tok_, -1, lots_->value()); });
+        auto* lots_row = new QHBoxLayout;
+        lots_row->setSpacing(6);
+        lots_row->addWidget(new QLabel(QStringLiteral("Lots"), punch_box_));
+        lots_ = new QSpinBox(punch_box_);
+        lots_->setObjectName(QStringLiteral("obiLots"));
+        lots_->setRange(1, 20);
+        lots_->setFixedWidth(72);
+        lots_row->addWidget(lots_);
+        lots_row->addStretch(1);
+        pv->addLayout(lots_row);
+        auto* manual = new QHBoxLayout;
+        manual->setSpacing(6);
+        buy_ = new QPushButton(punch_box_);
+        buy_->setObjectName(QStringLiteral("obiPunchBuy"));
+        sell_ = new QPushButton(punch_box_);
+        sell_->setObjectName(QStringLiteral("obiPunchSell"));
+        buy_->setShortcut(QKeySequence(Qt::Key_F2));
+        sell_->setShortcut(QKeySequence(Qt::Key_F3));
+        // The same Buy/Sell pair as every order ticket (theme.hpp variants).
+        set_variant(buy_, QStringLiteral("buy"));
+        set_variant(sell_, QStringLiteral("sell"));
+        for (auto* b : {buy_, sell_}) { b->setMinimumHeight(34); b->setMinimumWidth(100); }
+        manual->addWidget(buy_, 1);
+        manual->addWidget(sell_, 1);
+        pv->addLayout(manual);
+        QObject::connect(buy_, &QPushButton::clicked, this, [this] { (void)punch(token_, 1, lots_->value()); });
+        QObject::connect(sell_, &QPushButton::clicked, this, [this] { (void)punch(token_, -1, lots_->value()); });
+        punch_status_ = new QLabel(punch_box_);
+        punch_status_->setObjectName(QStringLiteral("obiPunchStatus"));
+        punch_status_->setWordWrap(true);
+        punch_status_->setTextFormat(Qt::RichText);
+        pv->addWidget(punch_status_);
+        positions_ = make_live_table(6, {QStringLiteral("Contract"), QStringLiteral("Qty"), QStringLiteral("Avg"), QStringLiteral("Mark"),
+                                         QStringLiteral("P&L Rs"), QStringLiteral("")}, punch_box_);
+        positions_->setObjectName(QStringLiteral("obiPunchPositions"));
+        positions_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        positions_->horizontalHeader()->setStretchLastSection(true);
+        positions_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        positions_->setFixedHeight(positions_->horizontalHeader()->sizeHint().height() + 3 * 20 + 2 * positions_->frameWidth() + 2);
+        pv->addWidget(positions_);
+        close_all_ = new QPushButton(QStringLiteral("Close all"), punch_box_);
+        close_all_->setObjectName(QStringLiteral("obiCloseAll"));
+        pv->addWidget(close_all_);
+        pv->addStretch(1);
+        QObject::connect(close_all_, &QPushButton::clicked, this, [this] { close_all(); });
+        punch_box_->setMinimumWidth(320);
+        punch_box_->setMaximumWidth(380);
+
+        // Bottom: the tabs (tape first), and the trader's record beside them.
+        bottom_ = new QSplitter(Qt::Horizontal, right_);
+        bottom_->setObjectName(QStringLiteral("obiBottom"));
+        bottom_->setChildrenCollapsible(false);
+        bottom_->setHandleWidth(6);
+        tabs_ = new QTabWidget(bottom_);
         tabs_->setObjectName(QStringLiteral("obiTabs"));
+        tabs_->setMinimumHeight(240);
         how_ = new QLabel;
         how_->setObjectName(QStringLiteral("obiHow"));
         how_->setTextFormat(Qt::RichText);
         how_->setWordWrap(true);
         how_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
         how_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        tabs_->addTab(scrolled(how_), QStringLiteral("How a trade happens"));
+        tabs_->addTab(scrolled(how_), QStringLiteral("How"));
         {
             auto* w = new QWidget;
             auto* iv = new QVBoxLayout(w);
@@ -637,12 +781,12 @@ public:
             iv->addWidget(calc_);
             levels_ = make_live_table(9, {QStringLiteral("i"), QStringLiteral("w_i"), QStringLiteral("Bid"), QStringLiteral("B_i"),
                                           QStringLiteral("w_i·B_i"), QStringLiteral("Ask"), QStringLiteral("A_i"), QStringLiteral("w_i·A_i"),
-                                          QStringLiteral("OBI to i (plain / weighted)")}, w);
+                                          QStringLiteral("OBI to i (plain / w)")}, w);
             levels_->setObjectName(QStringLiteral("obiLevels"));
             for (const int c : {0, 2, 5, 8}) levels_->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
             levels_->setMinimumHeight(180);
             iv->addWidget(levels_, 1);
-            tabs_->addTab(scrolled(w), QStringLiteral("Formulas, live"));
+            tabs_->addTab(scrolled(w), QStringLiteral("Formulas"));
         }
         {
             auto* w = new QWidget;
@@ -660,83 +804,36 @@ public:
             iv->addLayout(row);
             tape_ = make_live_table(5, {QStringLiteral("Time"), QStringLiteral("Event"), QStringLiteral("Size"), QStringLiteral("Bid"), QStringLiteral("Ask")}, w);
             tape_->setObjectName(QStringLiteral("flowTape"));
+            for (const int c : {0, 2, 3, 4}) tape_->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
             tape_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
             iv->addWidget(tape_, 1);
-            tabs_->addTab(w, QStringLiteral("Order-book tape"));
+            tabs_->addTab(w, QStringLiteral("Tape"));
         }
         // Numbers first (roadmap section 7): the tape opens, the explanation
         // is the last tab.
         tabs_->tabBar()->moveTab(2, 0);
         tabs_->tabBar()->moveTab(1, 2);
         tabs_->setCurrentIndex(0);
-        mv->addWidget(tabs_, 4);
-        split->addWidget(mid);
+        bottom_->addWidget(tabs_);
 
-        // Right: punch, then the trader's record.
-        auto* right = new QWidget(split);
-        auto* rv = new QVBoxLayout(right);
-        rv->setContentsMargins(0, 0, 0, 0);
-        rv->setSpacing(6);
-        rv->addWidget(new QLabel(QStringLiteral("<b>PUNCH</b> &nbsp;<span style='color:%1'>paper · fills at the touch · options are sold only</span>").arg(muted), right));
-        suggest_ = new QLabel(right);
-        suggest_->setObjectName(QStringLiteral("obiSuggest"));
-        suggest_->setTextFormat(Qt::RichText);
-        suggest_->setWordWrap(true);
-        rv->addWidget(suggest_);
-        auto* ready = new QHBoxLayout;
-        ready_fut_ = new QPushButton(right);
-        ready_fut_->setObjectName(QStringLiteral("obiReadyFuture"));
-        ready_opt_ = new QPushButton(right);
-        ready_opt_->setObjectName(QStringLiteral("obiReadyOption"));
-        for (auto* b : {ready_fut_, ready_opt_}) { b->setMinimumHeight(34); ready->addWidget(b); }
-        rv->addLayout(ready);
-        QObject::connect(ready_fut_, &QPushButton::clicked, this, [this] { if (ready_fut_tok_ != 0) (void)punch(ready_fut_tok_, ready_fut_side_, lots_->value()); });
-        QObject::connect(ready_opt_, &QPushButton::clicked, this, [this] { if (ready_opt_tok_ != 0) (void)punch(ready_opt_tok_, -1, lots_->value()); });
-        auto* manual = new QHBoxLayout;
-        manual->addWidget(new QLabel(QStringLiteral("Lots"), right));
-        lots_ = new QSpinBox(right);
-        lots_->setObjectName(QStringLiteral("obiLots"));
-        lots_->setRange(1, 20);
-        manual->addWidget(lots_);
-        buy_ = new QPushButton(right);
-        buy_->setObjectName(QStringLiteral("obiPunchBuy"));
-        sell_ = new QPushButton(right);
-        sell_->setObjectName(QStringLiteral("obiPunchSell"));
-        buy_->setShortcut(QKeySequence(Qt::Key_F2));
-        sell_->setShortcut(QKeySequence(Qt::Key_F3));
-        // The same Buy/Sell pair as every order ticket (theme.hpp variants).
-        set_variant(buy_, QStringLiteral("buy"));
-        set_variant(sell_, QStringLiteral("sell"));
-        manual->addWidget(buy_, 1);
-        manual->addWidget(sell_, 1);
-        rv->addLayout(manual);
-        QObject::connect(buy_, &QPushButton::clicked, this, [this] { (void)punch(token_, 1, lots_->value()); });
-        QObject::connect(sell_, &QPushButton::clicked, this, [this] { (void)punch(token_, -1, lots_->value()); });
-        punch_status_ = new QLabel(right);
-        punch_status_->setObjectName(QStringLiteral("obiPunchStatus"));
-        punch_status_->setWordWrap(true);
-        punch_status_->setTextFormat(Qt::RichText);
-        rv->addWidget(punch_status_);
-        positions_ = make_live_table(6, {QStringLiteral("Contract"), QStringLiteral("Qty"), QStringLiteral("Avg"), QStringLiteral("Mark"),
-                                         QStringLiteral("P&L Rs"), QStringLiteral("")}, right);
-        positions_->setObjectName(QStringLiteral("obiPunchPositions"));
-        positions_->setMaximumHeight(150);
-        rv->addWidget(positions_);
-        auto* close_row = new QHBoxLayout;
-        close_all_ = new QPushButton(QStringLiteral("Close all at the touch"), right);
-        close_all_->setObjectName(QStringLiteral("obiCloseAll"));
-        close_row->addWidget(close_all_);
-        close_row->addStretch(1);
-        rv->addLayout(close_row);
-        QObject::connect(close_all_, &QPushButton::clicked, this, [this] { close_all(); });
-        rv->addWidget(new QLabel(QStringLiteral("<b>OBI trader</b> &nbsp;<span style='color:%1'>paper · 4 types × futures / option-sell · live/obi_trader.hpp</span>").arg(muted), right));
-        record_ = new StrategyRecordPanel(QStringLiteral("OBI"), root_, right);
-        rv->addWidget(record_, 1);
-        split->addWidget(right);
-        split->setStretchFactor(0, 3);
-        split->setStretchFactor(1, 5);
-        split->setStretchFactor(2, 4);
+        record_box_ = new QWidget;
+        record_box_->setObjectName(QStringLiteral("obiRecordBox"));
+        auto* recv = new QVBoxLayout(record_box_);
+        recv->setContentsMargins(0, 0, 0, 0);
+        recv->setSpacing(4);
+        recv->addWidget(new QLabel(QStringLiteral("<b>OBI trader</b> &nbsp;<span style='color:%1'>paper · 4 types × future / option-sell</span>").arg(muted), record_box_));
+        record_ = new StrategyRecordPanel(QStringLiteral("OBI"), root_, record_box_);
+        recv->addWidget(record_, 1);
+        record_box_->setMinimumWidth(420);
+        bottom_->addWidget(record_box_);
+        bottom_->setStretchFactor(0, 1);
+        bottom_->setStretchFactor(1, 1);
+        rv->addWidget(bottom_, 1);
+
+        split->setStretchFactor(0, 0);
+        split->setStretchFactor(1, 1);
         v->addWidget(split, 1);
+        relayout();
 
         QObject::connect(rows_, &QComboBox::currentIndexChanged, this, [this] { dirty_ = true; });
         QObject::connect(show_adds_, &QCheckBox::toggled, this, [this] { tape_dirty_ = true; dirty_ = true; });
@@ -893,6 +990,86 @@ public:
     void repaint_now() { dirty_ = true; repaint_all(); }
 
 private:
+    void resizeEvent(QResizeEvent* e) override {
+        QWidget::resizeEvent(e);
+        relayout();
+    }
+
+    /// Three arrangements by the room right of the ladder. Wide (>= 1080 px):
+    /// the four types in one row, then the strikes beside the punch column;
+    /// the trader's record beside the tabs when the page is 1560 px or more.
+    /// Medium (>= 860): the same, the strikes without their bid x ask columns.
+    /// Narrow: the types stacked beside the punch, the strikes under them.
+    /// The ladder keeps its orders and sweep columns only when the right side
+    /// still gets 1080 px.
+    void relayout() {
+        if (top_grid_ == nullptr) return;
+        const int w = width();
+        const int bar = ladder_scroll_->verticalScrollBar()->sizeHint().width() + 4;
+        const bool full = w - ladder_->full_width() - bar - 20 >= 1080;
+        const int lw = (full ? ladder_->full_width() : ladder_->minimumWidth()) + bar;
+        ladder_scroll_->setMinimumWidth(lw);
+        ladder_scroll_->setMaximumWidth(lw + (full ? 40 : 0));
+        const int right_w = w - lw - 20;
+        const int arrange = right_w >= 1080 ? 2 : right_w >= 860 ? 1 : 0;
+        const bool record_side = arrange == 2 && w >= 1560;
+        const int mode = arrange * 10 + (record_side ? 1 : 0);
+        if (mode == layout_mode_) return;
+        layout_mode_ = mode;
+        const int card_cols = arrange >= 1 ? 4 : 1;
+        for (auto* c : cards_) cards_grid_->removeWidget(c);
+        for (std::size_t k = 0; k < 4; ++k) {
+            const int i = static_cast<int>(k);
+            cards_grid_->addWidget(cards_[k], i / card_cols, i % card_cols);
+        }
+        for (int c = 0; c < 4; ++c) cards_grid_->setColumnStretch(c, c < card_cols ? 1 : 0);
+        for (int r = 0; r < 5; ++r) cards_grid_->setRowStretch(r, r == 4 / card_cols ? 1 : 0);
+        for (QWidget* x : {cards_w_, static_cast<QWidget*>(strikes_), static_cast<QWidget*>(punch_box_)}) top_grid_->removeWidget(x);
+        if (arrange >= 1) {
+            top_grid_->addWidget(cards_w_, 0, 0, 1, 2);
+            top_grid_->addWidget(strikes_, 1, 0, Qt::AlignTop);
+            top_grid_->setRowStretch(1, 0);
+            top_grid_->addWidget(punch_box_, 1, 1);
+        } else {
+            top_grid_->addWidget(cards_w_, 0, 0);
+            top_grid_->addWidget(punch_box_, 0, 1);
+            top_grid_->addWidget(strikes_, 1, 0, 1, 2);
+        }
+        top_grid_->setColumnStretch(0, 1);
+        top_grid_->setColumnStretch(1, 0);
+        strikes_->setColumnHidden(2, arrange < 2);
+        strikes_->setColumnHidden(6, arrange < 2);
+        const int at = tabs_->indexOf(record_box_);
+        if (record_side && at >= 0) {
+            tabs_->removeTab(at);
+            bottom_->addWidget(record_box_);
+            record_box_->show();
+        } else if (!record_side && at < 0) {
+            tabs_->addTab(record_box_, QStringLiteral("OBI trader"));
+        }
+        fit_strikes();
+    }
+
+    /// The strikes table exactly as tall as its rows: no scroll bar, no empty band.
+    /// And never narrower than its columns, so nothing is clipped.
+    void fit_strikes() {
+        const int rows = std::max(strikes_->rowCount(), 11);
+        strikes_->setFixedHeight(strikes_->horizontalHeader()->sizeHint().height() + rows * strikes_->verticalHeader()->defaultSectionSize()
+                                 + 2 * strikes_->frameWidth() + 2);
+        int need = 2 * strikes_->frameWidth() + 4;
+        for (int c = 0; c < strikes_->columnCount(); ++c)
+            need += c == 4 ? std::max(strikes_->horizontalHeader()->sectionSizeHint(c), 64) : strikes_->horizontalHeader()->sectionSize(c);
+        if (need != strikes_->minimumWidth()) strikes_->setMinimumWidth(need);
+    }
+
+    /// A signal card: the border and the left bar take the colour of its state.
+    void style_card(std::size_t k, int dir) {
+        card_dir_[k] = dir;
+        const char* edge = dir > 0 ? theme_token::kUp : dir < 0 ? theme_token::kDown : theme_token::kBorder;
+        cards_[k]->setStyleSheet(QStringLiteral("QLabel{border:1px solid %1;border-left:4px solid %2;border-radius:8px;padding:8px 10px;background:%3;}")
+                                     .arg(QString::fromLatin1(theme_token::kBorder), QString::fromLatin1(edge), QString::fromLatin1(theme_token::kSurface)));
+    }
+
     [[nodiscard]] static QScrollArea* scrolled(QWidget* w) {
         auto* sc = new QScrollArea;
         sc->setWidgetResizable(true);
@@ -943,6 +1120,7 @@ private:
         watch(fut_);
         for (const auto& s : strikes_list_) { if (s.ce != 0) watch(s.ce); if (s.pe != 0) watch(s.pe); }
         strikes_->setRowCount(static_cast<int>(strikes_list_.size()));
+        fit_strikes();
         atm_strike_ = 0.0;
     }
     /// Every 30 s: the strikes follow the money (contracts that leave stay watched while open).
@@ -1083,7 +1261,8 @@ private:
             ++row;
         }
         close_all_->setEnabled(!punch_.empty());
-        close_all_->setText(QStringLiteral("Close all at the touch · open Rs %1 · realised Rs %2 (gross, before charges)")
+        close_all_->setToolTip(QStringLiteral("Closes every punch position at the touch. P&L is gross, before charges."));
+        close_all_->setText(QStringLiteral("Close all  ·  open Rs %1  ·  booked Rs %2")
                                 .arg(QString::number(open, 'f', 0), QString::number(realised_, 'f', 0)));
     }
 
@@ -1140,6 +1319,7 @@ private:
             const int d = fs != nullptr ? live::obi_signal(t, *fs, signal_rules(rules_), why) : 0;
             if (fs == nullptr) why = "no book for the future yet";
             if (d != 0 && first_dir == 0) { first_dir = d; first_type = t; }
+            if (card_dir_[k] != d) style_card(k, d);
             cards_[k]->setText(QStringLiteral("<b>%1 · %2</b> &nbsp; <b style='color:%3'>%4</b><br><span style='color:%5'>%6</span>")
                                    .arg(QString::fromLatin1(live::obi_type_letter(t)), QString::fromLatin1(live::obi_type_name(t)),
                                         d > 0 ? up : d < 0 ? down : faint, d > 0 ? QStringLiteral("LONG ▲") : d < 0 ? QStringLiteral("SHORT ▼") : QStringLiteral("off"),
@@ -1167,6 +1347,8 @@ private:
             live_set(strikes_, k, 4, QString::number(sr.strike, 'f', sr.strike == std::floor(sr.strike) ? 0 : 1), QColor(theme_token::kText));
             side(sr.pe, 7, 8, 6, 5);
         }
+
+        fit_strikes();
 
         // Punch: the suggestion, armed.
         {
@@ -1205,10 +1387,12 @@ private:
             const bool opt = is_option(token_);
             const auto pit = punch_.find(token_);
             const bool can_buy = !opt || (pit != punch_.end() && pit->second.qty < 0);
-            buy_->setText(QStringLiteral("BUY  %1 @ %2  (F2)").arg(sym, a > 0.0 ? QString::number(a, 'f', 2) : QStringLiteral("—")));
-            sell_->setText(QStringLiteral("SELL  %1 @ %2  (F3)").arg(sym, b > 0.0 ? QString::number(b, 'f', 2) : QStringLiteral("—")));
+            buy_->setText(QStringLiteral("BUY %1").arg(a > 0.0 ? QString::number(a, 'f', 2) : QStringLiteral("—")));
+            buy_->setToolTip(QStringLiteral("F2: buy %1 at the ask").arg(sym));
+            sell_->setText(QStringLiteral("SELL %1").arg(b > 0.0 ? QString::number(b, 'f', 2) : QStringLiteral("—")));
+            sell_->setToolTip(QStringLiteral("F3: sell %1 at the bid").arg(sym));
             buy_->setEnabled(token_ != 0 && can_buy);
-            buy_->setToolTip(can_buy ? QString() : QStringLiteral("Options are sold only: BUY is for closing a short."));
+            if (!can_buy) buy_->setToolTip(QStringLiteral("Options are sold only: BUY is for closing a short."));
             sell_->setEnabled(token_ != 0);
             repaint_punch();
         }
@@ -1435,6 +1619,17 @@ private:
     QTableWidget* positions_ = nullptr;
     QPushButton* close_all_ = nullptr;
     StrategyRecordPanel* record_ = nullptr;
+    QSplitter* split_ = nullptr;
+    QScrollArea* ladder_scroll_ = nullptr;
+    QWidget* right_ = nullptr;
+    QGridLayout* top_grid_ = nullptr;
+    QWidget* cards_w_ = nullptr;
+    QGridLayout* cards_grid_ = nullptr;
+    QFrame* punch_box_ = nullptr;
+    QSplitter* bottom_ = nullptr;
+    QWidget* record_box_ = nullptr;
+    std::array<int, 4> card_dir_{{2, 2, 2, 2}};
+    int layout_mode_ = -1;
     QTimer paint_, reload_;
 };
 
