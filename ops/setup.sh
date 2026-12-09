@@ -270,8 +270,8 @@ cat > "$apps/altair.desktop" <<EOD
 [Desktop Entry]
 Type=Application
 Name=ALTAIR
-Comment=ALTAIR trading terminal
-Exec=env ALTAIR_QT_ROOT=$qt_root $root/build/linux/desktop/altair_desktop
+Comment=Open ALTAIR, or bring it to the front if it is already open
+Exec=env ALTAIR_QT_ROOT=$qt_root $root/ops/linux/altair_launch.sh
 Path=$root
 Terminal=false
 Categories=Office;Finance;
@@ -289,6 +289,12 @@ EOD
 chown "$user:$user" "$apps/altair.desktop" "$apps/altair-update.desktop"
 if [ -d "$home/Desktop" ]; then
     install -o "$user" -g "$user" -m 0755 "$apps/altair.desktop" "$apps/altair-update.desktop" "$home/Desktop/"
+    # The desktop-icons extension only launches entries marked trusted.
+    uid="$(id -u "$user")"
+    for f in altair.desktop altair-update.desktop; do
+        sudo -u "$user" env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            gio set "$home/Desktop/$f" metadata::trusted true 2>/dev/null || true
+    done
 fi
 # A machine given over to ALTAIR: the terminal opens on its own in the DCV
 # desktop after every boot (altair-dcv-session starts that desktop).
