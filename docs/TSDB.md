@@ -46,3 +46,12 @@ Backtests on it: `ops/linux/chsim.py run --strategy orb|ma_cross|straddle_sell|s
 --under NIFTY --from D --to D [--params k=v,...]`, or the desktop's Simulator > Backtest tab.
 Results in `data/live/chsim/runs/`. A day without the data a strategy needs is skipped and
 listed, never filled from another source. Simulator > Gaps shows the gap table.
+
+## NSE bhavcopy (2026-12-10)
+
+Allowed by Smit on 2026-12-10 as a separate source (docs/DATA_POLICY.md):
+`ops/linux/bhavcopy.py` fetches the NSE F&O bhavcopy (old format to 2024-07-05, UDiFF
+after) into `data/store/nse_bhav/<yyyy>/` and ClickHouse `altair.nse_bhav_fo`: every
+future and option, every day since 2019, daily OHLC, settlement, contracts and OI,
+expired contracts included. It is never part of `timeline_1m`; FYERS wins wherever
+both have the same thing. `altair-tsdb.service` fetches the last 10 days.

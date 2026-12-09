@@ -2,10 +2,15 @@
 
 Smit's standing rule (2026-10-26, made a hard, enforced rule 2026-11-11):
 
-1. **Never the NSE bhavcopy.** No ALTAIR code, script, test, doc or data file
-   may read, fetch, store or cite it, in either format (the old
-   `fo<DD><MON><YYYY>bhav.csv` or the UDiFF `BhavCopy_NSE_*` files and their
-   `*_udiff.zip` archives).
+1. **The NSE bhavcopy only as a separate, tagged source (changed 2026-12-10).**
+   Smit lifted the ban on 2026-12-10 ("its fine you can use nse bhavcopy if
+   needed") so the ClickHouse library can hold what FYERS cannot serve: the
+   daily OHLC, settlement and OI of expired futures and options. Only
+   `ops/linux/bhavcopy.py` fetches it, into `data/store/nse_bhav/` and
+   ClickHouse `altair.nse_bhav_fo` (source `nse-bhavcopy`). It is never mixed
+   into a FYERS series or the 1-minute timeline, FYERS wins wherever both have
+   the same thing, and training snapshots stay FYERS-only (the run-time lock
+   below still refuses it there). Anywhere else, the scan still fails on it.
 2. **FYERS is the price source.** If FYERS does not have something (expired
    options and futures, for one), the tool says so and stops. It never falls
    back to another source.
@@ -20,7 +25,7 @@ Smit's standing rule (2026-10-26, made a hard, enforced rule 2026-11-11):
 
 | Lock | Where | What it does |
 |---|---|---|
-| Source scan | `tools/check_data_policy.sh`; CI job `data policy (FYERS only)`; ctest `data_policy_scan` | Fails on any file name or line that names the banned source, outside the three files that define the ban (this page, `app/data_policy.hpp`, the scan). |
+| Source scan | `tools/check_data_policy.sh`; CI job `data policy (FYERS only)`; ctest `data_policy_scan` | Fails on any file name or line that names the source, outside the files that define the rule (this page, `app/data_policy.hpp`, the scan) and the ClickHouse library's loader and docs (`ops/linux/bhavcopy.py`, `ops/linux/datalib.py`, `ops/systemd/altair-tsdb.service`, `docs/TSDB.md`). |
 | Run time | `app/data_policy.hpp`, called by `altair_store snapshot` (`app/training_store.hpp`) | Walks every input tree before a snapshot and refuses the whole snapshot if a banned file is anywhere in it. Nightly retrains only ever train on a snapshot. |
 | Tests | ctest `data_policy`, `training_store` | Prove both locks: every banned name format is caught, and a planted file stops the snapshot. |
 

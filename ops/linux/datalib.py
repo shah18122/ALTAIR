@@ -322,14 +322,16 @@ qu AS (SELECT day, count() AS quotes FROM {DB}.quotes WHERE day >= toDate(@FROM@
 bk AS (SELECT day, count() AS books FROM {DB}.books WHERE day >= toDate(@FROM@) GROUP BY day),
 dp AS (SELECT day, count() AS depth_min FROM {DB}.depth_1m WHERE day >= toDate(@FROM@) GROUP BY day),
 sn AS (SELECT day, uniqExact(snap_time) AS snaps FROM {DB}.chain_snap WHERE day >= toDate(@FROM@) GROUP BY day),
-ot AS (SELECT toDate(time) AS day, count() AS other FROM {DB}.other_1m WHERE toDate(time) >= toDate(@FROM@) GROUP BY day)
+ot AS (SELECT toDate(time) AS day, count() AS other FROM {DB}.other_1m WHERE toDate(time) >= toDate(@FROM@) GROUP BY day),
+bh AS (SELECT day, countIf(instrument = 'OPTIDX' AND symbol IN ('NIFTY', 'BANKNIFTY')) AS bhav_opts
+       FROM {DB}.nse_bhav_fo WHERE day >= toDate(@FROM@) GROUP BY day)
 SELECT cal.day AS day, toDayOfWeek(cal.day) AS dow,
        fy.nifty, fy.banknifty, fy.vix, fy.nifty_fut, fy.bn_fut, fy.fy_opts, fy.rec_only_opts, fy.oi_rows,
-       tr.trades, qu.quotes, bk.books, dp.depth_min, tr.rec_syms, tr.rec_first, tr.rec_last, sn.snaps, ot.other
+       tr.trades, qu.quotes, bk.books, dp.depth_min, tr.rec_syms, tr.rec_first, tr.rec_last, sn.snaps, ot.other, bh.bhav_opts
 FROM cal
 LEFT JOIN fy ON fy.day = cal.day LEFT JOIN tr ON tr.day = cal.day LEFT JOIN qu ON qu.day = cal.day
 LEFT JOIN bk ON bk.day = cal.day LEFT JOIN dp ON dp.day = cal.day LEFT JOIN sn ON sn.day = cal.day
-LEFT JOIN ot ON ot.day = cal.day
+LEFT JOIN ot ON ot.day = cal.day LEFT JOIN bh ON bh.day = cal.day
 ORDER BY cal.day
 SETTINGS join_use_nulls = 0
 FORMAT CSVWithNames
@@ -364,7 +366,8 @@ def gap_rows(ch: CH, since: str) -> list[dict]:
         if d >= "2026-10-29" and iv("fy_opts") == 0:
             miss.append("FYERS option 1m: none")
         if d < "2026-10-29":
-            miss.append("options: none (FYERS serves no expired options)")
+            miss.append("options 1m: none (FYERS serves no expired options)" +
+                        (f"; NSE bhavcopy daily: {iv('bhav_opts')} index options" if iv("bhav_opts") else ""))
         if iv("trades") == 0:
             miss.append("ticks: none" + (" (depth frames only)" if iv("books") > 0 else ""))
         else:
@@ -400,7 +403,7 @@ def write_gaps(ch: CH, since: str) -> Path:
     out = OUT / "gaps.csv"
     cols = ["day", "complete", "missing", "altair_data_missing", "nifty", "banknifty", "vix", "nifty_fut", "bn_fut",
             "fy_opts", "rec_only_opts", "oi_rows", "trades", "quotes", "books", "depth_min", "rec_syms", "rec_first",
-            "rec_last", "snaps", "other"]
+            "rec_last", "snaps", "other", "bhav_opts"]
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
@@ -452,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
             print("market hours (09:00-15:35 IST): not loading now (--force overrides)")
             return 0
         ch.q(f"CREATE DATABASE IF NOT EXISTS {DB}")
+        from bhavcopy import DDL as BHAV_DDL   # the NSE bhavcopy table (bhavcopy.py), so gaps can read it
+        ch.q(BHAV_DDL)
         for sql in DDL.values():
             ch.q(sql)
     try:
