@@ -55,6 +55,8 @@ else
 fi
 
 run install -D -m 0644 "$here/clickhouse/altair.xml" "$conf"
+# ch_backup.py's archives: written by clickhouse, readable by the ALTAIR user (setgid group).
+run install -d -m 2770 -o clickhouse -g "${SUDO_USER:-ubuntu}" /srv/altair-chbackup
 if [ "$go" = 1 ]; then
     install -d -m 0755 "$(dirname "$dropin")"
     cat > "$dropin" <<'UNIT'

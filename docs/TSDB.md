@@ -55,3 +55,37 @@ after) into `data/store/nse_bhav/<yyyy>/` and ClickHouse `altair.nse_bhav_fo`: e
 future and option, every day since 2019, daily OHLC, settlement, contracts and OI,
 expired contracts included. It is never part of `timeline_1m`; FYERS wins wherever
 both have the same thing. `altair-tsdb.service` fetches the last 10 days.
+
+## Ticks at the base, everything derived, conflicts logged (2026-12-10)
+
+Smit's design. `ops/linux/ticklib.py`:
+
+| Layer | Table | Built from |
+|---|---|---|
+| TBT / depth | `depth_tbt` (view of `books`) | every 5/50-level book frame the recorder got |
+| ticks | `ticks` | `trades` + `quotes`: each event with the last bid, ask, LTP, cumulative volume, OI (forward-filled in the day); time = exchange trade time when within 5 s of receipt, else receive time |
+| 1 second | `tick_1s` | `ticks` |
+| 1 minute | `tick_1m` | `tick_1s` |
+| timeline | `timeline_1m` | THE RULE below |
+| 5m, 15m, 60m, 1d | `bars_tf` | `timeline_1m` (buckets from 09:15) |
+| checks | `conflicts` | every disagreement, below |
+
+**The rule for a minute:** our FYERS-feed ticks when they agree with FYERS's own 1m bar
+(every OHLC field within max(Rs 0.05, 2 bp)) or FYERS has none; else FYERS's 1m bar
+(`flag = conflict:fyers_wins`; the feed samples the exchange and can miss an extreme);
+else drive-ticks (`flag = not_fyers:drive-ticks`). A source's own 5m/15m/60m/1d bars
+are never used as data, only as checks.
+
+**Checks in `conflicts`:** ticks 1m vs FYERS 1m (per field, volume 5 %); minutes one
+source has and the other lacks (`missing_in_ticks`, `missing_in_fyers`); a source a
+minute off (`time_shift`); drive-ticks vs FYERS; derived 5m/15m/60m/1d vs FYERS's own;
+the derived day vs the NSE bhavcopy (close, OI 1 %). The Simulator's Gaps tab shows
+them (Conflicts, Worst conflicts).
+
+**Backup:** `ops/linux/ch_backup.py backup` (last step of altair-tsdb.service): ClickHouse
+`BACKUP DATABASE` to /srv/altair-chbackup, a full each month and incrementals on it, uploaded
+as release assets (<1.9 GB parts) of the private altair-data repo; MANIFEST.csv, ddl.sql
+and rows.csv committed under `clickhouse/`. Needs a fine-grained token (altair-data only,
+Contents read/write) in /etc/altair/github_backup.token; without it the step is skipped.
+Fresh box: install ClickHouse (`clickhouse_setup.sh --go`), clone altair-data, then
+`ops/linux/ch_backup.py restore --go`.

@@ -25,7 +25,7 @@ Smit's standing rule (2026-10-26, made a hard, enforced rule 2026-11-11):
 
 | Lock | Where | What it does |
 |---|---|---|
-| Source scan | `tools/check_data_policy.sh`; CI job `data policy (FYERS only)`; ctest `data_policy_scan` | Fails on any file name or line that names the source, outside the files that define the rule (this page, `app/data_policy.hpp`, the scan) and the ClickHouse library's loader and docs (`ops/linux/bhavcopy.py`, `ops/linux/datalib.py`, `ops/systemd/altair-tsdb.service`, `docs/TSDB.md`). |
+| Source scan | `tools/check_data_policy.sh`; CI job `data policy (FYERS only)`; ctest `data_policy_scan` | Fails on any file name or line that names the source, outside the files that define the rule (this page, `app/data_policy.hpp`, the scan) and the ClickHouse library's loader and docs (`ops/linux/bhavcopy.py`, `ops/linux/datalib.py`, `ops/linux/ticklib.py`, `ops/systemd/altair-tsdb.service`, `docs/TSDB.md`, their tests, the Simulator page). |
 | Run time | `app/data_policy.hpp`, called by `altair_store snapshot` (`app/training_store.hpp`) | Walks every input tree before a snapshot and refuses the whole snapshot if a banned file is anywhere in it. Nightly retrains only ever train on a snapshot. |
 | Tests | ctest `data_policy`, `training_store` | Prove both locks: every banned name format is caught, and a planted file stops the snapshot. |
 

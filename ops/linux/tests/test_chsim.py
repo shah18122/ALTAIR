@@ -70,3 +70,19 @@ class DatalibTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TicklibTest(unittest.TestCase):
+    def test_chain_and_rule(self):
+        import ticklib
+        self.assertIn("FROM altair.ticks", ticklib.tick_1s_sql("2026-12-09"))
+        self.assertIn("FROM altair.tick_1s", ticklib.tick_1m_sql("2026-12-09"))      # 1m from 1s, not from ticks
+        self.assertIn("FROM altair.timeline_1m", ticklib.bars_tf_sql("5m", 5, 202612))  # 5m+ from the timeline
+        work, _, _ = ticklib.work_sql(202612)
+        self.assertIn("conflict", work)
+        tl = ticklib.timeline_from_work(202612)
+        self.assertIn("has_t AND NOT conflict, 't', has_f, 'f', 'o'", tl)           # ticks, else FYERS, else other
+        self.assertIn("conflict:fyers_wins", tl)
+        checks = " ".join(ticklib.conflicts_1m_sql(202612) + ticklib.conflicts_tf_sql(2026))
+        for c in ("ticks_vs_fyers_1m", "missing_in_ticks", "time_shift", "derived_vs_fyers_", "derived_vs_nse_bhavcopy_1d"):
+            self.assertIn(c, checks)

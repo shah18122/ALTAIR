@@ -9,10 +9,11 @@ into ClickHouse. This adds everything else and lines it all up:
     fyers_chain_1m  FYERS 1-minute bars of each saved option chain (every strike, every
                     expiry FYERS listed that day): data/store/fyers_chain/<day>/ (else altair-data)
     chain_snap      the 09:20 and 15:27 FYERS chain snapshots (bid/ask/ltp)
-    other_1m        drive-ticks and dataset bars (altair-data merged/). NOT FYERS: kept apart,
-                    never in the timeline (docs/DATA_POLICY.md)
-    timeline_1m     ONE row per (symbol, minute), 09:15-15:29 IST: the FYERS candle where FYERS
-                    has it, else the recorder's own bar; OI from the recorder. `source` says which.
+    other_1m        drive-ticks and dataset bars (altair-data merged/). NOT FYERS: kept apart;
+                    drive-ticks enters the timeline only where FYERS has nothing, flagged
+    timeline_1m     ONE row per (symbol, minute), 09:15-15:29 IST, by ticklib.py's rule: our
+                    FYERS-feed ticks when they agree with FYERS's 1m bar, else FYERS, else
+                    drive-ticks; `source` and `flag` say which. 5m-1d and conflicts: ticklib.py.
     gaps (report)   per trading day: what each source has and what is missing
                     -> data/live/chsim/gaps.csv and gaps.md
 
@@ -306,12 +307,12 @@ cal AS (SELECT DISTINCT day FROM {DB}.timeline_1m WHERE fyers = 'NSE:NIFTY50-IND
         UNION DISTINCT SELECT DISTINCT day FROM {DB}.fyers_chain_1m WHERE day >= toDate(@FROM@)
         UNION DISTINCT SELECT day FROM {DB}.trades WHERE day >= toDate(@FROM@) GROUP BY day HAVING count() > 100000),
 fy AS (SELECT day,
-        countIf(fyers = 'NSE:NIFTY50-INDEX' AND source = 'fyers') AS nifty,
-        countIf(fyers = 'NSE:NIFTYBANK-INDEX' AND source = 'fyers') AS banknifty,
-        countIf(fyers = 'NSE:INDIAVIX-INDEX' AND source = 'fyers') AS vix,
-        countIf(fyers = 'NSE:NIFTY-FUT1' AND source = 'fyers') AS nifty_fut,
-        countIf(fyers = 'NSE:BANKNIFTY-FUT1' AND source = 'fyers') AS bn_fut,
-        uniqExactIf(fyers, kind IN ('call', 'put') AND source = 'fyers') AS fy_opts,
+        countIf(fyers = 'NSE:NIFTY50-INDEX') AS nifty,
+        countIf(fyers = 'NSE:NIFTYBANK-INDEX') AS banknifty,
+        countIf(fyers = 'NSE:INDIAVIX-INDEX') AS vix,
+        countIf(fyers = 'NSE:NIFTY-FUT1') AS nifty_fut,
+        countIf(fyers = 'NSE:BANKNIFTY-FUT1') AS bn_fut,
+        uniqExactIf(fyers, kind IN ('call', 'put') AND source != 'recorder') AS fy_opts,
         uniqExactIf(fyers, kind IN ('call', 'put') AND source = 'recorder') AS rec_only_opts,
         countIf(oi IS NOT NULL) AS oi_rows
        FROM {DB}.timeline_1m WHERE day >= toDate(@FROM@) GROUP BY day),
@@ -362,7 +363,7 @@ def gap_rows(ch: CH, since: str) -> list[dict]:
         for k, lab in (("nifty", "NIFTY"), ("banknifty", "BANKNIFTY"), ("vix", "VIX"),
                        ("nifty_fut", "NIFTY fut"), ("bn_fut", "BANKNIFTY fut")):
             if iv(k) < FULL - 5:
-                miss.append(f"FYERS 1m {lab} {iv(k)}/{FULL}")
+                miss.append(f"1m {lab} {iv(k)}/{FULL}")
         if d >= "2026-10-29" and iv("fy_opts") == 0:
             miss.append("FYERS option 1m: none")
         if d < "2026-10-29":
@@ -380,7 +381,7 @@ def gap_rows(ch: CH, since: str) -> list[dict]:
         if iv("books") == 0 and d >= "2026-11-04":
             miss.append("depth: none")
         if iv("oi_rows") == 0:
-            miss.append("OI: none (FYERS 1m has no OI)")
+            miss.append("OI 1m: none (FYERS 1m has no OI)" + ("; daily OI from NSE bhavcopy" if iv("bhav_opts") else ""))
         if d >= "2026-11-04" and iv("snaps") < 2:
             miss.append(f"chain snapshots {iv('snaps')}/2")
         # altair-data (GitHub) completeness: what the server holds that the repo lacks.
@@ -417,6 +418,20 @@ def write_gaps(ch: CH, since: str) -> Path:
                f"min(strike) lo, max(strike) hi FROM {DB}.fyers_chain_1m WHERE kind IN ('call','put') "
                f"GROUP BY day, underlying ORDER BY day DESC, underlying FORMAT CSVWithNames")
     (OUT / "coverage_options.csv").write_text(opt)
+    # Conflicts between sources (ticklib.py): per day and check, and the worst rows.
+    try:
+        (OUT / "conflicts.csv").write_text(ch.q(
+            f"SELECT day, check, tf, count() AS n, uniqExact(fyers) AS instruments, "
+            f"round(quantileExact(0.5)(abs(diff_bp)), 1) AS median_bp, round(max(abs(diff_bp)), 1) AS max_bp, "
+            f"any(winner) AS winner FROM {DB}.conflicts WHERE day >= toDate({quote(since)}) "
+            f"GROUP BY day, check, tf ORDER BY day DESC, n DESC FORMAT CSVWithNames"))
+        (OUT / "conflicts_worst.csv").write_text(ch.q(
+            f"SELECT day, formatDateTime(time, '%H:%i') AS time, fyers, tf, check, field, a_source, a, b_source, b, "
+            f"round(diff_bp, 1) AS diff_bp, winner FROM {DB}.conflicts WHERE diff_bp IS NOT NULL "
+            f"AND check NOT LIKE 'volume%' AND field != 'volume' AND field != 'oi' "
+            f"ORDER BY abs(diff_bp) DESC LIMIT 500 FORMAT CSVWithNames"))
+    except RuntimeError:
+        pass   # no conflicts table yet
     full = [r["day"] for r in rows if r["complete"] == "yes"]
     md = [f"# ALTAIR data gaps (from {since}, built {ist_now():%Y-%m-%d %H:%M} IST)", "",
           f"{len(rows)} trading days; complete (every source, full session): {', '.join(full) or 'none'}", ""]
@@ -466,7 +481,8 @@ def main(argv: list[str] | None = None) -> int:
             load_snaps(ch)
             load_other(ch)
         if a.job in ("timeline", "all"):
-            build_timeline(ch)
+            from ticklib import derive   # the rule: ticks, else FYERS, else drive-ticks; 5m-1d; conflicts
+            derive(ch)
         if a.job in ("gaps", "all"):
             print(write_gaps(ch, a.since))
     except (OSError, RuntimeError, ValueError) as e:
