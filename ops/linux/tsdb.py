@@ -192,7 +192,11 @@ class ClickHouse:
                   "input_format_csv_empty_as_default": "1", "input_format_with_names_use_header": "1",
                   "input_format_skip_unknown_fields": "1", "max_insert_threads": "1", "max_threads": "2",
                   # FYERS history spans years of monthly partitions in one file.
-                  "max_partitions_per_insert_block": "1000"}
+                  "max_partitions_per_insert_block": "1000",
+                  # Small insert blocks: a 1M-row block of 50-level books alone
+                  # took ClickHouse past its memory cap (2026-12-14..16).
+                  "max_insert_block_size": "65536", "min_insert_block_size_rows": "65536",
+                  "min_insert_block_size_bytes": str(32 << 20)}
         c = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         headers = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password}
         if body is not None:
@@ -315,6 +319,13 @@ def load_day(ch: ClickHouse | None, day: str, go: bool, replace: bool) -> int:
         return 0
     except (OSError, RuntimeError, ValueError) as e:
         log("tsdb", "ERROR", f"{day}: {e}")
+        # Drop the half-loaded day: `trades` holding it would mark it loaded and
+        # the next run would skip it, leaving quotes/books short for good.
+        for t in DAY_FILES.values():
+            try:
+                ch.q(f"DELETE FROM {DB}.{ident(t)} WHERE day = toDate({quote(day)})")
+            except RuntimeError:
+                pass
         return 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
