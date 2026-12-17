@@ -73,9 +73,10 @@ public:
         summary_->setTextFormat(Qt::RichText);
         v->addWidget(summary_);
         auto* split = new QSplitter(Qt::Vertical, this);
-        people_ = make_live_table(7, {QStringLiteral("Who"), QStringLiteral("Fut long"), QStringLiteral("Fut short"),
+        // Intraday / Hedged are inferred, not reported by NSE (research/oi/HYPOTHESES_FLOWS.md).
+        people_ = make_live_table(9, {QStringLiteral("Who"), QStringLiteral("Fut long"), QStringLiteral("Fut short"),
                                       QStringLiteral("Fut net"), QStringLiteral("Δ net"), QStringLiteral("Opt net"),
-                                      QStringLiteral("Δ opt")},
+                                      QStringLiteral("Δ opt"), QStringLiteral("Intraday est."), QStringLiteral("Hedged est.")},
                                   split);
         people_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         split->addWidget(people_);
@@ -129,6 +130,11 @@ public:
             live_set(people_, i, 5, signed_num(p.value(QStringLiteral("opt_net"))), tone(p.value(QStringLiteral("opt_net")).toDouble()));
             live_set(people_, i, 6, signed_num(p.value(QStringLiteral("opt_net_chg"))),
                      tone(p.value(QStringLiteral("opt_net_chg")).toDouble(NAN)));
+            const auto pct = [](const QJsonValue& x) {
+                return x.isDouble() ? QString::number(100 * x.toDouble(), 'f', 0) + QStringLiteral("%") : QStringLiteral("—");
+            };
+            live_set(people_, i, 7, pct(p.value(QStringLiteral("intraday_opt"))));
+            live_set(people_, i, 8, pct(p.value(QStringLiteral("hedged"))));
         }
         show_index();
     }
@@ -161,7 +167,17 @@ private:
             t += QStringLiteral("<br>Trapped: call writers %1 · put writers %2 · fut longs %3 · fut shorts %4")
                      .arg(crore(to.value(QStringLiteral("ce_rs"))), crore(to.value(QStringLiteral("pe_rs"))),
                           crore(tf.value(QStringLiteral("long_rs"))), crore(tf.value(QStringLiteral("short_rs"))));
-        const QString rd = s.value(QStringLiteral("reading")).toString();
+        QStringList abnormal;
+        const QJsonObject flags = s.value(QStringLiteral("flags")).toObject();
+        for (auto it = flags.begin(); it != flags.end(); ++it) {
+            const QJsonObject f = it.value().toObject();
+            if (f.value(QStringLiteral("flag")).toBool())
+                abnormal << f.value(QStringLiteral("name")).toString() + QStringLiteral(" z ")
+                                + QString::number(f.value(QStringLiteral("z")).toDouble(), 'f', 1);
+        }
+        if (!abnormal.isEmpty())
+            t += QStringLiteral("<br><span style='color:#E06C6C'>Abnormal: %1</span>").arg(abnormal.join(QStringLiteral(" · ")).toHtmlEscaped());
+        const QString rd = s.value(QStringLiteral("reading")).toString().section(QStringLiteral("; abnormal:"), 0, 0);
         if (!rd.isEmpty()) t += QStringLiteral("<br><i>%1</i>").arg(rd.toHtmlEscaped());
         summary_->setText(t);
         const QJsonArray rows = s.value(QStringLiteral("strikes")).toArray();

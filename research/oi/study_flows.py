@@ -102,8 +102,8 @@ def evaluate(df: pd.DataFrame) -> pd.DataFrame:
     t = pd.DataFrame(rows)
     t["p_holm"] = holm(t.p_one.fillna(1).values)
     srs = t.hold_sr_day.dropna().values
-    t["dsr"] = [deflated_sharpe(x.values, srs) if len(x) > 10 else np.nan for x in t._series]
-    M = pd.concat(list(t._all.values), axis=1).fillna(0).values
+    t["dsr"] = [deflated_sharpe(x.values, srs) if len(x) > 10 else np.nan for x in t["_series"]]
+    M = pd.concat(list(t["_all"].values), axis=1).fillna(0).values
     t["pbo"] = pbo_cscv(M[: len(M) // 16 * 16], S=16)
     t["pass"] = (t.dev_mean > 0) & (t.hold_mean > 0) & (t.p_holm < 0.05) & (t.dsr > 0.95)
     return t
@@ -144,10 +144,13 @@ def write_results(t: pd.DataFrame, df: pd.DataFrame) -> None:
 
 
 def main() -> int:
-    df = build()
-    legs = pd.read_csv(st.OUT / "signals_daily.csv.gz", parse_dates=["day"])[["day", "symbol", "short_ce", "short_pe"]]
-    df = df.merge(legs, on=["day", "symbol"], how="left")
-    df.to_csv(st.OUT / "flows_daily.csv.gz", index=False, float_format="%.6g")
+    if "--reuse" in sys.argv and (st.OUT / "flows_daily.csv.gz").is_file():
+        df = pd.read_csv(st.OUT / "flows_daily.csv.gz", parse_dates=["day"])
+    else:
+        df = build()
+        legs = pd.read_csv(st.OUT / "signals_daily.csv.gz", parse_dates=["day"])[["day", "symbol", "short_ce", "short_pe"]]
+        df = df.merge(legs, on=["day", "symbol"], how="left")
+        df.to_csv(st.OUT / "flows_daily.csv.gz", index=False, float_format="%.6g")
     t = evaluate(df)
     t.drop(columns=["_series", "_all"]).to_csv(st.OUT / "flows_trials.csv", index=False, float_format="%.6g")
     print(t.drop(columns=["_series", "_all"]).to_string())

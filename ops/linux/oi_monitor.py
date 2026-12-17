@@ -82,12 +82,49 @@ def nse_rows(day: dt.date) -> pd.DataFrame | None:
     return d
 
 
+def participant_of_raw(day: dt.date):
+    f = CACHE / "participant" / f"{day:%Y}" / f"fao_participant_oi_{day:%d%m%Y}.csv"
+    try:
+        return pz.participant(f) if f.is_file() else None
+    except (ValueError, KeyError):
+        return None
+
+
 def participant_of(day: dt.date):
     f = CACHE / "participant" / f"{day:%Y}" / f"fao_participant_oi_{day:%d%m%Y}.csv"
     try:
         return pz.participant_view(pz.participant(f)) if f.is_file() else None
     except (ValueError, KeyError):
         return None
+
+
+def participant_vol_of(day: dt.date):
+    f = CACHE / "participant_vol" / f"{day:%Y}" / f"fao_participant_vol_{day:%d%m%Y}.csv"
+    try:
+        return pz.participant(f) if f.is_file() else None
+    except (ValueError, KeyError):
+        return None
+
+
+FLAG_NAMES = {"A1": "Pro+Client option churn", "A2": "intraday share", "A3": "FII futures change",
+              "A4": "FII hedged share", "A5": "fresh OI", "A6": "straddle pairs"}
+
+
+def flow_values(d: dt.date, rows, prev_rows, o, o_prev, v) -> dict:
+    """x1..x6 of research/oi/HYPOTHESES_FLOWS.md for one day: {'x1'.., 'NIFTY': {'x5', 'x6'}, ...}."""
+    out: dict = {}
+    if o is not None and o_prev is not None and v is not None:
+        vw = pz.participant_view(o)
+        out.update({"x1": pz.churn(o, v, ("Pro", "Client")), "x2": pz.intraday_share(o, o_prev, v),
+                    "x3": vw["FII"]["fut_net"] - pz.participant_view(o_prev)["FII"]["fut_net"],
+                    "x4": pz.hedged_share(vw["FII"])})
+    for sym in INDEXES:
+        r = rows[rows.symbol == sym]
+        ex = pz.near_expiry(r, d)
+        if ex and prev_rows is not None:
+            ch, pch = pz.chain(r, ex), pz.chain(prev_rows[prev_rows.symbol == sym], ex)
+            out[sym] = {"x5": pz.fresh_oi(ch, pch), "x6": pz.straddle_pair_share(pz.strike_changes(ch, pch))}
+    return out
 
 
 def fyers_rows(day: dt.date) -> pd.DataFrame | None:
@@ -189,11 +226,26 @@ def run(day: dt.date, go: bool, fetch: bool) -> int:
         (CACHE / "missing.txt").write_text("\n".join(sorted(m for m in missing if m != day.isoformat())) + "\n")
     book, prev_rows, pcrs = pz.TrappedBook(), None, {s: [] for s in INDEXES}
     last_nse = None
+    fhist: dict[str, list] = {}             # flow values of the days before `day`
+    today_flow: dict = {}
+    o_prev = None
     for d in days:
         rows = nse_rows(d)
         if rows is None:
             continue
         book.update(rows)
+        o = participant_of_raw(d)
+        fv = flow_values(d, rows, prev_rows, o, o_prev, participant_vol_of(d))
+        if o is not None:
+            o_prev = o
+        if d == day:
+            today_flow = fv
+        else:
+            for k in ("x1", "x2", "x3", "x4"):
+                fhist.setdefault(k, []).append(fv.get(k, math.nan))
+            for sym in INDEXES:
+                for k in ("x5", "x6"):
+                    fhist.setdefault(f"{sym}.{k}", []).append(fv.get(sym, {}).get(k, math.nan))
         for sym in INDEXES:
             ex = pz.near_expiry(rows[rows.symbol == sym], d)
             if ex:
@@ -228,6 +280,16 @@ def run(day: dt.date, go: bool, fetch: bool) -> int:
                                         "opt_net_chg": x["opt_net"] - px["opt_net"] if px else None,
                                         "call_long": x["call_long"], "call_short": x["call_short"],
                                         "put_long": x["put_long"], "put_short": x["put_short"]})
+    # Inferred participants (estimates, research/oi/HYPOTHESES_FLOWS.md): intraday share, hedged share.
+    pvol, praw, praw_prev = participant_vol_of(day), participant_of_raw(day), participant_of_raw(days[-2]) if len(days) > 1 else None
+    if pv and pvol and praw_prev:
+        for p in out["participants"]:
+            t = p["type"]
+            # Below 0 = more OI left than was traded (contracts expired): no reading that day.
+            for seg in ("opt", "fut"):
+                v = pz.intraday_share(praw, praw_prev, pvol, (t,), seg)
+                p[f"intraday_{seg}"] = v if np.isfinite(v) and v >= 0 else None
+            p["hedged"] = pz.hedged_share(pv[t])
     rows_out = []
     for sym in INDEXES:
         if rows[rows.symbol == sym].empty:
@@ -247,7 +309,16 @@ def run(day: dt.date, go: bool, fetch: bool) -> int:
         s["signals"] = sg
         hist = [p for p in pcrs[sym][:-1] if np.isfinite(p)][-60:] if source == "nse" else []
         s["pcr_median_60d"] = float(np.median(hist)) if len(hist) >= 40 else None
+        flags = {}
+        for a, k in (("A1", "x1"), ("A2", "x2"), ("A3", "x3"), ("A4", "x4"), ("A5", f"{sym}.x5"), ("A6", f"{sym}.x6")):
+            x = today_flow.get(k, math.nan) if "." not in k else today_flow.get(sym, {}).get(k.split(".")[1], math.nan)
+            z = pz.zscore(fhist.get(k, []), x) if source == "nse" else math.nan
+            flags[a] = {"name": FLAG_NAMES[a], "x": x, "z": z, "flag": bool(np.isfinite(z) and abs(z) > 2)}
+        s["flags"] = flags
         s["reading"] = reading(s)
+        ab = [f"{v['name']} z {v['z']:+.1f}" for v in flags.values() if v["flag"]]
+        if ab:
+            s["reading"] += ("; " if s["reading"] else "") + "abnormal: " + ", ".join(ab)
         out["indices"].append(s)
         to, tf = s.get("trapped_options") or {}, s.get("trapped_futures") or {}
         cr = lambda v: round(v / 1e7, 2) if v is not None and np.isfinite(v) else None  # noqa: E731
