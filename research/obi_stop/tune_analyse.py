@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """OBI option-sell fine-tune: the report fixed in docs/research/obi_tune_2026-12-07.md.
 
-    python3 research/obi_stop/tune_analyse.py [TUNE_DIR] [--under nifty] [--out FILE.md]
+    python3 research/obi_stop/tune_analyse.py [TUNE_DIR] [--under nifty] [--out FILE.md] [--prefix obiwide]
 
-Reads altair_tune's obitune_<under>_<T>.csv / _trades.csv. Standard library only.
+Reads altair_tune's <prefix>_<under>_<T>.csv / _trades.csv (prefix obitune, or obiwide for the wide tune). Standard library only.
 """
 import csv, math, statistics, sys
 from collections import defaultdict
@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analyse import pbo_matrix, dsr_n, max_dd  # noqa: E402
 
 
-def load(tune, under):
+def load(tune, under, prefix="obitune"):
     data = {}
     for t in "ABCD":
-        f = tune / f"obitune_{under}_{t}.csv"
+        f = tune / f"{prefix}_{under}_{t}.csv"
         if not f.exists():
             continue
         net, trips, params = defaultdict(dict), defaultdict(int), {}
@@ -26,7 +26,7 @@ def load(tune, under):
             trips[s] += int(r["trips"])
             params[s] = r["params"]
         worst = defaultdict(lambda: 0.0)
-        ft = tune / f"obitune_{under}_{t}_trades.csv"
+        ft = tune / f"{prefix}_{under}_{t}_trades.csv"
         if ft.exists():
             for r in csv.DictReader(ft.open()):
                 worst[int(r["setting"])] = min(worst[int(r["setting"])], float(r["net"]))
@@ -39,13 +39,15 @@ def main():
     tune = Path(a[0]) if a and not a[0].startswith("--") else Path("data/live/tune")
     under = a[a.index("--under") + 1] if "--under" in a else "nifty"
     out = Path(a[a.index("--out") + 1]) if "--out" in a else None
-    data = load(tune, under)
+    prefix = a[a.index("--prefix") + 1] if "--prefix" in a else "obitune"
+    data = load(tune, under, prefix)
     if not data:
-        print(f"no obitune_{under}_* tables in {tune}")
+        print(f"no {prefix}_{under}_* tables in {tune}")
         return 1
     days = sorted({d for (net, *_ ) in data.values() for s in net for d in net[s]})
-    L = [f"# OBI option-sell fine-tune: {under.upper()}", "",
-         f"{len(days)} recorded tick-tape days ({days[0]} to {days[-1]}), stop Rs 1,000 a trade, one lot, net of expenses.", ""]
+    L = [f"# OBI option-sell {'wide ' if prefix == 'obiwide' else ''}fine-tune: {under.upper()}", "",
+         f"{len(days)} recorded tick-tape days ({days[0]} to {days[-1]}), one lot, net of expenses"
+         + (" (stop Rs 1,000 a trade)." if prefix == "obitune" else "; stop, target, cost multiple and entry all tuned."), ""]
     trials, book, wf = [], [0.0] * len(days), [0.0] * len(days)
     for t, (net, trips, params, worst) in data.items():
         L += [f"## Type {t}", "", "| setting | trades | net Rs | worst trade |", "|---|---|---|---|"]
@@ -73,7 +75,7 @@ def main():
     ins, oos = sum(book), sum(wf)
     credible = oos > 0 and pb < 0.5 and d >= 0.95
     L += ["## The tuned book", "",
-          f"* In sample (16 days, best setting per type, losing types dropped): **Rs {ins:,.0f}**, worst day Rs {min(book):,.0f}, max drawdown Rs {max_dd(book):,.0f}.",
+          f"* In sample ({len(days)} days, best setting per type, losing types dropped): **Rs {ins:,.0f}**, worst day Rs {min(book):,.0f}, max drawdown Rs {max_dd(book):,.0f}.",
           f"* Walk-forward (no peeking): Rs {oos:,.0f} over days 2-{len(days)}.",
           f"* PBO over {len(trials)} settings: {pb:.2f}. Deflated Sharpe (N = {len(trials)}): {d:.2f}.",
           "", "**Verdict:** " + ("made money in sample" if ins > 0 else "loses even in sample")
