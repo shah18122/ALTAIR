@@ -292,7 +292,7 @@ def write_findings(rows: list[dict]) -> None:
     allr.sort(key=lambda r: (r["day"], r["symbol"]))
     tmp = f.with_suffix(".part")
     with open(tmp, "w", newline="") as h:
-        w = csv.DictWriter(h, fieldnames=FINDINGS_COLS, extrasaction="ignore")
+        w = csv.DictWriter(h, fieldnames=FINDINGS_COLS, extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(allr)
     tmp.replace(f)
