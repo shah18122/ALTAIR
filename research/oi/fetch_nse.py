@@ -79,7 +79,7 @@ def fetch_day(d: dt.date, missing: set[str]) -> None:
         if b is None:
             missing.add(d.isoformat())
             return
-        tmp = CACHE / "tmp.zip"
+        tmp = CACHE / f"tmp-{os.getpid()}.zip"
         tmp.write_bytes(b)
         rows = [r for r in bc.rows_of(tmp, d) if r[2] in INDEXES and r[1] in ("FUTIDX", "OPTIDX")]
         f.parent.mkdir(parents=True, exist_ok=True)

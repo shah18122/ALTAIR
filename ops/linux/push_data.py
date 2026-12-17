@@ -179,6 +179,13 @@ def main() -> int:
     sb = s / "runs" / day / "scoreboard.csv"
     if sb.is_file():
         plain(sb, f"scoreboard/{day}.csv")
+    # OI positioning (ops/linux/oi_monitor.py): the daily findings table and every day's JSON
+    # (the NSE version of a day is written at 20:00, after that day's 15:47 push: send all).
+    oi_dir = ROOT / "data" / "research" / "oi"
+    if (oi_dir / "findings.csv").is_file():
+        plain(oi_dir / "findings.csv", "research/oi/findings.csv")
+    for f in sorted(oi_dir.glob("[0-9][0-9][0-9][0-9]/*.json")):
+        plain(f, f"research/oi/daily/{f.parent.name}/{f.name}")
     lg = ROOT / "data" / "logs" / f"altair-{day}.log"
     if lg.is_file():
         plain(lg, f"logs/altair-{day}.log")

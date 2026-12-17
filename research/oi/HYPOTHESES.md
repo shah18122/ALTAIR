@@ -99,3 +99,13 @@ Too few sessions to test. The monitor logs each day's build-up, PCR, max pain, w
 trapped estimate to `data/research/oi/findings.csv`; after **60 complete recorded
 sessions** the intraday version of O1, O3, T1 (FYERS data, 15:15 snapshot, next-day
 open-to-close and option side) is scored once by the same rules, N = 3 x 2.
+
+## Clarifications before the first run (2026-12-17, no result seen)
+
+Written after a mechanics smoke test on ten days of January 2019 (no returns computed):
+
+1. The trapped book starts empty on 2019-01-01, so January 2019 only fills it; trades are
+   scored from **2019-02-01**. A future seen for the first time has its OI split half long,
+   half short at that day's settle (side unknown).
+2. Participant changes (P1, P3-P5) are against the previous day NSE published a file.
+3. P2/O2 medians include day t itself (known at t); at least 40 of the 60 days are needed.
