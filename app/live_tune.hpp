@@ -400,9 +400,10 @@ obi_study_maker(const live::ObiTraderRules& d, VolForDay vol, std::set<std::int6
 }
 
 /// The wide OBI option-sell tune (pre-registered, docs/research/obi_tune_wide_2026-12-17.md):
-/// every exit and entry knob at once. A/B: imbalance threshold x how long it holds x target
-/// x cost multiple x stop = 108 points; C/D: time stop x target x cost multiple x stop = 72.
-/// Point 0 is the 2026-12-07 tune's first point (today's rules, Rs 1,000 stop). Never written to config.
+/// every exit and entry knob at once, holds up to 30 minutes. A/B: imbalance threshold x time
+/// stop x target x cost multiple x stop = 216 points; C/D: time stop x target x cost multiple x
+/// stop = 72. Point 0 is the 2026-12-07 tune's first point (today's rules, Rs 1,000 stop).
+/// Never written to config.
 [[nodiscard]] inline std::vector<Params> obitune_wide_points(live::ObiType t) {
     std::vector<Params> out;
     const bool ab = t == live::ObiType::A || t == live::ObiType::B;
@@ -410,21 +411,16 @@ obi_study_maker(const live::ObiTraderRules& d, VolForDay vol, std::set<std::int6
         for (const double cx : {1.0, 2.0, 3.0})
             for (const double tgt : {0.15, 0.30, 0.50}) {
                 const Params base{{"option_stop_pct", 1e9}, {"max_loss_trade", stop}, {"cost_x", cx}, {"option_target_pct", tgt}};
-                if (ab) {
-                    for (const double e : {0.30, 0.45, 0.60})
-                        for (const double ms : {500.0, 2000.0}) {
-                            Params p = base;
-                            p["obi_entry"] = e;
-                            p["persist_ms"] = ms;
-                            out.push_back(p);
-                        }
-                } else {
-                    for (const double h : {5.0, 2.0, 10.0, 20.0}) {
+                for (const double e : ab ? std::vector<double>{0.30, 0.45, 0.60} : std::vector<double>{-1.0})
+                    for (const double h : {5.0, 1.0, 15.0, 30.0}) {
                         Params p = base;
+                        if (ab) {
+                            p["obi_entry"] = e;
+                            p["persist_ms"] = 500.0;
+                        }
                         p["hold_min"] = h;
                         out.push_back(p);
                     }
-                }
             }
     return out;
 }

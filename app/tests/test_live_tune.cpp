@@ -228,11 +228,11 @@ int main() {
               "the fine-tune's first point is today's rules with the Rs 1,000 stop");
     }
     {
-        // The wide tune (2026-12-17): A/B 108 points, C/D 72, point 0 = the 12-07 tune's point 0, cost multiple applied.
+        // The wide tune (2026-12-17): A/B 216 points, C/D 72, holds to 30 min, point 0 = the 12-07 tune's point 0, cost multiple applied.
         const auto wg = tn::obitune_wide_grids({{"NIFTY", 10.0, 6.0, 1.0}, {"BANKNIFTY", 25.0, 15.0, 2.0}});
-        check(wg.size() == 8 && wg[0].key == "obiwide_nifty_A" && wg[0].points.size() == 108 && wg[3].key == "obiwide_nifty_D"
+        check(wg.size() == 8 && wg[0].key == "obiwide_nifty_A" && wg[0].points.size() == 216 && wg[3].key == "obiwide_nifty_D"
                   && wg[3].points.size() == 72 && wg[4].key == "obiwide_banknifty_A" && wg[0].make_all_day != nullptr,
-              "the wide tune: one grid a type an index, 108 points for A/B, 72 for C/D");
+              "the wide tune: one grid a type an index, 216 points for A/B, 72 for C/D");
         const auto ng = tn::obitune_grids({{"NIFTY", 10.0, 6.0, 1.0}});
         const live::ObiTraderRules d = tn::obi_base_rules({"NIFTY", 10.0, 6.0, 1.0}, live::ObiType::A, live::ObiMode::SellOptions);
         live::ObiTraderRules w0 = d, n0 = d, wl = d;
@@ -242,8 +242,9 @@ int main() {
         check(w0.max_loss_trade == n0.max_loss_trade && w0.option_target_pct == n0.option_target_pct && w0.obi_entry == n0.obi_entry
                   && w0.min_persist_ns == n0.min_persist_ns && w0.min_target_cost_x == 1.0,
               "the wide tune's first point is the 12-07 tune's first point");
-        check(wl.max_loss_trade == 2'000.0 && wl.min_target_cost_x == 3.0 && wl.option_target_pct == 0.50 && wl.obi_entry == 0.60,
-              "the wide tune's last point: Rs 2,000 stop, 3x costs, 50% target, OBI 0.60");
+        check(wl.max_loss_trade == 2'000.0 && wl.min_target_cost_x == 3.0 && wl.option_target_pct == 0.50 && wl.obi_entry == 0.60
+                  && wl.max_hold_ns == 1'800'000'000'000 && w0.max_hold_ns == n0.max_hold_ns,
+              "the wide tune's last point: Rs 2,000 stop, 3x costs, 50% target, OBI 0.60, 30-min hold");
     }
     {
         const auto qg = tn::quoter_grids({{"BANKNIFTY", 25.0, 15.0, 2.0}, {"NYKAA", 0.80, 0.40, 0.05}});

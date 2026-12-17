@@ -55,6 +55,15 @@ def main():
         for s in sorted(net):
             L.append(f"| {params[s]}{' (today)' if s == 0 else ''} | {trips[s]} | {tot[s]:,.0f} | {worst[s]:,.0f} |")
             trials.append([net[s].get(d, 0.0) for d in days])
+        holds = defaultdict(list)   # hold_min -> every setting's net at that hold
+        for s in net:
+            h = next((kv.split("=")[1] for kv in params[s].split() if kv.startswith("hold_min=")), None)
+            if h is not None:
+                holds[h].append(tot[s])
+        if len(holds) > 1:
+            L += ["", "By hold (does the edge survive longer holds?):", "", "| hold min | settings | best net Rs | median net Rs |", "|---|---|---|---|"]
+            for h in sorted(holds, key=float):
+                L.append(f"| {h} | {len(holds[h])} | {max(holds[h]):,.0f} | {statistics.median(holds[h]):,.0f} |")
         best = max(net, key=lambda s: (tot[s], s == 0))
         keep = tot[best] > 0
         L += ["", f"Best: {params[best]}, net Rs {tot[best]:,.0f}" + (" -> kept" if keep else " -> dropped (loses even at its best)"), ""]

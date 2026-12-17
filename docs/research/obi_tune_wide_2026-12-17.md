@@ -22,19 +22,22 @@ trades whose profit would barely cover costs, so each trade taken earns more.
 | type | axes | points |
 |---|---|---|
 | all | stop Rs {1,000, 2,000} a trade x cost multiple {1, 2, 3} x target {15%, 30%, 50% of premium} | 18 |
-| A, B (pressure) | x OBI threshold {0.30, 0.45, 0.60} x hold {0.5 s, 2 s} | 108 each |
-| C, D (absorption, withdrawal) | x time stop {5, 2, 10, 20 min} | 72 each |
+| all | x time stop {5, 1, 15, 30 min} | 72 |
+| A, B (pressure) | x OBI threshold {0.30, 0.45, 0.60} (held 0.5 s) | 216 each |
+| C, D (absorption, withdrawal) | (no threshold axis) | 72 each |
 
-360 settings per underlying. Point 0 of each type is the 2026-12-07 tune's point 0 (today's
+576 settings per underlying. Time stops up to 30 minutes were added before any run (Smit,
+2026-12-17: "check until 30 min tf"): OBI is a seconds-scale signal, so the report also says,
+per type, how net changes with the hold (1 / 5 / 15 / 30 min), i.e. whether the edge survives longer holds. Point 0 of each type is the 2026-12-07 tune's point 0 (today's
 rules with the Rs 1,000 stop), so the two studies line up.
 
 ## What is reported (research/obi_stop/tune_analyse.py --prefix obiwide)
 
 Same as the 2026-12-07 tune: per type every setting's net, trades and worst trade; the tuned
 book (best setting per type, a type kept only if its best net > 0, in sample, all days);
-walk-forward (each day traded with what was best on the days before it); PBO over the 360
-settings; Deflated Sharpe with N = 360. "Credible" only if walk-forward > 0, PBO < 0.5 and
-DSR >= 0.95. With 360 trials the DSR bar is much harder than with 28; that is the honest
+walk-forward (each day traded with what was best on the days before it); PBO over the 576
+settings; Deflated Sharpe with N = 576. "Credible" only if walk-forward > 0, PBO < 0.5 and
+DSR >= 0.95. With 576 trials the DSR bar is much harder than with 28; that is the honest
 price of trying every knob.
 
 ## Live
