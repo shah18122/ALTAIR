@@ -189,3 +189,6 @@ data/kill_request.json.cleared.json
 # code is gone; these stay ignored so a stale credential file can never be
 # committed by accident.
 **/kite_*.json
+
+# OI study: NSE files cache (research/oi/fetch_nse.py)
+research/oi/cache/
