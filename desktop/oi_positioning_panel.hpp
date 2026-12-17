@@ -73,9 +73,10 @@ public:
         summary_->setTextFormat(Qt::RichText);
         v->addWidget(summary_);
         auto* split = new QSplitter(Qt::Vertical, this);
-        people_ = make_live_table(7, {QStringLiteral("Who"), QStringLiteral("Fut long"), QStringLiteral("Fut short"),
+        // Intraday / Hedged are inferred, not reported by NSE (research/oi/HYPOTHESES_FLOWS.md).
+        people_ = make_live_table(9, {QStringLiteral("Who"), QStringLiteral("Fut long"), QStringLiteral("Fut short"),
                                       QStringLiteral("Fut net"), QStringLiteral("Δ net"), QStringLiteral("Opt net"),
-                                      QStringLiteral("Δ opt")},
+                                      QStringLiteral("Δ opt"), QStringLiteral("Intraday est."), QStringLiteral("Hedged est.")},
                                   split);
         people_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         split->addWidget(people_);
@@ -85,8 +86,17 @@ public:
                                    split);
         strikes_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         split->addWidget(strikes_);
-        split->setStretchFactor(0, 25);
-        split->setStretchFactor(1, 75);
+        // research/oi/study_events.py: what followed today's conditions, 2019-2026, next session open to close.
+        after_ = make_live_table(6, {QStringLiteral("After today's conditions (2019-26)"), QStringLiteral("Days"),
+                                     QStringLiteral("Next day"), QStringLiteral("Other days"), QStringLiteral("Up"),
+                                     QStringLiteral("Size vs VIX")},
+                                 split);
+        after_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        after_->setToolTip(QStringLiteral("Average move from the next open to its close. No condition passed the test: history, not a signal."));
+        split->addWidget(after_);
+        split->setStretchFactor(0, 20);
+        split->setStretchFactor(1, 55);
+        split->setStretchFactor(2, 25);
         v->addWidget(split, 1);
         status_ = new QLabel(this);
         status_->setWordWrap(true);
@@ -129,12 +139,18 @@ public:
             live_set(people_, i, 5, signed_num(p.value(QStringLiteral("opt_net"))), tone(p.value(QStringLiteral("opt_net")).toDouble()));
             live_set(people_, i, 6, signed_num(p.value(QStringLiteral("opt_net_chg"))),
                      tone(p.value(QStringLiteral("opt_net_chg")).toDouble(NAN)));
+            const auto pct = [](const QJsonValue& x) {
+                return x.isDouble() ? QString::number(100 * x.toDouble(), 'f', 0) + QStringLiteral("%") : QStringLiteral("—");
+            };
+            live_set(people_, i, 7, pct(p.value(QStringLiteral("intraday_opt"))));
+            live_set(people_, i, 8, pct(p.value(QStringLiteral("hedged"))));
         }
         show_index();
     }
 
     [[nodiscard]] QTableWidget* strikes() const noexcept { return strikes_; }
     [[nodiscard]] QTableWidget* people() const noexcept { return people_; }
+    [[nodiscard]] QTableWidget* after() const noexcept { return after_; }
     [[nodiscard]] QString summary() const { return summary_->text(); }
     void set_index(const QString& name) { index_->setCurrentText(name); }
 
@@ -147,7 +163,25 @@ private:
         if (s.isEmpty()) {
             summary_->setText(QStringLiteral("—"));
             strikes_->setRowCount(0);
+            after_->setRowCount(0);
             return;
+        }
+        const QJsonArray hist = s.value(QStringLiteral("history")).toArray();
+        after_->setRowCount(static_cast<int>(hist.size()));
+        for (int i = 0; i < hist.size(); ++i) {
+            const QJsonObject h = hist[i].toObject();
+            const double m = h.value(QStringLiteral("mean_bp")).toDouble(NAN);
+            const double b = h.value(QStringLiteral("base_bp")).toDouble(NAN);
+            const auto bp = [](double x) {
+                return std::isfinite(x) ? (x > 0 ? QStringLiteral("+") : QString()) + QString::number(x, 'f', 0) + QStringLiteral(" bp")
+                                        : QStringLiteral("—");
+            };
+            live_set(after_, i, 0, h.value(QStringLiteral("event")).toString());
+            live_set(after_, i, 1, num(h.value(QStringLiteral("days"))));
+            live_set(after_, i, 2, bp(m), tone(m - b));
+            live_set(after_, i, 3, bp(b));
+            live_set(after_, i, 4, QString::number(100 * h.value(QStringLiteral("up")).toDouble(), 'f', 0) + QStringLiteral("%"));
+            live_set(after_, i, 5, QString::number(h.value(QStringLiteral("size")).toDouble(), 'f', 2) + QStringLiteral("×"));
         }
         const QJsonObject fut = s.value(QStringLiteral("future")).toObject();
         const QJsonObject to = s.value(QStringLiteral("trapped_options")).toObject();
@@ -161,7 +195,17 @@ private:
             t += QStringLiteral("<br>Trapped: call writers %1 · put writers %2 · fut longs %3 · fut shorts %4")
                      .arg(crore(to.value(QStringLiteral("ce_rs"))), crore(to.value(QStringLiteral("pe_rs"))),
                           crore(tf.value(QStringLiteral("long_rs"))), crore(tf.value(QStringLiteral("short_rs"))));
-        const QString rd = s.value(QStringLiteral("reading")).toString();
+        QStringList abnormal;
+        const QJsonObject flags = s.value(QStringLiteral("flags")).toObject();
+        for (auto it = flags.begin(); it != flags.end(); ++it) {
+            const QJsonObject f = it.value().toObject();
+            if (f.value(QStringLiteral("flag")).toBool())
+                abnormal << f.value(QStringLiteral("name")).toString() + QStringLiteral(" z ")
+                                + QString::number(f.value(QStringLiteral("z")).toDouble(), 'f', 1);
+        }
+        if (!abnormal.isEmpty())
+            t += QStringLiteral("<br><span style='color:#E06C6C'>Abnormal: %1</span>").arg(abnormal.join(QStringLiteral(" · ")).toHtmlEscaped());
+        const QString rd = s.value(QStringLiteral("reading")).toString().section(QStringLiteral("; abnormal:"), 0, 0);
         if (!rd.isEmpty()) t += QStringLiteral("<br><i>%1</i>").arg(rd.toHtmlEscaped());
         summary_->setText(t);
         const QJsonArray rows = s.value(QStringLiteral("strikes")).toArray();
@@ -199,6 +243,7 @@ private:
     QLabel* status_ = nullptr;
     QTableWidget* people_ = nullptr;
     QTableWidget* strikes_ = nullptr;
+    QTableWidget* after_ = nullptr;
     QJsonObject doc_;
     qint64 stamp_ = -1;
     QTimer timer_;

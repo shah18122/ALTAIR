@@ -317,3 +317,61 @@ def signals(s: dict, prev: dict | None) -> dict[str, float]:
     tf = s.get("trapped_futures")
     out["T2"] = (1.0 if tf["short_rs"] > tf["long_rs"] else -1.0) if tf and (tf["short_rs"] + tf["long_rs"]) > 0 else np.nan
     return out
+
+
+# ---- inferred participants (research/oi/HYPOTHESES_FLOWS.md) -----------------------------------
+# NSE labels only Client/DII/FII/Pro. Intraday traders, hedgers and straddle sellers are INFERRED.
+
+SEGMENTS = {"opt": ("call_long", "call_short", "put_long", "put_short"), "fut": ("fut_long", "fut_short")}
+
+
+def intraday_share(oi: dict, oi_prev: dict, vol: dict, types=TYPES, seg: str = "opt") -> float:
+    """1 - |OI change| / traded, over the given participant types and segment (contracts).
+    Volume that left OI unchanged was closed the same day or changed hands: a lower bound."""
+    moved = traded = 0.0
+    for t in types:
+        for k in SEGMENTS[seg]:
+            moved += abs(oi[t][k] - oi_prev[t][k])
+            traded += vol[t][k]
+    return 1.0 - moved / traded if traded > 0 else np.nan
+
+
+def churn(oi: dict, vol: dict, types=TYPES, seg: str = "opt") -> float:
+    """Traded contracts / open contracts."""
+    o = sum(oi[t][k] for t in types for k in SEGMENTS[seg])
+    v = sum(vol[t][k] for t in types for k in SEGMENTS[seg])
+    return v / o if o > 0 else np.nan
+
+
+def hedged_share(view: dict) -> float:
+    """Share of a type's futures net position offset by its options net (opposite sign), e.g.
+    long futures + long puts. 0 when unhedged or same sign. `view` is participant_view()[type]."""
+    f, o = view["fut_net"], view["opt_net"]
+    if f == 0 or np.sign(f) == np.sign(o):
+        return 0.0
+    return float(min(abs(f), abs(o)) / abs(f))
+
+
+def straddle_pair_share(sc: pd.DataFrame) -> float:
+    """From strike_changes(): new OI added on BOTH the call and the put of one strike, as a share
+    of all new OI. Looks like straddles being built (or bought); spreads are not inferred."""
+    ce = sc["doi_ce"].clip(lower=0).fillna(0)
+    pe = sc["doi_pe"].clip(lower=0).fillna(0)
+    tot = (ce + pe).sum()
+    return float(2 * np.minimum(ce, pe).sum() / tot) if tot > 0 else np.nan
+
+
+def fresh_oi(ch: pd.DataFrame, pch: pd.DataFrame | None) -> float:
+    """Near-expiry OI change / previous OI, same expiry."""
+    if pch is None or pch.empty:
+        return np.nan
+    p = pch.oi_ce.sum() + pch.oi_pe.sum()
+    return float((ch.oi_ce.sum() + ch.oi_pe.sum() - p) / p) if p > 0 else np.nan
+
+
+def zscore(history: list[float], x: float, need: int = 40) -> float:
+    """x against the previous days only (last 60 of `history`, which must not contain x)."""
+    h = np.array([v for v in history[-60:] if v is not None and np.isfinite(v)])
+    if len(h) < need or not np.isfinite(x) or h.std(ddof=1) == 0:
+        return np.nan
+    return float((x - h.mean()) / h.std(ddof=1))

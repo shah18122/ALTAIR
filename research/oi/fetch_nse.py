@@ -10,6 +10,7 @@ DII, Pro, Client) exists only at NSE. Both are tagged and kept apart from FYERS.
 
 WRITES (git-ignored cache, ALTAIR_OI_CACHE, default research/oi/cache/):
     participant/<yyyy>/fao_participant_oi_<DDMMYYYY>.csv   as NSE serves it
+    participant_vol/<yyyy>/fao_participant_vol_<DDMMYYYY>.csv   traded contracts, same layout
     fo/<yyyy>/<yyyy-mm-dd>.csv.gz   NIFTY + BANKNIFTY index futures and options only
                                     (bhavcopy columns of ops/linux/bhavcopy.py COLS)
     missing.txt                     days NSE answered 404 (holidays)
@@ -53,8 +54,8 @@ def get(url: str) -> bytes | None:
     raise OSError(f"could not fetch {url}")
 
 
-def participant_url(d: dt.date) -> str:
-    return f"{HOST}/content/nsccl/fao_participant_oi_{d:%d%m%Y}.csv"
+def participant_url(d: dt.date, kind: str = "oi") -> str:
+    return f"{HOST}/content/nsccl/fao_participant_{kind}_{d:%d%m%Y}.csv"
 
 
 def fo_url(d: dt.date) -> str:
@@ -65,8 +66,14 @@ def fo_url(d: dt.date) -> str:
 def fetch_day(d: dt.date, missing: set[str]) -> None:
     p = CACHE / "participant" / f"{d:%Y}" / f"fao_participant_oi_{d:%d%m%Y}.csv"
     f = CACHE / "fo" / f"{d:%Y}" / f"{d.isoformat()}.csv.gz"
-    if d.isoformat() in missing or (p.is_file() and f.is_file()):
+    v = CACHE / "participant_vol" / f"{d:%Y}" / f"fao_participant_vol_{d:%d%m%Y}.csv"
+    if d.isoformat() in missing or (p.is_file() and f.is_file() and v.is_file()):
         return
+    if not v.is_file():
+        b = get(participant_url(d, "vol"))
+        if b is not None:
+            v.parent.mkdir(parents=True, exist_ok=True)
+            v.write_bytes(b)
     if not p.is_file():
         b = get(participant_url(d))
         if b is None:

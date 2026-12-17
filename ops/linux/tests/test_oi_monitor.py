@@ -107,6 +107,24 @@ class Positioning(unittest.TestCase):
         self.assertEqual(next(r for r in s["strikes"] if r["strike"] == 100.0)["build_ce"], pz.SHORT_BUILD)
 
 
+class Inferred(unittest.TestCase):
+    def test_intraday_hedged_pairs_z(self):
+        oi_prev = pz.participant(PART.format(fs=90).encode())
+        oi = pz.participant(PART.format(fs=100).encode())
+        vol = pz.participant(PART.format(fs=60).encode())       # traded contracts, same layout
+        # FII futures: short OI +10, traded 40 + 60 = 100 -> 90 % did not change OI
+        self.assertAlmostEqual(pz.intraday_share(oi, oi_prev, vol, ("FII",), "fut"), 0.9)
+        self.assertAlmostEqual(pz.churn(oi, vol, ("Client",)), 1.0)
+        v = pz.participant_view(oi)
+        self.assertEqual(pz.hedged_share(v["FII"]), 0.0)          # short futures, net short options: same side
+        self.assertAlmostEqual(pz.hedged_share({"fut_net": 100, "opt_net": -40}), 0.4)   # long futures + long puts
+        sc = pd.DataFrame({"doi_ce": [100, 0, -50], "doi_pe": [60, 40, 10]})
+        self.assertAlmostEqual(pz.straddle_pair_share(sc), 2 * (60 + 0 + 0) / (100 + 60 + 40 + 10))
+        self.assertTrue(math.isnan(pz.zscore([1.0] * 10, 5.0)))
+        h = [float(i % 5) for i in range(60)]
+        self.assertGreater(pz.zscore(h, 10.0), 2)
+
+
 class Monitor(unittest.TestCase):
     def test_end_to_end_from_cache(self):
         with tempfile.TemporaryDirectory() as t:

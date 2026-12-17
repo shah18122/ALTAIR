@@ -11,6 +11,8 @@ market may move.
 | `../../ops/linux/oi_monitor.py` | The daily monitor, run by the nightly at 15:47 (FYERS bars, near ATM) and 20:00 (NSE, full chain) |
 | `../../desktop/oi_positioning_panel.hpp` | Options > Volatility > **OI** tab |
 | `HYPOTHESES.md` | The test, committed before it ran |
+| `HYPOTHESES_EVENTS.md`, `study_events.py` -> `RESULTS_EVENTS.md` | Event study: the move after each condition |
+| `HYPOTHESES_FLOWS.md`, `study_flows.py` -> `RESULTS_FLOWS.md` | Inferred participants and abnormality flags, and their test |
 | `study.py` -> `RESULTS.md`, `results/` | The test |
 
 ## What the monitor shows
@@ -46,3 +48,39 @@ This matches the 2026-11-11 signals study (futures OI build-up: zero edge on Dri
 and research/quant (no direction model passes). So the monitor is **information only**: it
 tells you who is positioned where; it is not allowed to pick a trade or a side. The
 intraday version (FYERS 15:15 snapshot) is scored once after 60 complete recorded sessions.
+
+## Inferred participants and abnormality flags (2026-12-17, RESULTS_FLOWS.md)
+
+NSE reports only Client, DII, FII, Pro. From NSE participant **trading volume** against
+their OI the monitor now **estimates**:
+
+- **Intraday share** (OI tab "Intraday est."): volume that did not change OI. Index options
+  are ~97-99 % intraday for Client, FII and Pro (DII trades almost no options). On expiry
+  days OI falls without trading, so the share is left blank.
+- **Hedged share** ("Hedged est."): futures net offset by options net on the other side
+  (long futures + long puts). Pro ~56 %, FII and Client ~26 %.
+- **Straddle pairs**: new OI on both the call and the put of one strike.
+- **Abnormal** (red line on the tab): any of churn, intraday share, FII futures change, FII
+  hedged share, fresh OI, straddle pairs more than 2 sd from its last 60 days.
+
+**Test: 0 of 28 passed.** Neither "skip selling the straddle after an abnormal day" nor
+"sell only after one" holds up: most flags flip sign between 2019-22 and 2023-26 (BANKNIFTY
+any-flag: after-flag straddle +15.8 points in dev, -16.1 in holdout); best NIFTY fresh-OI
+"only" t 2.2, Holm p 0.38, DSR 0.57; PBO 0.77. Abnormality is shown, not traded.
+
+## Event study: the move after each condition (2026-12-17, RESULTS_EVENTS.md)
+
+33 conditions (each build-up type, each side of every participant/PCR/max pain/wall/trapped
+signal, every abnormal flag) x 2 indices x 1, 3, 5 sessions, from the next open, 2019-2026.
+Direction against other days; size against VIX's expected move, controlling for recent
+volatility.
+
+**Direction: 0 of 198 real. Size: 0 of 198 real** (same sign in 2019-22 and 2023-26 and Holm
+p < 0.05). The next-day open-to-close move is negative on average on most days (the index
+tends to give back its opening gap), so every condition shows a small negative mean; none
+differs from other days by more than noise. Closest to real: NIFTY moves are bigger the day
+after **trapped futures longs dominate** (|move| 71 bp vs 51 bp, 1.27x VIX; t 4.0 in dev, 2.2 in
+holdout, Holm p 1.0 after 198 tests). Worth a forward check, not a trade.
+
+The OI tab's third table shows, for today's conditions, what followed them in 2019-2026
+(days, average next-day move, other days, share up, size vs VIX).
