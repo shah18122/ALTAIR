@@ -27,6 +27,9 @@ HERE = Path(__file__).resolve().parent
 MIN_TRADES, MIN_SESSIONS, MIN_T, PLACEBOS, SEED = 100, 40, 2.0, 2000, 20261204
 COLUMNS = ["model", "status", "start_status", "why", "trades", "sessions", "net", "brokerage_est", "net_after_brokerage",
            "net_per_trade", "t_session", "thirds", "placebo_p95", "first_day", "last_day", "start_source"]
+# Underlyings no longer traded (Smit, 2026-12-17: "remove data about nykaa"): their old paper
+# trades stay in the raw ledger and logs, but get no scoreboard row.
+RETIRED = ("NYKAA",)
 LOG_RX = re.compile(r"^(\d{4}-\d\d-\d\d)T\S+ \[trades\] INFO paper (.+?) (long|short) (\S+)(?: \S+->\S+)? "
                     r"x(\d+) ([\d.]+)->([\d.]+) net (-?[\d.]+); in: (.*?); out: (.*)$")
 
@@ -168,6 +171,7 @@ def main() -> int:
     else:
         trades = []
         print(f"no ledger at {a.ledger}: every model listed with no trades")
+    trades = [r for r in trades if not any(x in r["model"] or x in r["sym"] for x in RETIRED)]
     reg = registry()
     live = live_models(Path(a.arm))
     by_model: dict[str, list[dict]] = {}

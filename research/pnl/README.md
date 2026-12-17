@@ -1,3 +1,5 @@
+# Note (2026-12-17): NYKAA rows were removed from results/ (no longer traded). Figures below that mention NYKAA predate that.
+
 # Paper P&L breakdown, 2026-11-27
 
 Smit: "hit rate is the same but PnL is dipping; break it down before changing

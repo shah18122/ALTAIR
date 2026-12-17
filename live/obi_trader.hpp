@@ -267,6 +267,11 @@ struct ObiTraderRules {
     double safety_pts = 2.0;               ///< margin on top of costs and slippage
     double option_target_pct = 0.15;       ///< option mode: premium fall that takes the profit
     double option_stop_pct = 0.25;         ///< premium rise that stops it
+    /// Option mode: the target must pay this many times the round trip's charges and
+    /// spread (plus the safety margin) before a sale is made. 1 = today's gate; 2 or 3
+    /// trades only when the premium move pays costs twice or three times over
+    /// (Smit, 2026-12-17: "if costs are more, we increase profits per trade").
+    double min_target_cost_x = 1.0;
     int strikes_otm = 1;                   ///< what is sold: 0 = at the money
     double max_spread_ticks = 4.0;
     double max_loss_trade = 2'000.0;       ///< rupees, after expenses
@@ -456,10 +461,11 @@ private:
         const double cost_pts = std::isfinite(cost) ? cost / qty : std::numeric_limits<double>::infinity();
         const double slip_pts = static_cast<double>(os.ask - os.bid) / 100.0;
         const double target = r_.option_target_pct * prem;
-        const double edge = target - cost_pts - slip_pts - r_.safety_pts;
-        char b[220];
-        std::snprintf(b, sizeof b, "option target %.2f (%.0f%% of %.2f) vs costs %.2f + spread %.2f + safety %.2f = edge %.2f",
-                      target, 100.0 * r_.option_target_pct, prem, cost_pts, slip_pts, r_.safety_pts, edge);
+        const double cx = std::max(1.0, r_.min_target_cost_x);
+        const double edge = target - cx * (cost_pts + slip_pts) - r_.safety_pts;
+        char b[240];
+        std::snprintf(b, sizeof b, "option target %.2f (%.0f%% of %.2f) vs %.0fx (costs %.2f + spread %.2f) + safety %.2f = edge %.2f",
+                      target, 100.0 * r_.option_target_pct, prem, cx, cost_pts, slip_pts, r_.safety_pts, edge);
         text = b;
         return edge > 0.0;
     }

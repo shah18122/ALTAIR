@@ -201,6 +201,7 @@ inline void apply_obi_params(live::ObiTraderRules& r, const Params& p) {
     r.max_hold_ns = static_cast<std::int64_t>(v * 60e9);
     get("option_target_pct", r.option_target_pct);
     get("option_stop_pct", r.option_stop_pct);
+    get("cost_x", r.min_target_cost_x);
     get("max_loss_trade", r.max_loss_trade);
     get("vol_stop_k", r.vol_stop_k);
     v = r.passive_options ? 1.0 : 0.0;
@@ -390,6 +391,58 @@ obi_study_maker(const live::ObiTraderRules& d, VolForDay vol, std::set<std::int6
             g.key = "obitune_" + lo + "_" + live::obi_type_letter(t);
             g.model = live::LiveObiTraderModel(d, nullptr).name();
             g.points = obitune_points(t);
+            g.defaults = 0;
+            g.make_all_day = detail::obi_study_maker(d, vol, holidays);
+            out.push_back(std::move(g));
+        }
+    }
+    return out;
+}
+
+/// The wide OBI option-sell tune (pre-registered, docs/research/obi_tune_wide_2026-12-17.md):
+/// every exit and entry knob at once. A/B: imbalance threshold x how long it holds x target
+/// x cost multiple x stop = 108 points; C/D: time stop x target x cost multiple x stop = 72.
+/// Point 0 is the 2026-12-07 tune's first point (today's rules, Rs 1,000 stop). Never written to config.
+[[nodiscard]] inline std::vector<Params> obitune_wide_points(live::ObiType t) {
+    std::vector<Params> out;
+    const bool ab = t == live::ObiType::A || t == live::ObiType::B;
+    for (const double stop : {1'000.0, 2'000.0})
+        for (const double cx : {1.0, 2.0, 3.0})
+            for (const double tgt : {0.15, 0.30, 0.50}) {
+                const Params base{{"option_stop_pct", 1e9}, {"max_loss_trade", stop}, {"cost_x", cx}, {"option_target_pct", tgt}};
+                if (ab) {
+                    for (const double e : {0.30, 0.45, 0.60})
+                        for (const double ms : {500.0, 2000.0}) {
+                            Params p = base;
+                            p["obi_entry"] = e;
+                            p["persist_ms"] = ms;
+                            out.push_back(p);
+                        }
+                } else {
+                    for (const double h : {5.0, 2.0, 10.0, 20.0}) {
+                        Params p = base;
+                        p["hold_min"] = h;
+                        out.push_back(p);
+                    }
+                }
+            }
+    return out;
+}
+
+/// "obiwide_nifty_C": one grid a trade type, the wide points, option-sell mode, IV/RV strike pick.
+[[nodiscard]] inline std::vector<Grid> obitune_wide_grids(const std::vector<live::ObiUnderlying>& unders, VolForDay vol = {},
+                                                          std::set<std::int64_t> holidays = {}) {
+    std::vector<Grid> out;
+    for (const auto& u : unders) {
+        if (u.symbol != "BANKNIFTY" && u.symbol != "NIFTY") continue;
+        for (const live::ObiType t : live::kObiTypes) {
+            const live::ObiTraderRules d = obi_base_rules(u, t, live::ObiMode::SellOptions);
+            Grid g;
+            std::string lo = u.symbol;
+            for (char& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            g.key = "obiwide_" + lo + "_" + live::obi_type_letter(t);
+            g.model = live::LiveObiTraderModel(d, nullptr).name();
+            g.points = obitune_wide_points(t);
             g.defaults = 0;
             g.make_all_day = detail::obi_study_maker(d, vol, holidays);
             out.push_back(std::move(g));
