@@ -3,7 +3,7 @@
 # settings per underlying, at the lowest CPU and disk priority so the recorder and the feed are
 # never starved. Never stops anything.
 #   ops/linux/obi_tune.sh [--unverified-costs]          # 2026-12-07 tune, 28 settings (docs/research/obi_tune_2026-12-07.md)
-#   ops/linux/obi_tune.sh --wide [--unverified-costs]   # 2026-12-17 wide tune, 360 settings (docs/research/obi_tune_wide_2026-12-17.md)
+#   ops/linux/obi_tune.sh --wide [--unverified-costs]   # 2026-12-17 wide tune, 576 settings (docs/research/obi_tune_wide_2026-12-17.md)
 #     The wide tune runs its 8 grids (2 indices x 4 types) as separate processes, JOBS at a time
 #     (default 4), each nice 19 / idle I/O; each writes only its own data/live/tune/<grid>* files.
 # Results: data/live/tune/<prefix>_* and research/obi_stop/TUNE[_WIDE]_<under>.md (copied to
