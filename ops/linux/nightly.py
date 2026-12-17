@@ -334,6 +334,13 @@ def main() -> int:
         log("nightly", "INFO" if s1.returncode == 0 else "ERROR",
             (s1.stdout.strip().splitlines() or [f"S1 scorer exit {s1.returncode}: {s1.stderr.strip()[-200:]}"])[-1])
 
+    # ---- 6d. OI positioning: participants, build-up, PCR, max pain, trapped (ops/linux/oi_monitor.py).
+    # 15:47 from the recorder's FYERS bars; 20:00 again from the NSE end-of-day files (full chain).
+    oi = subprocess.run([sys.executable, str(Path(__file__).with_name("oi_monitor.py")), "--day", day_s, "--go"],
+                        cwd=ROOT, capture_output=True, text=True, timeout=1800)
+    log("nightly", "INFO" if oi.returncode == 0 else "WARN",
+        f"OI monitor exit {oi.returncode}" + (f": {oi.stderr.strip()[-200:]}" if oi.returncode else ""))
+
     # ---- 7. tidy -----------------------------------------------------------------
     snaps = sorted(p for p in (store / "snapshots").glob("????-??-??") if p.is_dir()) if (store / "snapshots").is_dir() else []
     for old in snaps[:max(0, len(snaps) - a.keep_snapshots)]:

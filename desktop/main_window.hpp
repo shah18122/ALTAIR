@@ -37,6 +37,7 @@
 #include "backtests_page.hpp"
 #include "trade_log_tabs.hpp"
 #include "bank_pairs_panel.hpp"
+#include "oi_positioning_panel.hpp"
 #include "vol_surface_panel.hpp"
 #include "daily_findings_page.hpp"
 #include "work_log_page.hpp"
@@ -1497,6 +1498,7 @@ private:
             auto* vol_tabs = new QTabWidget(this);
             vol_tabs->setObjectName(QStringLiteral("volatilityTabs"));
             vol_tabs->addTab(new VolSurfacePanel(source_root()), QStringLiteral("Surface"));
+            vol_tabs->addTab(new OiPositioningPanel(source_root()), QStringLiteral("OI"));
             vol_tabs->addTab(vol_page, QStringLiteral("GARCH vs EWMA"));
             pages_->addWidget(vol_tabs);
         }
