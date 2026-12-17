@@ -425,6 +425,18 @@ obi_study_maker(const live::ObiTraderRules& d, VolForDay vol, std::set<std::int6
     return out;
 }
 
+/// The hold study (2026-12-17, the wide tune cut down to run overnight): today's entry rules and
+/// the Rs 1,000 stop; time stop {5, 1, 15, 30 min} x cost multiple {1, 2, 3} x target {15%, 30%}
+/// = 24 points a type. Point 0 is the 12-07 tune's point 0 for C/D (A/B: plus the 5-min stop it had).
+[[nodiscard]] inline std::vector<Params> obihold_points() {
+    std::vector<Params> out;
+    for (const double cx : {1.0, 2.0, 3.0})
+        for (const double tgt : {0.15, 0.30})
+            for (const double h : {5.0, 1.0, 15.0, 30.0})
+                out.push_back({{"option_stop_pct", 1e9}, {"max_loss_trade", 1'000.0}, {"cost_x", cx}, {"option_target_pct", tgt}, {"hold_min", h}});
+    return out;
+}
+
 /// "obiwide_nifty_C": one grid a trade type, the wide points, option-sell mode, IV/RV strike pick.
 [[nodiscard]] inline std::vector<Grid> obitune_wide_grids(const std::vector<live::ObiUnderlying>& unders, VolForDay vol = {},
                                                           std::set<std::int64_t> holidays = {}) {
@@ -442,6 +454,10 @@ obi_study_maker(const live::ObiTraderRules& d, VolForDay vol, std::set<std::int6
             g.defaults = 0;
             g.make_all_day = detail::obi_study_maker(d, vol, holidays);
             out.push_back(std::move(g));
+            Grid h = out.back();
+            h.key = "obihold_" + lo + "_" + live::obi_type_letter(t);
+            h.points = obihold_points();
+            out.push_back(std::move(h));
         }
     }
     return out;
