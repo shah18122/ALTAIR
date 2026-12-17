@@ -10,6 +10,8 @@ Once a day per source, for NIFTY and BANKNIFTY (maths in research/oi/positioning
   PCR, max pain, OI walls (most put OI = support, most call OI = resistance)
   trapped        OI-weighted entry price of open interest vs today's price: option writers
                  under water, futures longs/shorts under water (Rs)
+  inferred       intraday share and hedged share per participant, straddle pairs, abnormal flags
+  history        what followed each of today's conditions in 2019-2026 (research/oi/study_events.py)
 
 Sources: FYERS first (the recorder's 1-minute bars of the day: near-ATM strikes only, so PCR
 and walls are partial and nothing is "trapped" yet), replaced by the NSE end-of-day files (full
@@ -196,6 +198,47 @@ def reading(s: dict) -> str:
     return "; ".join(parts)
 
 
+EVENTS = ROOT / "research" / "oi" / "results" / "events.csv"
+
+
+def history_after(sym: str, active: list[str]) -> list[dict]:
+    """research/oi/study_events.py: what followed each of today's conditions, 2019-2026 (next open
+    to close of the next session). Information only: no condition passed the test."""
+    if not EVENTS.is_file() or not active:
+        return []
+    t = pd.read_csv(EVENTS)
+    t = t[(t.symbol == sym) & (t.h == 1) & t.event.isin(active)]
+    return [{"event": r.event, "days": int(r.n), "mean_bp": float(r.mean_bp), "base_bp": float(r.base_bp), "up": float(r.up),
+             "size": float(r.size_vs_vix), "real": bool(r.dir_real or r.size_real)} for r in t.itertuples()]
+
+
+def active_events(s: dict, pv: dict | None, pv_prev: dict | None) -> list[str]:
+    """Today's conditions, named as in research/oi/study_events.py."""
+    sys.path.insert(0, str(ROOT / "research" / "oi"))
+    import study_events as se
+    out = []
+    b = (s.get("future") or {}).get("build")
+    if b in se.BUILD:
+        out.append(se.BUILD[b])
+    sg = dict(s.get("signals") or {})
+    if pv and pv_prev:
+        sg["P1"] = np.sign(pv["FII"]["fut_ratio"] - pv_prev["FII"]["fut_ratio"])
+        sg["P3"] = -np.sign(pv["Client"]["fut_ratio"] - pv_prev["Client"]["fut_ratio"])
+        sg["P4"] = np.sign(pv["FII"]["opt_net"] - pv_prev["FII"]["opt_net"])
+        sg["P5"] = np.sign(pv["Pro"]["fut_net"] - pv_prev["Pro"]["fut_net"])
+    med = s.get("pcr_median_60d")
+    if med is not None and s.get("pcr") is not None and np.isfinite(s["pcr"]):
+        sg["O2"] = np.sign(s["pcr"] - med)
+    for k, (up, dn) in se.SIDES.items():
+        v = sg.get(k)
+        if v is not None and np.isfinite(v) and v != 0:
+            out.append(up if v > 0 else dn)
+    flags = s.get("flags") or {}
+    on = [a for a, f in flags.items() if f.get("flag")]
+    out += [se.FLAGS[a] for a in on] + (["Any abnormal flag"] if on else [])
+    return out
+
+
 def verdict() -> str:
     if not RESULTS.is_file():
         return "Untested: information only."
@@ -315,6 +358,11 @@ def run(day: dt.date, go: bool, fetch: bool) -> int:
             z = pz.zscore(fhist.get(k, []), x) if source == "nse" else math.nan
             flags[a] = {"name": FLAG_NAMES[a], "x": x, "z": z, "flag": bool(np.isfinite(z) and abs(z) > 2)}
         s["flags"] = flags
+        try:
+            s["history"] = history_after(sym, active_events(s, pv, pv_prev))
+        except (ImportError, OSError, ValueError, KeyError) as e:
+            log("oi", "WARN", f"event history: {e}")
+            s["history"] = []
         s["reading"] = reading(s)
         ab = [f"{v['name']} z {v['z']:+.1f}" for v in flags.values() if v["flag"]]
         if ab:

@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
  "indices":[{"symbol":"NIFTY","spot":25666.7,"pcr":0.91,"max_pain":25700,"put_wall":25500,"call_wall":26000,
    "future":{"build":"short build-up"},"trapped_options":{"ce_rs":1.2e8,"pe_rs":3e7},"trapped_futures":{"long_rs":5e7,"short_rs":0},
    "reading":"futures short build-up; call writers trapped; abnormal: fresh OI z +2.6",
+   "history":[{"event":"Fut short build-up","days":342,"mean_bp":-5.5,"base_bp":-2.0,"up":0.488,"size":1.10,"real":false}],
    "flags":{"A5":{"name":"fresh OI","z":2.6,"flag":true},"A6":{"name":"straddle pairs","z":0.4,"flag":false}},
    "strikes":[{"strike":25650,"oi_ce":1000,"doi_ce":200,"close_ce":120,"build_ce":"short build-up","writers_avg_ce":100,
                "oi_pe":800,"doi_pe":-50,"close_pe":90,"build_pe":"long unwinding","writers_avg_pe":110},
@@ -59,8 +60,12 @@ int main(int argc, char** argv) {
     check(p.people()->item(0, 7)->text() == QStringLiteral("—"), "no inferred share: dash");
     check(p.summary().contains(QStringLiteral("Abnormal: fresh OI z 2.6")) && !p.summary().contains(QStringLiteral("straddle pairs")),
           "only flagged metrics listed as abnormal");
+    check(p.after()->rowCount() == 1 && p.after()->item(0, 2)->text() == QStringLiteral("-6 bp")
+              && p.after()->item(0, 3)->text() == QStringLiteral("-2 bp") && p.after()->item(0, 4)->text() == QStringLiteral("49%")
+              && p.after()->item(0, 5)->text() == QStringLiteral("1.10×"),
+          "history after today's conditions");
     p.set_index(QStringLiteral("BANKNIFTY"));
-    check(p.strikes()->rowCount() == 0, "switch index");
+    check(p.strikes()->rowCount() == 0 && p.after()->rowCount() == 0, "switch index");
     std::printf("%s\n", failures == 0 ? "all oi positioning checks passed" : "oi positioning checks did not pass");
     return failures == 0 ? 0 : 1;
 }

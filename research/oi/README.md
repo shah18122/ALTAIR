@@ -11,6 +11,7 @@ market may move.
 | `../../ops/linux/oi_monitor.py` | The daily monitor, run by the nightly at 15:47 (FYERS bars, near ATM) and 20:00 (NSE, full chain) |
 | `../../desktop/oi_positioning_panel.hpp` | Options > Volatility > **OI** tab |
 | `HYPOTHESES.md` | The test, committed before it ran |
+| `HYPOTHESES_EVENTS.md`, `study_events.py` -> `RESULTS_EVENTS.md` | Event study: the move after each condition |
 | `HYPOTHESES_FLOWS.md`, `study_flows.py` -> `RESULTS_FLOWS.md` | Inferred participants and abnormality flags, and their test |
 | `study.py` -> `RESULTS.md`, `results/` | The test |
 
@@ -66,3 +67,20 @@ their OI the monitor now **estimates**:
 "sell only after one" holds up: most flags flip sign between 2019-22 and 2023-26 (BANKNIFTY
 any-flag: after-flag straddle +15.8 points in dev, -16.1 in holdout); best NIFTY fresh-OI
 "only" t 2.2, Holm p 0.38, DSR 0.57; PBO 0.77. Abnormality is shown, not traded.
+
+## Event study: the move after each condition (2026-12-17, RESULTS_EVENTS.md)
+
+33 conditions (each build-up type, each side of every participant/PCR/max pain/wall/trapped
+signal, every abnormal flag) x 2 indices x 1, 3, 5 sessions, from the next open, 2019-2026.
+Direction against other days; size against VIX's expected move, controlling for recent
+volatility.
+
+**Direction: 0 of 198 real. Size: 0 of 198 real** (same sign in 2019-22 and 2023-26 and Holm
+p < 0.05). The next-day open-to-close move is negative on average on most days (the index
+tends to give back its opening gap), so every condition shows a small negative mean; none
+differs from other days by more than noise. Closest to real: NIFTY moves are bigger the day
+after **trapped futures longs dominate** (|move| 71 bp vs 51 bp, 1.27x VIX; t 4.0 in dev, 2.2 in
+holdout, Holm p 1.0 after 198 tests). Worth a forward check, not a trade.
+
+The OI tab's third table shows, for today's conditions, what followed them in 2019-2026
+(days, average next-day move, other days, share up, size vs VIX).
