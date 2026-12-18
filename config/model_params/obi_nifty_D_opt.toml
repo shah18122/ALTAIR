@@ -1,0 +1,9 @@
+# OBI D option-sell NIFTY: set by hand on 2026-12-18 (Smit: "do the needful"), PAPER only.
+# From the hold study (altair-data research/obi_stop/TUNE_HOLD_nifty.md, 25 tape days 11-04..12-18):
+# 15-min time stop, 15% premium target, Rs 1,000 stop a trade -> Rs 10,524 in sample on 35 trades
+# (today's 5-min hold: Rs 4,001). Book walk-forward Rs 5,767, PBO 0.06, DSR 0.00: not proven;
+# the forward paper days are the test. Delete this file to go back to the defaults.
+hold_min = 15
+option_target_pct = 0.15
+max_loss_trade = 1000
+option_stop_pct = 1000000000
