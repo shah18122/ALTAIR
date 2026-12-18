@@ -11,9 +11,12 @@
 // where EP is the highest high of the trend and AF the acceleration factor,
 // starting at `af_start`, raised by `af_step` at every new EP, capped at
 // `af_max` (Wilder: 0.02, 0.02, 0.20). The stop may not rise above either of
-// the two previous lows. When a low breaks it, the trend reverses: the new
-// stop is the old EP, EP becomes that bar's low, AF resets. Mirror image in a
-// downtrend.
+// the two previous lows. When a low touches or breaks it, the trend
+// reverses: the new SAR is the old EP, EP becomes that bar's low, AF resets,
+// and the next bar's stop is already one step on: old EP + AF (new EP - old
+// EP), kept above the two previous highs. Mirror image in a downtrend. This
+// matches TA-Lib SAR (and so TradingView / StockCharts) on every bar except
+// the reversal bar itself, where sar[] here keeps the stop that was hit.
 //
 // sar[i] is the stop in force DURING bar i, computed from bars before it;
 // trend[i] is the side the rule holds after bar i (a reversal happens on the
@@ -52,28 +55,24 @@ parabolic_sar(std::span<const double> high, std::span<const double> low, PsarCon
     double ep = up > 0 ? std::max(high[0], high[1]) : std::min(low[0], low[1]);
     double sar = up > 0 ? std::min(low[0], low[1]) : std::max(high[0], high[1]);
     double af = cfg.af_start;
-    bool fresh = false;   // a reversal just set the stop to the old EP
     out.sar[0] = out.sar[1] = sar;
     out.trend[0] = out.trend[1] = up;
     for (std::size_t i = 2; i < n; ++i) {
         // The stop in force during bar i, from bars before it.
-        double stop = fresh ? sar : sar + af * (ep - sar);
+        double stop = sar + af * (ep - sar);
         stop = up > 0 ? std::min({stop, low[i - 1], low[i - 2]})
                       : std::max({stop, high[i - 1], high[i - 2]});
         out.sar[i] = stop;
-        fresh = false;
-        if (up > 0 && low[i] < stop) {          // stopped out: reverse to short
+        if (up > 0 && low[i] <= stop) {          // stopped out: reverse to short
             up = -1;
             sar = ep;
             ep = low[i];
             af = cfg.af_start;
-            fresh = true;
-        } else if (up < 0 && high[i] > stop) {  // stopped out: reverse to long
+        } else if (up < 0 && high[i] >= stop) {  // stopped out: reverse to long
             up = 1;
             sar = ep;
             ep = high[i];
             af = cfg.af_start;
-            fresh = true;
         } else {
             sar = stop;
             if (up > 0 && high[i] > ep) { ep = high[i]; af = std::min(cfg.af_max, af + cfg.af_step); }
