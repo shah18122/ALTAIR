@@ -94,6 +94,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -508,40 +509,65 @@ public:
         }
         double k_put = r.strike, k_call = r.strike;
         if (in_.rules.ivrv_sd > 0.0) {
-            // IV/RV strikes: the smile of this expiry, read at the bids a sale gets.
-            std::vector<altair::vs::VsQuote> q;
-            for (const auto* c : calls) {
-                altair::vs::VsQuote x;
-                x.strike = c->strike;
-                const LiveTop t = e.top(c->token);
-                if (e.book().fresh(t.quote_ns, ns)) { x.call_bid = static_cast<double>(t.bid) / 100.0; x.call_ask = static_cast<double>(t.ask) / 100.0; }
-                for (const auto* p : puts)
-                    if (p->strike == c->strike) {
-                        const LiveTop tp = e.top(p->token);
+            // IV/RV strikes: the smile of this expiry, read at the bids a sale gets. Solving every
+            // strike's IV is the costly part, so the strike pick is refreshed at most once a second
+            // (engine time); the legs' bids below are read fresh on every tick.
+            const std::int64_t expiry = r.call->expiry_day;
+            if (smile_.ns < 0 || ns < smile_.ns || ns - smile_.ns >= kSmileEveryNs || smile_.expiry != expiry) {
+                std::map<double, const LiveInstrument*> put_at;
+                for (const auto* p : puts) put_at.emplace(p->strike, p);
+                std::vector<altair::vs::VsQuote> q;
+                q.reserve(calls.size());
+                for (const auto* c : calls) {
+                    altair::vs::VsQuote x;
+                    x.strike = c->strike;
+                    const LiveTop t = e.top(c->token);
+                    if (e.book().fresh(t.quote_ns, ns)) { x.call_bid = static_cast<double>(t.bid) / 100.0; x.call_ask = static_cast<double>(t.ask) / 100.0; }
+                    if (const auto it = put_at.find(c->strike); it != put_at.end()) {
+                        const LiveTop tp = e.top(it->second->token);
                         if (e.book().fresh(tp.quote_ns, ns)) { x.put_bid = static_cast<double>(tp.bid) / 100.0; x.put_ask = static_cast<double>(tp.ask) / 100.0; }
                     }
-                q.push_back(x);
+                    q.push_back(x);
+                }
+                const double scale = std::sqrt(years_cal * 252.0 / r.sessions);
+                const auto smile = altair::vs::build_smile(q, r.forward, years_cal, d::kRate, scale, kMaxSpread);
+                const auto st = altair::vs::smile_stats(smile, q);
+                const auto pick = altair::vs::ivrv_strikes(smile, r.rv_forecast, r.years, in_.rules.ivrv_sd);
+                const auto pct = [](double x) { return std::isfinite(x) ? live_fmt::num(100 * x, 2) : std::string("—"); };
+                SmilePick sp;
+                sp.ns = ns;
+                sp.expiry = expiry;
+                sp.surface = "smile: ATM " + pct(st.atm_iv) + ", 25d RR " + pct(st.rr25) + ", 25d fly " + pct(st.fly25) + ", skew "
+                           + (std::isfinite(st.skew) ? live_fmt::num(st.skew, 2) : std::string("—")) + ", var swap " + pct(st.var_swap)
+                           + "; RV targets " + live_fmt::num(pick.put_target, 0) + "/" + live_fmt::num(pick.call_target, 0);
+                sp.ok = pick.ok;
+                if (!pick.ok) {
+                    sp.why = pick.why + " (" + sp.surface + ")";
+                } else {
+                    sp.call_strike = pick.call->strike;
+                    sp.put_strike = pick.put->strike;
+                    sp.legs = "; put " + live_fmt::num(sp.put_strike, 0) + " bid IV " + pct(pick.put->iv_bid) + ", call "
+                            + live_fmt::num(sp.call_strike, 0) + " bid IV " + pct(pick.call->iv_bid) + " vs RV fc " + pct(r.rv_forecast);
+                }
+                smile_ = std::move(sp);
             }
-            const double scale = std::sqrt(years_cal * 252.0 / r.sessions);
-            const auto smile = altair::vs::build_smile(q, r.forward, years_cal, d::kRate, scale, kMaxSpread);
-            const auto st = altair::vs::smile_stats(smile, q);
-            const auto pick = altair::vs::ivrv_strikes(smile, r.rv_forecast, r.years, in_.rules.ivrv_sd);
-            const auto pct = [](double x) { return std::isfinite(x) ? live_fmt::num(100 * x, 2) : std::string("—"); };
-            r.surface = "smile: ATM " + pct(st.atm_iv) + ", 25d RR " + pct(st.rr25) + ", 25d fly " + pct(st.fly25) + ", skew "
-                      + (std::isfinite(st.skew) ? live_fmt::num(st.skew, 2) : std::string("—")) + ", var swap " + pct(st.var_swap)
-                      + "; RV targets " + live_fmt::num(pick.put_target, 0) + "/" + live_fmt::num(pick.call_target, 0);
-            if (!pick.ok) { r.why = pick.why + " (" + r.surface + ")"; return r; }
+            r.surface = smile_.surface;
+            if (!smile_.ok) { r.why = smile_.why; return r; }
             const LiveInstrument* c = nullptr;
             const LiveInstrument* p = nullptr;
-            for (const auto* i : calls) if (i->strike == pick.call->strike) c = i;
-            for (const auto* i : puts) if (i->strike == pick.put->strike) p = i;
+            for (const auto* i : calls) if (i->strike == smile_.call_strike) c = i;
+            for (const auto* i : puts) if (i->strike == smile_.put_strike) p = i;
             if (c == nullptr || p == nullptr) { r.why = "IV/RV strikes not in the chain"; return r; }
-            r.surface += "; put " + live_fmt::num(p->strike, 0) + " bid IV " + pct(pick.put->iv_bid) + ", call " + live_fmt::num(c->strike, 0)
-                       + " bid IV " + pct(pick.call->iv_bid) + " vs RV fc " + pct(r.rv_forecast);
+            const LiveTop tc = e.top(c->token), tp = e.top(p->token);
+            if (!e.book().fresh(tc.quote_ns, ns) || !e.book().fresh(tp.quote_ns, ns) || tc.bid <= 0 || tp.bid <= 0) {
+                r.why = "IV/RV strikes have no fresh bid (" + r.surface + ")";
+                return r;
+            }
+            r.surface += smile_.legs;
             r.call = c; r.put = p; r.strike = c->strike;
             k_put = p->strike; k_call = c->strike;
-            r.bid = pick.call->bid + pick.put->bid;
-            r.mid = 0.5 * (pick.call->bid + pick.call->ask + pick.put->bid + pick.put->ask);
+            r.bid = static_cast<double>(tc.bid + tp.bid) / 100.0;
+            r.mid = static_cast<double>(tc.bid + tc.ask + tp.bid + tp.ask) / 200.0;
         } else if (in_.rules.leg_delta > 0.0) {
             // The strangle: each leg at the listed strike nearest the one whose
             // delta (at the ATM mid vol) is leg_delta, quoted sanely now.
@@ -831,6 +857,15 @@ private:
     LiveStraddleReading last_;
     const LiveInstrument* call_ = nullptr;
     const LiveInstrument* put_ = nullptr;
+    /// IV/RV strikes: the last smile's pick, refreshed at most every kSmileEveryNs of engine time.
+    struct SmilePick {
+        std::int64_t ns = -1, expiry = 0;
+        bool ok = false;
+        double call_strike = 0.0, put_strike = 0.0;
+        std::string surface, why, legs;
+    };
+    static constexpr std::int64_t kSmileEveryNs = 1'000'000'000;
+    mutable SmilePick smile_;
 };
 
 } // namespace altair::live

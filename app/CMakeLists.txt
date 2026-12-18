@@ -406,7 +406,9 @@ if(TARGET altair_charges_toml AND Boost_FOUND)
                      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/live_replay.sh $<TARGET_FILE:altair_price_service>
                              $<TARGET_FILE:altair_live_engine> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/live_replay_work
                              $<TARGET_FILE:altair_exec_study> $<TARGET_FILE:altair_paper_report> $<TARGET_FILE:altair_readiness>)
-            set_tests_properties(live_replay PROPERTIES LABELS "dataset;e2e" TIMEOUT 1100 RUN_SERIAL TRUE)
+            # 80 s in a Release build, 430 s under ASan on a normal CI runner; a slow runner took
+            # over 1,100 s on 2026-12-17 for the same tree, so the limit is 1,800 s.
+            set_tests_properties(live_replay PROPERTIES LABELS "dataset;e2e" TIMEOUT 1800 RUN_SERIAL TRUE)
         endif()
     endif()
 endif()
