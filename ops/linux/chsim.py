@@ -10,6 +10,11 @@ the reason, never filled from another source.
     ops/linux/chsim.py run --strategy orb --under NIFTY --from 2024-01-01 --to 2026-12-09
     ops/linux/chsim.py run --strategy straddle_sell --under BANKNIFTY --params entry=09:20,sl_pct=30
     ops/linux/chsim.py days --under NIFTY               # which days have what (one line each)
+    ops/linux/chsim.py run --strategy oi_straddle --under NIFTY --params cond=A0,when=skip
+
+The oi_* strategies are the OI study's rules (research/oi): daily, from the evening's OI
+reading to the next session's open and close, priced from NSE's daily F&O files 2019 on
+(research/oi/results, no ClickHouse needed).
 
 Output: data/live/chsim/runs/<stamp>_<strategy>_<under>/{summary.json,trades.csv,days.csv}
 and data/live/chsim/latest.txt (that folder). Costs: config/charges.toml schedule 2 rates
@@ -22,6 +27,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import gzip
 import io
 import json
 import math
@@ -53,7 +59,32 @@ STRATEGIES = {
     "strangle_sell": {"what": "Sell the call and put `otm` strikes out of the money, nearest expiry, stop each "
                               "leg at +sl_pct, buy back at exit.",
                       "params": {"entry": "09:20", "exit": "15:20", "sl_pct": 50.0, "otm": 4}},
+    "oi_direction": {"what": "OI rule: the next session open to close, long or short as one OI signal of the evening "
+                             "before says (research/oi/HYPOTHESES.md: P1-P5 participants, F1 futures build, O1-O4 "
+                             "options, T1-T2 trapped, C1 all of them). on=spot is the study's measure, on=fut the "
+                             "near future's NSE open and close. cost_bp a trade. Daily, 2019 on.",
+                     "params": {"signal": "F1", "on": "spot", "cost_bp": 4.0}},
+    "oi_option_side": {"what": "OI rule: sell the next session's ATM put when the signal points up, the ATM call when "
+                               "it points down; NSE open to close; cost cost_pct of the premium + cost_pts a leg "
+                               "(auto: 1 NIFTY, 3 BANKNIFTY, as the study). Daily, 2019 on.",
+                       "params": {"signal": "F1", "cost_pct": 1.25, "cost_pts": "auto"}},
+    "oi_straddle": {"what": "OI rule: sell the next session's ATM call and put, NSE open to close, every day "
+                            "(when=all), only after the condition (only) or skipping it (skip). cond: A0-A6 abnormal "
+                            "flags, long_build, short_build, short_cover, long_unwind, or a signal and a sign "
+                            "(F1+, O2-). Daily, 2019 on.",
+                    "params": {"cond": "A0", "when": "skip", "cost_pct": 1.25, "cost_pts": "auto"}},
 }
+
+# OI rules: research/oi/results -- signals_daily (the evening's signals and futures build), flows_daily
+# (abnormal flags A0-A6) and legs_daily (the next session's prices, research/oi/sim_legs.py).
+OI_DIR = ROOT / "research" / "oi" / "results"
+OI_FROM = "2019-02-01"                                    # the study's warm-up month ends here
+OI_SPLIT = "2022-12-31"                                   # dev to here, holdout after (by evening)
+OI_SIGNALS = ("P1", "P2", "P3", "P4", "P5", "F1", "O1", "O2", "O3", "O4", "T1", "T2", "C1")
+OI_FLAGS = ("A0", "A1", "A2", "A3", "A4", "A5", "A6")
+OI_BUILDS = {"long_build": "long build-up", "short_build": "short build-up",
+             "short_cover": "short covering", "long_unwind": "long unwinding"}
+OI_COST_PTS = {"NIFTY": 1.0, "BANKNIFTY": 3.0}           # the study's fixed cost a leg, points
 
 
 def hm(t: str) -> int:
@@ -281,6 +312,14 @@ def run(ch: ClickHouse, name: str, under: str, d0: str, d1: str, params: str) ->
         day_rows.append({"day": d, "trades": len(tt), "gross": round(sum(t["gross"] for t in tt), 2),
                          "costs": round(sum(t["costs"] for t in tt), 2), "net": round(sum(t["net"] for t in tt), 2),
                          "note": note})
+    return save(name, under, d0, d1, p, trades, day_rows, skipped,
+                {"source": f"ClickHouse {DB}.timeline_1m (FYERS first, recorder where FYERS has none)",
+                 "note": "one lot of today's size; fills at bar close; options +half-spread"})
+
+
+def save(name: str, under: str, d0: str, d1: str, p: dict, trades: list[dict], day_rows: list[dict],
+         skipped: list[str], extra: dict) -> Path:
+    """One run's summary.json, trades.csv and days.csv (newest first); latest.txt points at it."""
     cum = 0.0
     for r in day_rows:
         cum += r["net"]
@@ -290,9 +329,7 @@ def run(ch: ClickHouse, name: str, under: str, d0: str, d1: str, params: str) ->
     out = OUT / "runs" / f"{stamp}_{name}_{under}"
     out.mkdir(parents=True, exist_ok=True)
     summary = {"strategy": name, "under": under, "from": d0, "to": d1, "params": p, **st,
-               "skipped": len(skipped), "skipped_days": skipped[:400],
-               "source": f"ClickHouse {DB}.timeline_1m (FYERS first, recorder where FYERS has none)",
-               "lot": LOT[under], "note": "one lot of today's size; fills at bar close; options +half-spread"}
+               "skipped": len(skipped), "skipped_days": skipped[:400], "lot": LOT[under], **extra}
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     tcols = ["day", "symbol", "side", "entry_time", "entry", "exit_time", "exit", "qty", "gross", "costs", "net", "why"]
     with open(out / "trades.csv", "w", newline="") as f:
@@ -308,6 +345,125 @@ def run(ch: ClickHouse, name: str, under: str, d0: str, d1: str, params: str) ->
     return out
 
 
+# ---- OI rules (daily) ---------------------------------------------------------------------
+
+def oi_table(name: str) -> dict[tuple[str, str], dict]:
+    """(evening, index) -> row of research/oi/results/<name>.csv.gz."""
+    with gzip.open(OI_DIR / f"{name}.csv.gz", "rt", newline="") as f:
+        return {(r["day"], r["symbol"]): r for r in csv.DictReader(f)}
+
+
+def num(x) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def oi_cond(cond: str, sig: dict, flows: dict | None) -> bool | None:
+    """Whether the evening's condition held; None when it is not known (warm-up, no reading)."""
+    if cond in OI_BUILDS:
+        b = sig.get("fut_build") or ""
+        return (b == OI_BUILDS[cond]) if b else None
+    if cond in OI_FLAGS:
+        v = num((flows or {}).get(cond))
+        return None if v is None else v > 0
+    if cond[-1:] in ("+", "-") and cond[:-1] in OI_SIGNALS:
+        v = num(sig.get(cond[:-1]))
+        return None if v is None else (v > 0 if cond.endswith("+") else v < 0)
+    raise ValueError(f"cond {cond!r}: use A0-A6, {', '.join(OI_BUILDS)}, or a signal and a sign (F1+, O2-)")
+
+
+def oi_leg(label: str, side: str, o: float, c: float, lot: int, cost: float, why: str) -> dict:
+    """One open-to-close trade of `lot` units; `cost` in rupees."""
+    gross = ((c - o) if side == "long" else (o - c)) * lot
+    return {"symbol": label, "side": side, "entry_time": "09:15", "entry": round(o, 2), "exit_time": "15:30",
+            "exit": round(c, 2), "qty": lot, "gross": round(gross, 2), "costs": round(cost, 2),
+            "net": round(gross - cost, 2), "why": why}
+
+
+def oi_day(name: str, p: dict, under: str, leg: dict, sig: dict, flows: dict | None) -> tuple[list[dict] | None, str]:
+    """The trades of one session after an OI evening; (None, why) when the day cannot be priced."""
+    ev, lot = leg["day"], LOT[under]
+    pts = OI_COST_PTS[under] if p.get("cost_pts", "auto") == "auto" else float(p["cost_pts"])
+
+    def option(right: str, why: str) -> dict | None:
+        o, c = num(leg[f"{right}_open"]), num(leg[f"{right}_close"])
+        if o is None or c is None:
+            return None
+        k = num(leg["strike"]) or 0.0
+        cost = (float(p["cost_pct"]) / 100 * o + pts) * lot
+        return oi_leg(f"{under} {k:g} {right.upper()} {leg['opt_expiry']}", "short", o, c, lot, cost, why)
+
+    if name in ("oi_direction", "oi_option_side"):
+        s = num(sig.get(p["signal"]))
+        if s is None:
+            return None, f"no {p['signal']} reading on {ev}"
+        if s == 0:
+            return [], f"{p['signal']} flat on {ev}"
+        why = f"{p['signal']} {'up' if s > 0 else 'down'} on {ev}"
+        if name == "oi_option_side":
+            t = option("pe" if s > 0 else "ce", why)
+            return ([t], why) if t else (None, f"ATM {'put' if s > 0 else 'call'} not traded")
+        on = p["on"]
+        o, c = num(leg[f"{on}_open"]), num(leg[f"{on}_close"])
+        if o is None or c is None:
+            return None, f"no {on} open/close"
+        label = f"{under} FUT {leg['fut_expiry']}" if on == "fut" else f"{under} index"
+        cost = float(p["cost_bp"]) / 1e4 * o * lot
+        return [oi_leg(label, "long" if s > 0 else "short", o, c, lot, cost, why)], why
+    # oi_straddle
+    held = None if p["when"] == "all" else oi_cond(p["cond"], sig, flows)
+    if p["when"] != "all" and held is None:
+        return None, f"no {p['cond']} reading on {ev}"
+    why = "every day" if p["when"] == "all" else f"{p['cond']} {'held' if held else 'not held'} on {ev}"
+    if (p["when"] == "only" and not held) or (p["when"] == "skip" and held):
+        return [], why
+    tt = [option("ce", why), option("pe", why)]
+    if None in tt:
+        return None, "ATM leg not traded"
+    return tt, why
+
+
+def run_oi(name: str, under: str, d0: str, d1: str, params: str) -> Path:
+    p = parse_params(name, params)
+    if "signal" in p and p["signal"] not in OI_SIGNALS:
+        raise ValueError(f"signal {p['signal']!r}: use one of {', '.join(OI_SIGNALS)}")
+    if p.get("on", "spot") not in ("spot", "fut"):
+        raise ValueError("on: spot or fut")
+    if p.get("when", "all") not in ("all", "only", "skip"):
+        raise ValueError("when: all, only or skip")
+    if name == "oi_straddle" and p["when"] != "all":
+        oi_cond(p["cond"], {}, {})                        # unknown names fail here, before the run
+    sigs, legs = oi_table("signals_daily"), oi_table("legs_daily")
+    flows = oi_table("flows_daily") if name == "oi_straddle" else {}
+    rows = sorted((r for (ev, sym), r in legs.items() if sym == under and d0 <= r["next_day"] <= d1),
+                  key=lambda r: r["next_day"])
+    trades: list[dict] = []
+    day_rows: list[dict] = []
+    skipped: list[str] = []
+    split = {"2019-2022": 0.0, "2023 on": 0.0}
+    for leg in rows:
+        d, ev = leg["next_day"], leg["day"]
+        tt, why = oi_day(name, p, under, leg, sigs.get((ev, under), {}), flows.get((ev, under)))
+        if tt is None:
+            skipped.append(f"{d}: {why}")
+            continue
+        for t in tt:
+            t["day"] = d
+        trades += tt
+        net = round(sum(t["net"] for t in tt), 2)
+        split["2019-2022" if ev <= OI_SPLIT else "2023 on"] += net
+        day_rows.append({"day": d, "trades": len(tt), "gross": round(sum(t["gross"] for t in tt), 2),
+                         "costs": round(sum(t["costs"] for t in tt), 2), "net": net, "note": why})
+    last = rows[-1]["next_day"] if rows else ""
+    return save(name, under, d0, d1, p, trades, day_rows, skipped,
+                {"source": "NSE daily F&O open/close, research/oi/results (OI study)" + (f", to {last}" if last else ""),
+                 "note": "one lot of today's size; the next session's open to close; costs as the OI study",
+                 "split": {k: round(v, 2) for k, v in split.items()}})
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("job", choices=("strategies", "run", "days"))
@@ -319,6 +475,13 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.job == "strategies":
         print(json.dumps(STRATEGIES, indent=1))
+        return 0
+    if a.job == "run" and a.strategy.startswith("oi_"):
+        try:
+            run_oi(a.strategy, a.under, a.d0 or OI_FROM, a.d1 or ist_now().date().isoformat(), a.params)
+        except (OSError, ValueError) as e:
+            print(f"error: {e}")
+            return 1
         return 0
     ch = ClickHouse()
     if not ch.ping():

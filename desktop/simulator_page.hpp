@@ -15,7 +15,9 @@
 //     days are complete. Only complete days count in a study.
 //   * BACKTEST: ops/linux/chsim.py runs a strategy on the ClickHouse library
 //     (altair.timeline_1m: FYERS first, recorder where FYERS has none) over any
-//     date range; summary, days and trades show here.
+//     date range; summary, days and trades show here. The oi_* strategies are
+//     the OI study's rules (research/oi): daily, priced from NSE's daily F&O
+//     files 2019 on, with the study's 2019-22 / 2023-on split in the summary.
 //   * GAPS: data/live/chsim/gaps.csv (ops/linux/datalib.py gaps): per trading
 //     day, what the library has and what is missing; conflicts.csv and
 //     conflicts_worst.csv: where sources disagree (ops/linux/ticklib.py).
@@ -255,7 +257,8 @@ private:
         auto* row = new QHBoxLayout;
         bt_strategy_ = new QComboBox(w);
         bt_strategy_->setObjectName(QStringLiteral("btStrategy"));
-        for (const char* k : {"orb", "ma_cross", "straddle_sell", "strangle_sell"}) bt_strategy_->addItem(QString::fromLatin1(k));
+        for (const char* k : {"orb", "ma_cross", "straddle_sell", "strangle_sell", "oi_direction", "oi_option_side", "oi_straddle"})
+            bt_strategy_->addItem(QString::fromLatin1(k));
         bt_under_ = new QComboBox(w);
         bt_under_->setObjectName(QStringLiteral("btUnder"));
         bt_under_->addItems({QStringLiteral("NIFTY"), QStringLiteral("BANKNIFTY")});
@@ -294,11 +297,16 @@ private:
                 {QStringLiteral("orb"), QStringLiteral("range_min=15,target_r=2,exit=15:20")},
                 {QStringLiteral("ma_cross"), QStringLiteral("tf=5,fast=9,slow=21,exit=15:20")},
                 {QStringLiteral("straddle_sell"), QStringLiteral("entry=09:20,exit=15:20,sl_pct=30")},
-                {QStringLiteral("strangle_sell"), QStringLiteral("entry=09:20,exit=15:20,sl_pct=50,otm=4")}};
+                {QStringLiteral("strangle_sell"), QStringLiteral("entry=09:20,exit=15:20,sl_pct=50,otm=4")},
+                {QStringLiteral("oi_direction"), QStringLiteral("signal=F1,on=spot,cost_bp=4")},
+                {QStringLiteral("oi_option_side"), QStringLiteral("signal=F1,cost_pct=1.25,cost_pts=auto")},
+                {QStringLiteral("oi_straddle"), QStringLiteral("cond=A0,when=skip,cost_pct=1.25,cost_pts=auto")}};
             bt_params_->setText(d.value(bt_strategy_->currentText()));
             // Options exist in the library only from FYERS's first saved chain on.
             if (bt_strategy_->currentText().endsWith(QLatin1String("_sell")) && bt_from_->date() < QDate(2026, 10, 29))
                 bt_from_->setDate(QDate(2026, 10, 29));
+            // OI rules run on NSE daily prices from the OI study's first day.
+            if (bt_strategy_->currentText().startsWith(QLatin1String("oi_"))) bt_from_->setDate(QDate(2019, 2, 1));
         };
         connect(bt_strategy_, &QComboBox::currentIndexChanged, this, defaults);
         defaults();
@@ -328,7 +336,8 @@ private:
                    {root_ + QStringLiteral("/ops/linux/chsim.py"), QStringLiteral("run"), QStringLiteral("--strategy"), bt_strategy_->currentText(),
                     QStringLiteral("--under"), bt_under_->currentText(), QStringLiteral("--from"), bt_from_->date().toString(Qt::ISODate),
                     QStringLiteral("--to"), bt_to_->date().toString(Qt::ISODate), QStringLiteral("--params"), bt_params_->text().trimmed()});
-        bt_summary_->setText(QStringLiteral("Running on ClickHouse…"));
+        bt_summary_->setText(bt_strategy_->currentText().startsWith(QLatin1String("oi_")) ? QStringLiteral("Running on NSE daily prices…")
+                                                                                          : QStringLiteral("Running on ClickHouse…"));
     }
 
     void show_backtest(const QString& dir) {
@@ -351,6 +360,16 @@ private:
                                  .arg(n("max_dd"), 0, 'f', 0)
                                  .arg(n("costs"), 0, 'f', 0)
                                  .arg(n("skipped")));
+        // OI rules: the study's split, 2019-22 (dev) and 2023 on (holdout).
+        const QJsonObject split = o.value(QStringLiteral("split")).toObject();
+        if (!split.isEmpty()) {
+            const auto part = [](double v) {
+                return QStringLiteral("<b style='color:%1'>₹%2</b>").arg(v >= 0 ? QStringLiteral("#4FD1A5") : QStringLiteral("#F26D6D")).arg(v, 0, 'f', 0);
+            };
+            bt_summary_->setText(bt_summary_->text() + QStringLiteral(" &nbsp;·&nbsp; 2019-22 %1, 2023 on %2")
+                                                           .arg(part(split.value(QStringLiteral("2019-2022")).toDouble()),
+                                                                part(split.value(QStringLiteral("2023 on")).toDouble())));
+        }
         simulator_detail::fill_table(bt_days_, simulator_detail::read_csv(dir + QStringLiteral("/days.csv"), 5000));
         simulator_detail::fill_table(bt_trades_, simulator_detail::read_csv(dir + QStringLiteral("/trades.csv"), 20000));
     }

@@ -14,6 +14,7 @@ market may move.
 | `HYPOTHESES_EVENTS.md`, `study_events.py` -> `RESULTS_EVENTS.md` | Event study: the move after each condition |
 | `HYPOTHESES_FLOWS.md`, `study_flows.py` -> `RESULTS_FLOWS.md` | Inferred participants and abnormality flags, and their test |
 | `study.py` -> `RESULTS.md`, `results/` | The test |
+| `sim_legs.py` -> `results/legs_daily.csv.gz` | The next session's prices behind every study day, for the Simulator's `oi_*` rules |
 
 ## What the monitor shows
 
@@ -84,3 +85,21 @@ holdout, Holm p 1.0 after 198 tests). Worth a forward check, not a trade.
 
 The OI tab's third table shows, for today's conditions, what followed them in 2019-2026
 (days, average next-day move, other days, share up, size vs VIX).
+
+## Run the rules yourself: Simulator > Backtest (2026-12-18)
+
+Smit asked to run a sim on it. Simulator > Backtest has three OI rules (ops/linux/chsim.py),
+priced from the same NSE daily files as the study, 2019-02 to the last study day, one lot of
+today's size, the study's costs:
+
+| Strategy | Trade |
+|---|---|
+| `oi_direction` | Next session open to close, long or short as one signal says (`signal=P1..C1`, `on=spot` the study's measure or `on=fut` the near future) |
+| `oi_option_side` | Sell the next session's ATM put when the signal points up, the call when it points down |
+| `oi_straddle` | Sell the next session's ATM straddle every day (`when=all`), only after a condition (`only`) or skipping it (`skip`); `cond` = A0-A6, long_build, short_build, short_cover, long_unwind, or a signal and a sign (F1+, O2-) |
+
+The summary shows the study's split (2019-22, 2023 on), so a rule that only worked before
+2023 is easy to see. The legs match the study's to 0.005 points (sim_legs.py check). These are
+the same rules that failed the pre-registered tests above: trying many settings here and
+keeping the best one is exactly what the PBO figures warn about.
+
