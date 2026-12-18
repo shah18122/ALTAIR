@@ -495,11 +495,24 @@ won. The CNN's design, training data and train/test split are not described.
   trips leave about 8.6%.
 - **Added.** `research/models/parabolic_sar.hpp` is Wilder's PSAR, causal (each
   stop uses only earlier bars).
-- **On NIFTY, 2005 to Sept 2026**, long/flat at 3 bp a side:
-  - PSAR: +308%, 258 trades, 47.7% won.
-  - 20-day MA: +800%, 271 trades.
-  - Buy-and-hold: +990%.
-  Neither indicator beats holding the index. ALTAIR already has a trained
+- **Calculation checked 2026-12-18 against TA-Lib `SAR`** (0.02 / 0.20) on
+  NIFTY and BANKNIFTY daily 2005–2026. Two fixes: after a reversal the first
+  0.02 step was taken one bar late, and a low exactly touching the stop did
+  not reverse. Now every stop matches TA-Lib to 1e-6 and trends agree on 100%
+  of days (before: 21% of stops exact, 99.1% of trends); the only difference
+  left is the reversal bar, where `sar[]` keeps the stop that was hit.
+- **On NIFTY, 2005 to Nov 2026**, long/flat at 3 bp a side:
+  - PSAR: +325%, 263 trades, 47.9% won.
+  - 20-day MA: +878%, 273 trades.
+  - Buy-and-hold: +1094%.
+  Neither indicator beats holding the index.
+- **Holdout 2023 to Nov 2026** (3 bp a side): NIFTY PSAR long/flat +1.3%,
+  long/short −26.5%, buy-and-hold +39.5%; BANKNIFTY −6.8%, −38.5%, +41.4%.
+  Intraday on futures (5m / 15m, flat at the close, 2019–2026) it loses even
+  before costs except BANKNIFTY 15m 2023+ (+19% gross, −79% after 3 bp).
+  For option selling, the next day's move after a PSAR flip is no bigger than
+  on other days (NIFTY 0.57% vs 0.59%, BANKNIFTY 0.67% vs 0.69%, 2023+), so
+  it carries no vol information either. ALTAIR already has a trained
   dilated causal CNN in the forecast curriculum, scored against "no change".
 
 ---

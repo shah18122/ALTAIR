@@ -7,6 +7,7 @@
 
 #include <research/models/parabolic_sar.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -71,8 +72,15 @@ int main(int argc, char** argv) {
               "acceleration reaches the 0.20 cap");
         int flip = -1;
         for (std::size_t i = 30; i < hi.size(); ++i) if (s.trend[i] == -1) { flip = static_cast<int>(i); break; }
-        check(flip >= 30 && s.sar[static_cast<std::size_t>(flip) + 1] == ep + 1.0,
-              "a low through the stop reverses to short, and the next stop is the old extreme");
+        // The new trend starts from the old extreme (hi[29] = 130) and takes
+        // its first 0.02 step at once toward the reversal bar's low, but may
+        // not sit below the two latest highs.
+        const std::size_t f = static_cast<std::size_t>(flip);
+        const double old_ep = hi[29];
+        const double want = std::max({old_ep + 0.02 * (lo[f] - old_ep), hi[f], hi[f - 1]});
+        check(flip >= 30 && std::fabs(s.sar[f + 1] - want) < 1e-9,
+              "a low through the stop reverses to short; the next stop is the old extreme "
+              "plus one 0.02 step (TA-Lib / TradingView convention)");
     }
 
     // ---- the paper's CNN table, re-added -----------------------------------
