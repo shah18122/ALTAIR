@@ -230,8 +230,8 @@ int main() {
     {
         // The wide tune (2026-12-17): A/B 216 points, C/D 72, holds to 30 min, point 0 = the 12-07 tune's point 0, cost multiple applied.
         const auto wg = tn::obitune_wide_grids({{"NIFTY", 10.0, 6.0, 1.0}, {"BANKNIFTY", 25.0, 15.0, 2.0}});
-        check(wg.size() == 8 && wg[0].key == "obiwide_nifty_A" && wg[0].points.size() == 216 && wg[3].key == "obiwide_nifty_D"
-                  && wg[3].points.size() == 72 && wg[4].key == "obiwide_banknifty_A" && wg[0].make_all_day != nullptr,
+        check(wg.size() == 16 && wg[0].key == "obiwide_nifty_A" && wg[1].key == "obihold_nifty_A" && wg[1].points.size() == 24 && wg[0].points.size() == 216 && wg[6].key == "obiwide_nifty_D"
+                  && wg[6].points.size() == 72 && wg[8].key == "obiwide_banknifty_A" && wg[0].make_all_day != nullptr,
               "the wide tune: one grid a type an index, 216 points for A/B, 72 for C/D");
         const auto ng = tn::obitune_grids({{"NIFTY", 10.0, 6.0, 1.0}});
         const live::ObiTraderRules d = tn::obi_base_rules({"NIFTY", 10.0, 6.0, 1.0}, live::ObiType::A, live::ObiMode::SellOptions);
