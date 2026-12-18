@@ -178,6 +178,10 @@ GETSClient_5.0.191022_64bit_040924/
 # paper trades. Written at run time from broker data; never committed.
 data/live/
 
+# The OI monitor's daily output (ops/linux/oi_monitor.py); push_data.py sends it
+# to altair-data research/oi/, so it never enters this repository.
+data/research/oi/
+
 # macOS and LibreOffice leave these beside copied files: metadata and stale
 # locks, never content.
 ._*
