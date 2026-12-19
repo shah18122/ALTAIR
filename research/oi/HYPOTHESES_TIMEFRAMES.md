@@ -69,6 +69,16 @@ GST 18% on brokerage, exchange and SEBI. A leg that settles at expiry has no exi
 - Newey-West t uses 5 lags for every trial (research/quant/common.py default). Positions never
   overlap within a rule, so the daily series needs no longer window for the longer holds.
 
+## Variant B: strikes at the open (added 2026-12-19 after the first run; exploratory)
+The first run (above, "A") fixes the strikes at the close of t. After an overnight gap that position starts
+off-centre, so a straddle becomes a bet against the gap. The OI study (HYPOTHESES.md, legs_daily.csv.gz) and
+research/s1_straddle pick the strike when they sell. Variant B changes only that:
+- ATM = the listed strike nearest the index open of t+1 (FYERS open, as legs_daily.csv.gz);
+- strangle = the listed strikes nearest open x exp(+/- s x sqrt(T)), with the evening's s and T.
+Same contracts, entry, holds, conditions, costs and tests, as its own 290 trials (its own Holm, Deflated
+Sharpe, PBO and 250 OI comparisons). It was added after seeing run A, so a pass in B is a lead for a paper
+trial, not proof.
+
 ## What would not count
 Picking the best hold or condition after seeing the results, or dropping years. The full table is
 published whatever it shows.
