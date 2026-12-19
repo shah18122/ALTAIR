@@ -9,12 +9,15 @@ market may move.
 | `positioning.py` | The maths, shared by the monitor and the study: participant views, build-up classes, PCR, max pain, OI walls, trapped book |
 | `fetch_nse.py` | NSE participant-wise OI and index F&O end-of-day files (allowed "if needed" since 2026-12-10), cached and tagged apart from FYERS |
 | `../../ops/linux/oi_monitor.py` | The daily monitor, run by the nightly at 15:47 (FYERS bars, near ATM) and 20:00 (NSE, full chain) |
-| `../../desktop/oi_positioning_panel.hpp` | Options > Volatility > **OI** tab |
+| `../../desktop/oi_positioning_panel.hpp` | Models > Vol Forecasts > **OI** tab (Ctrl+K: "Vol Forecasts") |
 | `HYPOTHESES.md` | The test, committed before it ran |
 | `HYPOTHESES_EVENTS.md`, `study_events.py` -> `RESULTS_EVENTS.md` | Event study: the move after each condition |
 | `HYPOTHESES_FLOWS.md`, `study_flows.py` -> `RESULTS_FLOWS.md` | Inferred participants and abnormality flags, and their test |
 | `study.py` -> `RESULTS.md`, `results/` | The test |
 | `sim_legs.py` -> `results/legs_daily.csv.gz` | The next session's prices behind every study day, for the Simulator's `oi_*` rules |
+| `option_paths.py` -> `results/paths_daily.csv.gz` | Option prices for 1-5 sessions and to expiry (NIFTY weekly, BANKNIFTY monthly), strikes at the close of t and at the open of t+1 |
+| `timeframes.py` | The option-selling trade by holding period, shared by the study and the Simulator's `oi_options` |
+| `HYPOTHESES_TIMEFRAMES.md`, `study_timeframes.py` -> `RESULTS_TIMEFRAMES.md`, `results/timeframes_trials.csv` | Option selling across holding periods, with and without OI: gross, net, every trade |
 
 ## What the monitor shows
 
@@ -102,4 +105,26 @@ The summary shows the study's split (2019-22, 2023 on), so a rule that only work
 2023 is easy to see. The legs match the study's to 0.005 points (sim_legs.py check). These are
 the same rules that failed the pre-registered tests above: trying many settings here and
 keeping the best one is exactly what the PBO figures warn about.
+
+## Option selling by holding period (2026-12-19, RESULTS_TIMEFRAMES.md)
+
+Smit: "I mainly want option trading ... take multiple timeframes and see what is profitable", gross
+(no costs) and net, with every trade. Sell NIFTY weekly / BANKNIFTY monthly options at the next open,
+hold 1, 2, 3 or 5 sessions or to expiry; straddle, 1-sd strangle, put, call, or the OI signal's leg;
+with and without the OI conditions. 290 trials, twice:
+
+- Run A (pre-registered), strikes fixed the evening before: 0 of 290 pass. After an overnight gap
+  the position starts off-centre (NIFTY same-day straddle: gross +3.7 lakh, net +0.1 lakh per lot).
+- Variant B (added after A), strikes picked at the open, as live: 0 of 290 pass the full bar, but NIFTY
+  same-day selling is the lead: straddle gross +11.7 / net +8.2 lakh per lot 2019-26 (2023 on +5.5),
+  1-sd strangle +8.4 / +6.2 (2023 on +3.1, Holm p < 0.01, Deflated Sharpe 0.88 of the 0.95 needed).
+  Holding longer earns less; BANKNIFTY monthly to expiry loses (-6.0 lakh net).
+- OI conditions add value in 0 of 250 comparisons, in A and in B.
+
+Simulator > Backtest > `oi_options` runs any of these rules (`structure`, `hold`, `strikes=open|close`,
+`when`/`cond`, `signal`, `slip`), from the same code. Every trade: altair-data
+research/oi/study/timeframes_trades.csv.gz.
+
+    research/oi/option_paths.py          # NSE cache + FYERS index daily -> results/paths_daily.csv.gz
+    research/oi/study_timeframes.py      # -> RESULTS_TIMEFRAMES.md, results/timeframes_trials.csv
 
