@@ -63,6 +63,12 @@ GST 18% on brokerage, exchange and SEBI. A leg that settles at expiry has no exi
 - Also reported for every trial: gross, costs, net, by period, win rate, trades, worst trade, max
   drawdown, and every trade (day, legs, entry, exit, gross, costs, net, the reason).
 
+## Clarifications (2026-12-19, pushed before the first run)
+- The "OI adds value" count is 250, not 260: per index and hold, 12 conditional straddle/strangle
+  rules + 13 signal legs = 25, x 2 indices x 5 holds.
+- Newey-West t uses 5 lags for every trial (research/quant/common.py default). Positions never
+  overlap within a rule, so the daily series needs no longer window for the longer holds.
+
 ## What would not count
 Picking the best hold or condition after seeing the results, or dropping years. The full table is
 published whatever it shows.
