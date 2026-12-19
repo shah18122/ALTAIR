@@ -174,6 +174,178 @@ class OiRulesTest(unittest.TestCase):
                 self.assertEqual(chsim.main(["run", "--strategy", "oi_direction", "--params", "signal=Z9"]), 1)
 
 
+def tf_path(j: int, **over) -> dict:
+    """paths_daily row for evening j of a 4-evening NIFTY week; expiry 2023-01-05 (session 5 after the first
+    evening), final settlement 18100. ATM 18000 (close strikes) / 18050 (open strikes); 1-sd 18300 / 17700."""
+    ev = ["2022-12-29", "2022-12-30", "2023-01-02", "2023-01-03"]
+    ss = ["2022-12-30", "2023-01-02", "2023-01-03", "2023-01-04", "2023-01-05"]
+    n_exp = 5 - j
+    row = {"day": ev[j], "symbol": "NIFTY", "expiry": "2023-01-05", "F": "18000", "iv": "0.12", "n_t": str(n_exp),
+           "n_exp": str(n_exp), "final": "18100", "open": "18040"}
+    for k in range(1, 6):
+        row[f"d{k}"] = ss[j + k - 1] if k <= n_exp else ""
+    prices = {"ac": (18000, "CE", [100, 92, 84, 76, 68], [90, 80, 70, 60]),
+              "ap": (18000, "PE", [110, 104, 98, 92, 86], [100, 95, 90, 85]),
+              "oc": (18300, "CE", [30, 26, 22, 18, 14], [25, 20, 15, 10]),
+              "op": (17700, "PE", [35, 31, 27, 23, 19], [30, 25, 20, 15]),
+              "bc": (18050, "CE", [80, 74, 68, 62, 56], [70, 65, 60, 55]),
+              "bp": (18050, "PE", [120, 114, 108, 102, 96], [110, 105, 100, 95]),
+              "sc": (18300, "CE", [30, 26, 22, 18, 14], [25, 20, 15, 10]),
+              "sp": (17700, "PE", [35, 31, 27, 23, 19], [30, 25, 20, 15])}
+    for leg, (k, right, opens, closes) in prices.items():
+        row[f"{leg}_k"], row[f"{leg}_o1"] = str(k), str(opens[j])
+        for s in range(1, 6):
+            i = j + s - 1
+            if s > n_exp:
+                row[f"{leg}_c{s}"] = ""
+            elif s == n_exp:                                        # settles: intrinsic at 18100
+                row[f"{leg}_c{s}"] = str(max(18100 - k, 0) if right == "CE" else max(k - 18100, 0))
+            else:
+                row[f"{leg}_c{s}"] = str(closes[i])
+    row.update(over)
+    return row
+
+
+def tf_tables(*rows) -> tuple[dict, dict, dict]:
+    paths = {(r["day"], r["symbol"]): r for r in (rows or [tf_path(j) for j in range(4)])}
+    sigs = {(d, "NIFTY"): {"day": d, "symbol": "NIFTY", "F1": f, "fut_build": b}
+            for d, f, b in (("2022-12-29", "1", "long build-up"), ("2022-12-30", "-1", "short build-up"),
+                            ("2023-01-02", "0", "flat"), ("2023-01-03", "", ""))}
+    flows = {(d, "NIFTY"): {"day": d, "symbol": "NIFTY", "A0": a}
+             for d, a in (("2022-12-29", "1"), ("2022-12-30", "0"), ("2023-01-02", "0"), ("2023-01-03", ""))}
+    return paths, sigs, flows
+
+
+def charge(o: float, x: float, lot: int, settled: bool) -> float:
+    """research/s1_straddle 2026 charges per unit for one leg, written out again for the test."""
+    sl = lambda p: max(0.0025 * p, 0.10)  # noqa: E731
+    stt, exch, sebi, brok = 0.0015 * o, 0.0003503 * o, 1e-6 * o, 20 / lot
+    out = sl(o) + stt
+    if not settled:
+        out += sl(x) + 0.00003 * x
+        exch, sebi, brok = exch + 0.0003503 * x, sebi + 1e-6 * x, brok + 20 / lot
+    return out + exch + sebi + brok + 0.18 * (brok + exch + sebi)
+
+
+class OiOptionsTest(unittest.TestCase):
+    """oi_options: research/oi/timeframes.py positions (option selling held 1-5 sessions or to expiry)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "research" / "oi"))
+        import timeframes
+        cls.tf = timeframes
+
+    def run_rule(self, structure, hold, **kw):
+        paths, sigs, flows = tf_tables()
+        return self.tf.positions(paths, sigs, flows, "NIFTY", structure, hold, **kw)
+
+    def test_intraday_straddle_gross_costs_net(self):
+        pos, skipped = self.run_rule("straddle", "1")
+        self.assertEqual([p["entry_day"] for p in pos], ["2022-12-30", "2023-01-02", "2023-01-03", "2023-01-04"])
+        self.assertEqual(skipped, [])
+        p = pos[0]
+        self.assertEqual((p["exit_day"], p["settled"]), ("2022-12-30", False))
+        self.assertEqual([x["label"] for x in p["legs"]], ["NIFTY 18000 CE 2023-01-05", "NIFTY 18000 PE 2023-01-05"])
+        self.assertAlmostEqual(p["gross"], ((100 - 90) + (110 - 100)) * 65)
+        costs = (charge(100, 90, 65, False) + charge(110, 100, 65, False)) * 65
+        self.assertAlmostEqual(p["costs"], costs, places=6)
+        self.assertAlmostEqual(p["net"], p["gross"] - costs, places=6)
+        self.assertLess(p["net_2x"], p["net"])                       # double slippage costs more
+        self.assertAlmostEqual(p["ret"], p["net"] / 65 / 18000)
+
+    def test_expiry_settles_at_intrinsic_without_exit_charges(self):
+        for hold in ("E", "5"):                                       # 5 sessions reach the expiry here
+            pos, _ = self.run_rule("straddle", hold)
+            self.assertEqual(len(pos), 1, hold)                       # one position at a time
+            p = pos[0]
+            self.assertEqual((p["entry_day"], p["exit_day"], p["settled"]), ("2022-12-30", "2023-01-05", True))
+            self.assertEqual([x["exit"] for x in p["legs"]], [100.0, 0.0])       # final 18100
+            self.assertAlmostEqual(p["gross"], ((100 - 100) + (110 - 0)) * 65)
+            self.assertAlmostEqual(p["costs"], (charge(100, 0, 65, True) + charge(110, 0, 65, True)) * 65, places=6)
+
+    def test_hold_waits_for_the_last_exit(self):
+        pos, _ = self.run_rule("strangle", "2")
+        self.assertEqual([(p["entry_day"], p["exit_day"]) for p in pos],
+                         [("2022-12-30", "2023-01-02"), ("2023-01-03", "2023-01-04")])
+        self.assertAlmostEqual(pos[0]["gross"], ((30 - 20) + (35 - 25)) * 65)
+        self.assertAlmostEqual(pos[1]["gross"], ((22 - 10) + (27 - 15)) * 65)
+        self.assertFalse(pos[1]["settled"])
+        paths, sigs, flows = tf_tables(tf_path(3))                    # expiry is session 2: settles there
+        p = self.tf.positions(paths, sigs, flows, "NIFTY", "strangle", "3")[0][0]
+        self.assertEqual((p["exit_day"], p["settled"], [x["exit"] for x in p["legs"]]), ("2023-01-05", True, [0.0, 0.0]))
+
+    def test_conditions_and_signal_legs(self):
+        pos, skipped = self.run_rule("straddle", "1", cond="A0", when="only")
+        self.assertEqual([p["day"] for p in pos], ["2022-12-29"])
+        self.assertEqual(skipped, ["2023-01-03: no A0 reading"])
+        pos, _ = self.run_rule("straddle", "1", cond="long_build", when="skip")
+        self.assertEqual([p["day"] for p in pos], ["2022-12-30", "2023-01-02"])
+        pos, skipped = self.run_rule("signal", "1", signal="F1")
+        self.assertEqual([(p["day"], p["legs"][0]["right"]) for p in pos], [("2022-12-29", "PE"), ("2022-12-30", "CE")])
+        self.assertEqual(skipped, ["2023-01-03: no F1 reading"])        # 2023-01-02 is flat: no trade
+        self.assertTrue(pos[0]["why"].startswith("F1 up on 2022-12-29"))
+
+    def test_strikes_at_the_open(self):
+        pos, _ = self.run_rule("straddle", "1", strikes="open")
+        self.assertEqual([x["strike"] for x in pos[0]["legs"]], [18050.0, 18050.0])
+        self.assertAlmostEqual(pos[0]["gross"], ((80 - 70) + (120 - 110)) * 65)
+        self.assertIn("strikes at the open", pos[0]["why"])
+        pos, _ = self.run_rule("call", "1", strikes="close")
+        self.assertEqual(pos[0]["legs"][0]["label"], "NIFTY 18000 CE 2023-01-05")
+
+    def test_missing_prices_are_listed(self):
+        rows = [tf_path(0, ac_o1=""), tf_path(1), tf_path(2, ap_c1=""), tf_path(3)]
+        paths, sigs, flows = tf_tables(*rows)
+        pos, skipped = self.tf.positions(paths, sigs, flows, "NIFTY", "straddle", "1")
+        self.assertEqual([p["day"] for p in pos], ["2022-12-30", "2023-01-03"])
+        self.assertEqual(skipped, ["2022-12-29: no open for the CE at t+1", "2023-01-02: no price for the PE at session 1"])
+        far = tf_path(3, n_exp="", final="", d2="")                     # expiry after the last file
+        paths, sigs, flows = tf_tables(far)
+        self.assertEqual(self.tf.positions(paths, sigs, flows, "NIFTY", "put", "E")[1],
+                         ["2023-01-03: expiry 2023-01-05 after the last file"])
+
+    def test_bad_settings(self):
+        paths, sigs, flows = tf_tables()
+        for kw in ({"structure": "bogus"}, {"hold": "4"}, {"strikes": "mid"}, {"when": "maybe"},
+                   {"structure": "signal", "signal": "Z9"}, {"when": "only", "cond": "up"}):
+            args = {"structure": "straddle", "hold": "1", **kw}
+            with self.assertRaises(ValueError, msg=str(kw)):
+                self.tf.positions(paths, sigs, flows, "NIFTY", args.pop("structure"), args.pop("hold"), **args)
+
+    def test_chsim_run_writes_gross_net_and_legs(self):
+        import csv
+        import json
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            res, out = Path(tmp) / "res", Path(tmp) / "out"
+            res.mkdir()
+            paths, sigs, flows = tf_tables()
+            write_gz(res / "paths_daily.csv.gz", list(paths.values()))
+            write_gz(res / "signals_daily.csv.gz", list(sigs.values()))
+            write_gz(res / "flows_daily.csv.gz", list(flows.values()))
+            with mock.patch.object(chsim, "OI_DIR", res), mock.patch.object(chsim, "OUT", out), \
+                    mock.patch.object(chsim, "ClickHouse", side_effect=AssertionError("no ClickHouse for oi_*")):
+                rc = chsim.main(["run", "--strategy", "oi_options", "--under", "NIFTY", "--from", "2022-12-01",
+                                 "--to", "2023-01-31", "--params", "structure=straddle,hold=E,strikes=close"])
+                self.assertEqual(rc, 0)
+                d = Path((out / "latest.txt").read_text().strip())
+                s = json.loads((d / "summary.json").read_text())
+                self.assertEqual((s["days"], s["trades"]), (1, 2))      # one position, two legs
+                self.assertAlmostEqual(s["gross"], 110 * 65, places=2)
+                self.assertAlmostEqual(s["net"], s["gross"] - s["costs"], places=1)
+                self.assertAlmostEqual(s["split"]["2019-2022"], s["net"], places=1)   # decided 2022-12-29
+                legs = list(csv.DictReader((d / "trades.csv").read_text().splitlines()))
+                self.assertEqual([(t["symbol"], t["exit_time"]) for t in legs],
+                                 [("NIFTY 18000 CE 2023-01-05", "2023-01-05 expiry"),
+                                  ("NIFTY 18000 PE 2023-01-05", "2023-01-05 expiry")])
+                days = list(csv.DictReader((d / "days.csv").read_text().splitlines()))
+                self.assertEqual([r["day"] for r in days], ["2023-01-05"])
+                for bad in ("structure=bogus", "hold=4", "strikes=mid", "nope=1"):
+                    self.assertEqual(chsim.main(["run", "--strategy", "oi_options", "--params", bad]), 1, bad)
+
+
 if __name__ == "__main__":
     unittest.main()
 

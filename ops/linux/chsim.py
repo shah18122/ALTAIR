@@ -11,6 +11,7 @@ the reason, never filled from another source.
     ops/linux/chsim.py run --strategy straddle_sell --under BANKNIFTY --params entry=09:20,sl_pct=30
     ops/linux/chsim.py days --under NIFTY               # which days have what (one line each)
     ops/linux/chsim.py run --strategy oi_straddle --under NIFTY --params cond=A0,when=skip
+    ops/linux/chsim.py run --strategy oi_options --under NIFTY --params structure=strangle,hold=E
 
 The oi_* strategies are the OI study's rules (research/oi): daily, from the evening's OI
 reading to the next session's open and close, priced from NSE's daily F&O files 2019 on
@@ -73,6 +74,13 @@ STRATEGIES = {
                             "flags, long_build, short_build, short_cover, long_unwind, or a signal and a sign "
                             "(F1+, O2-). Daily, 2019 on.",
                     "params": {"cond": "A0", "when": "skip", "cost_pct": 1.25, "cost_pts": "auto"}},
+    "oi_options": {"what": "Option selling by holding period (research/oi/HYPOTHESES_TIMEFRAMES.md): sell at the next "
+                           "session's open, NIFTY weekly / BANKNIFTY monthly. structure: straddle, strangle (1 sd), "
+                           "put, call, signal (put if the signal is up, call if down). hold: 1, 2, 3, 5 sessions or "
+                           "E (expiry). strikes: open (picked at the open) or close (the evening before). when/cond "
+                           "as oi_straddle. slip 1 = 0.25% a side; 2026 charges. Daily, 2019 on.",
+                   "params": {"structure": "straddle", "hold": "1", "strikes": "open", "cond": "A0", "when": "all",
+                              "signal": "F1", "slip": 1.0}},
 }
 
 # OI rules: research/oi/results -- signals_daily (the evening's signals and futures build), flows_daily
@@ -464,6 +472,38 @@ def run_oi(name: str, under: str, d0: str, d1: str, params: str) -> Path:
                  "split": {k: round(v, 2) for k, v in split.items()}})
 
 
+def run_oi_options(under: str, d0: str, d1: str, params: str) -> Path:
+    """Positions of research/oi/timeframes.py (the study's own trade), one row per leg."""
+    sys.path.insert(0, str(ROOT / "research" / "oi"))
+    import timeframes as tf
+
+    p = parse_params("oi_options", params)
+    tables = {n: tf.table(n, OI_DIR) for n in ("paths_daily", "signals_daily", "flows_daily")}
+    pos, skipped = tf.positions(tables["paths_daily"], tables["signals_daily"], tables["flows_daily"], under,
+                                p["structure"], p["hold"], p["cond"], p["when"], p["signal"], p["slip"], d0=d0, d1=d1,
+                                strikes=p["strikes"])
+    trades: list[dict] = []
+    day_rows: list[dict] = []
+    split = {"2019-2022": 0.0, "2023 on": 0.0}
+    for x in pos:
+        out = f"{x['exit_day']} {'expiry' if x['settled'] else '15:30'}"
+        for leg in x["legs"]:
+            g = (leg["entry"] - leg["exit"]) * LOT[under]
+            trades.append({"day": x["entry_day"], "symbol": leg["label"], "side": "short", "entry_time": "09:15",
+                           "entry": round(leg["entry"], 2), "exit_time": out, "exit": round(leg["exit"], 2),
+                           "qty": LOT[under], "gross": round(g, 2), "costs": round(leg["costs"], 2),
+                           "net": round(g - leg["costs"], 2), "why": x["why"]})
+        split["2019-2022" if x["day"] <= OI_SPLIT else "2023 on"] += x["net"]
+        day_rows.append({"day": x["exit_day"], "trades": len(x["legs"]), "gross": round(x["gross"], 2),
+                         "costs": round(x["costs"], 2), "net": round(x["net"], 2), "note": x["why"]})
+    return save("oi_options", under, d0, d1, p, trades, day_rows, skipped,
+                {"source": "NSE daily F&O, research/oi/results/paths_daily.csv.gz (research/oi/option_paths.py)",
+                 "note": "one lot of today's size; from the evening's OI to the next open, out at the close of the "
+                         "hold's last session or at expiry (intrinsic); 2026 charges; days = exit days",
+                 "split": {k: round(v, 2) for k, v in split.items()},
+                 "net_2x_slip": round(sum(x["net_2x"] for x in pos), 2)})
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("job", choices=("strategies", "run", "days"))
@@ -478,7 +518,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.job == "run" and a.strategy.startswith("oi_"):
         try:
-            run_oi(a.strategy, a.under, a.d0 or OI_FROM, a.d1 or ist_now().date().isoformat(), a.params)
+            go = run_oi_options if a.strategy == "oi_options" else lambda *x: run_oi(a.strategy, *x)
+            go(a.under, a.d0 or OI_FROM, a.d1 or ist_now().date().isoformat(), a.params)
         except (OSError, ValueError) as e:
             print(f"error: {e}")
             return 1
