@@ -1,4 +1,5 @@
-"""Tests for research/oi/live.py, research/oi/study_live.py and ops/linux/oi_live.py on hand-made minutes."""
+"""Tests for research/oi/live.py, research/oi/study_live.py, research/oi/study_hit80.py and
+ops/linux/oi_live.py on hand-made minutes."""
 from __future__ import annotations
 
 import csv
@@ -19,6 +20,12 @@ import pandas as pd  # noqa: E402
 
 import live  # noqa: E402
 import study_live  # noqa: E402
+
+try:
+    import numpy as np  # noqa: E402
+    import study_hit80  # noqa: E402  (needs scipy)
+except ImportError:                       # pragma: no cover
+    study_hit80 = None
 
 DAY = dt.date(2026, 12, 21)
 EXP = "2026-12-22"
@@ -218,6 +225,50 @@ class Runner(unittest.TestCase):
                 self.assertEqual(saved["indices"][0]["symbol"], "NIFTY")
                 self.assertEqual(out["indices"][0]["forecast"]["live"]["today"]["n"], 0)
                 json.dumps(out)      # plain JSON: no numpy values left
+
+
+@unittest.skipIf(study_hit80 is None, "needs scipy")
+class Hit80(unittest.TestCase):
+    def test_way_round_is_picked_on_the_first_half_only(self):
+        call = np.array([1, 1, 1, 1, 1, 1], float)
+        y = np.array([-1, -1, -1, 1, 1, 1], float)          # fading wins the first half, following the second
+        half = np.array([0, 0, 0, 1, 1, 1])
+        e = study_hit80.evaluate(call, y, half, 0.5, move=np.array([-2, -2, -2, 3, 3, 3], float))
+        self.assertEqual(e["way"], -1)
+        self.assertEqual((e["n_dev"], e["hit_dev"]), (3, 1.0))
+        self.assertEqual((e["n_hold"], e["hit_hold"]), (3, 0.0))
+        self.assertAlmostEqual(e["gain_hold"], -3.0)
+
+    def test_null_is_the_second_half_drift_when_above_half(self):
+        call = np.array([1, 1, 1, 1], float)
+        y = np.array([1, 1, 1, 1], float)
+        e = study_hit80.evaluate(call, y, np.array([0, 0, 1, 1]), base_up=0.7)
+        self.assertAlmostEqual(e["null"], 0.7)
+        self.assertAlmostEqual(e["p"], 0.49)                 # 0.7 ** 2
+
+    def test_overlapping_days_are_dropped(self):
+        keep = study_hit80.declutter(np.arange(7), np.ones(7, bool), 3)
+        self.assertEqual(list(np.flatnonzero(keep)), [0, 3, 6])
+
+    def test_holm_and_luck(self):
+        self.assertEqual(list(np.round(study_hit80.holm([0.01, 0.04, 0.03]), 6)), [0.03, 0.06, 0.06])
+        self.assertAlmostEqual(study_hit80.luck80(20), 2 * 0.0059089661, places=6)
+
+    def test_build_up_and_momentum_calls(self):
+        n = study_hit80.SESSION
+        k = np.array([25600.0, 25650.0])
+        a = {"start": 0, "fut": 25600 + np.arange(n, dtype=float), "idx": 25590 + np.arange(n, dtype=float),
+             "foi": 1000 + 10 * np.arange(n, dtype=float), "fvol": np.ones(n), "vix": np.full(n, 12.0),
+             "pcr": np.ones(n), "ivatm": np.full(n, 0.1), "skew": np.zeros(n), "strikes": k, "step": 50.0,
+             "atm": np.zeros(n, int), "oic": np.full((n, 2), 100.0), "oip": np.full((n, 2), 100.0)}
+        a["oip"][:, 0] += np.arange(n)                       # put OI building at the ATM
+        r = study_hit80.raw(a, 15)
+        self.assertTrue(np.isnan(r["MOM"][14]))
+        self.assertEqual(r["MOM"][15], 15.0)
+        self.assertEqual(r["W"][20], 15.0)
+        c = study_hit80.calls(a, r, {"MOM": 99, "W": 1, "PCR": 1, "IV": 1, "VIX": 1, "BASIS": 1, "VOL": 15})
+        self.assertEqual((c["LB"][20], c["SB"][20], c["D"][20], c["AGREE"][20]), (1.0, 0.0, 1.0, 1.0))
+        self.assertEqual((c["STRONG_MOM"][20], c["STRONG_W"][20], c["VOLSURGE"][20]), (0.0, 1.0, 1.0))
 
 
 if __name__ == "__main__":

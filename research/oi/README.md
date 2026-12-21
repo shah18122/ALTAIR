@@ -21,6 +21,7 @@ market may move.
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
 | `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
+| `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
 
 ## What the monitor shows
 
@@ -157,3 +158,15 @@ of the time on NIFTY and 56% on BANKNIFTY, no better than "always up" (54%, 56%)
 pass**. The tab shows it with those numbers and keeps a live record of every call
 (`data/research/oi/live/forecasts.csv`, pushed to altair-data).
 
+## Any call right 80% of the time? (2026-12-21, RESULTS_HIT80.md)
+
+Searched step by step, intraday first (1, 5, 15, 30, 60 minutes on the 17 recorded sessions, right
+or wrong on the future), then 1, 2, 3, 5, 10, 20 sessions on 2019-26: 1,746 setups (every OI,
+futures, IV, VIX, price and calendar condition, follow or fade), the way round picked on the first
+half, tested on the second with Holm. **None was even 80% right in the first half on 20 (intraday)
+or 30 (daily) calls.** The 33 setups that were 80%+ on fewer calls were right 52% of the time
+afterwards. The only call that beats chance at all: after the future jumps away from the index in
+one minute, the next minute goes back 66-68% of the time, worth 4 NIFTY or 10 BANKNIFTY points a
+call against a round trip of at least 13 or 32 points in STT alone.
+
+    python3 research/oi/study_hit80.py --minutes DIR   # DIR/bars, DIR/chain_iv from altair-data
