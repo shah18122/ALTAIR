@@ -1,0 +1,224 @@
+"""Tests for research/oi/live.py, research/oi/study_live.py and ops/linux/oi_live.py on hand-made minutes."""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(ROOT / "research" / "oi"))
+
+import pandas as pd  # noqa: E402
+
+import live  # noqa: E402
+import study_live  # noqa: E402
+
+DAY = dt.date(2026, 12, 21)
+EXP = "2026-12-22"
+
+
+def stamp(hh: int, mm: int, day: dt.date = DAY) -> str:
+    return f"{day.isoformat()}T{hh:02d}:{mm:02d}:00+05:30"
+
+
+class Tape:
+    """Minute bars (bar START times) and chain IV rows (END of the minute), as altair_store decode writes."""
+
+    def __init__(self):
+        self.bars, self.chain = [], []
+
+    def bar(self, hh, mm, sym, kind, und, strike, close, oi, vol=100.0, expiry=EXP, day=DAY, op=None):
+        self.bars.append({"time": stamp(hh, mm, day), "fyers": sym, "kind": kind, "underlying": und, "expiry": expiry,
+                          "strike": strike, "open": close if op is None else op, "high": close, "low": close, "close": close,
+                          "volume": vol, "oi": oi, "trades": 1, "source": "fyers_tape"})
+
+    def iv(self, hh, mm, sym, price, iv, delta, day=DAY):
+        end = dt.datetime.combine(day, dt.time(hh, mm)) + dt.timedelta(minutes=1)
+        self.chain.append({"time": end.strftime("%Y-%m-%dT%H:%M:00+05:30"), "fyers": sym, "underlying": "NIFTY", "expiry": EXP,
+                           "strike": 0, "right": "", "price": price, "price_from": "mid", "forward": 0, "iv": iv, "delta": delta,
+                           "vega_1pt": 1, "oi": 0, "source": "fyers_tape"})
+
+    def index(self, hh, mm, px, op=None):
+        self.bar(hh, mm, "NSE:NIFTY50-INDEX", "index", "", "", px, "", vol="", expiry="", op=op)
+
+    def day(self, book=None) -> live.LiveDay:
+        m = live.load_minutes(pd.DataFrame(self.bars), pd.DataFrame(self.chain) if self.chain else None, DAY)
+        return live.LiveDay(DAY, book).run(m)
+
+
+def opt(k: int, right: str) -> str:
+    return f"NSE:NIFTY26D22{k}{right}"
+
+
+class Books(unittest.TestCase):
+    def test_add_take(self):
+        b = live.Book()
+        b.add(100, 10.0)
+        b.add(100, 20.0)
+        self.assertAlmostEqual(b.avg, 15.0)
+        self.assertEqual(b.take(150), 150)
+        self.assertEqual(b.units, 50)
+        self.assertAlmostEqual(b.avg, 15.0)
+        self.assertEqual(b.take(80), 50)
+        self.assertEqual((b.units, b.avg), (0.0, 0.0))
+
+    def test_strike_step(self):
+        self.assertEqual(live.strike_step([25500, 25550, 25600, 25600]), 50)
+
+
+class Classify(unittest.TestCase):
+    def tape(self, iv_path, oi_path, px_path):
+        t = Tape()
+        s = opt(25600, "CE")
+        t.bar(15, 29, s, "call", "NIFTY", 25600, 100.0, 1000, day=dt.date(2026, 12, 18))   # yesterday's last print
+        t.iv(15, 29, s, 100.0, 0.15, 0.5, day=dt.date(2026, 12, 18))
+        for i, (v, o, p) in enumerate(zip(iv_path, oi_path, px_path)):
+            t.bar(9, 15 + i, s, "call", "NIFTY", 25600, p, o)
+            t.iv(9, 15 + i, s, p, v, 0.5)
+            t.index(9, 15 + i, 25600.0)
+        return t.day().c[s]
+
+    def test_baseline_from_snapshot(self):
+        c = self.tape([0.15], [1000], [100.0])
+        self.assertEqual((c.prev_oi, c.prev_close), (1000, 100.0))
+        self.assertEqual(c.before.units, 1000)
+
+    def test_iv_down_new_oi_is_writers(self):
+        c = self.tape([0.14, 0.13], [1200, 1500], [101.0, 102.0])   # price up, IV down: writers
+        self.assertEqual(c.w.units, 500)
+        self.assertEqual(c.b.units, 0)
+
+    def test_iv_up_new_oi_is_buyers_and_covering_takes_writers(self):
+        c = self.tape([0.14, 0.16, 0.17], [1300, 1500, 1350], [99.0, 98.0, 97.0])
+        self.assertEqual(c.b.units, 200)          # minute 2: IV up, +200 bought
+        self.assertEqual(c.w.units, 150)          # minute 1: IV down, +300 written; minute 3: IV up, -150 covered
+        c2 = self.tape([0.14, 0.15], [1300, 1100], [99.0, 99.5])  # minute 2: IV up, -200: writers cover first
+        self.assertEqual(c2.w.units, 100)
+        self.assertEqual(c2.before.units, 1000)
+
+    def test_iv_unknown_falls_back_to_price(self):
+        c = self.tape([float("nan"), float("nan")], [1200, 1300], [101.0, 100.0])
+        self.assertEqual(c.b.units, 200)          # price up: buyers
+        self.assertEqual(c.w.units, 100)          # price down: writers
+
+
+class Views(unittest.TestCase):
+    def straddle_tape(self) -> Tape:
+        """Spot 25600 for 15 minutes (sellers write the 25600 straddle), then 25650 (they roll to 25650)."""
+        t = Tape()
+        y = dt.date(2026, 12, 18)
+        for k in (25550, 25600, 25650, 25700):
+            for r in ("CE", "PE"):
+                t.bar(15, 29, opt(k, r), "call" if r == "CE" else "put", "NIFTY", k, 100.0, 10_000, day=y)
+                t.iv(15, 29, opt(k, r), 100.0, 0.15, 0.5 if r == "CE" else -0.5, day=y)
+        t.bar(15, 29, "NSE:NIFTY26DECFUT", "future", "NIFTY", "", 25600.0, 50_000, expiry="2026-12-29", day=y)
+        for i in range(30):
+            mm, hh = (15 + i) % 60, 9 + (15 + i) // 60
+            spot = 25600.0 if i < 15 else 25650.0
+            t.index(hh, mm, spot)
+            for k in (25550, 25600, 25650, 25700):
+                for r in ("CE", "PE"):
+                    oi = 10_000
+                    if k == 25600:
+                        oi += 100 * min(i + 1, 15) - (100 * (i - 14) if i >= 15 else 0)
+                    if k == 25650 and i >= 15:
+                        oi += 100 * (i - 14)
+                    iv = 0.15 - 0.001 * (i + 1)          # IV falls all morning: sellers
+                    px = 100.0 - 0.5 * (i + 1)
+                    t.bar(hh, mm, opt(k, r), "call" if r == "CE" else "put", "NIFTY", k, px, oi)
+                    t.iv(hh, mm, opt(k, r), px, iv, 0.5 if r == "CE" else -0.5)
+            t.bar(hh, mm, "NSE:NIFTY26DECFUT", "future", "NIFTY", "", 25600.0 + i, 50_000 + 100 * i, expiry="2026-12-29")
+        return t
+
+    def test_straddle_sellers_and_roll(self):
+        v = self.straddle_tape().day().view("NIFTY")
+        g = {x["name"]: x for x in v["groups"]}
+        self.assertGreater(g["Straddle sellers"]["units"], 0)
+        self.assertGreater(g["Straddle sellers"]["mtm"], 0)          # premium fell after they sold
+        self.assertEqual(v["straddle"]["centre_first"], 25600)
+        self.assertEqual(v["straddle"]["centre"], 25650)
+        self.assertTrue(any(r["from"] == 25600 and r["to"] == 25650 for r in v["straddle"]["rolls"]))
+
+    def test_writers_mtm_and_futures_longs(self):
+        v = self.straddle_tape().day().view("NIFTY")
+        g = {x["name"]: x for x in v["groups"]}
+        self.assertGreater(g["Call writers today"]["units"], 0)
+        self.assertGreater(g["Call writers today"]["mtm"], 0)        # premium fell: writers in profit
+        self.assertEqual(g["Futures longs today"]["units"], 2900)    # OI up on up minutes
+        self.assertGreater(g["Futures longs today"]["mtm"], 0)
+        self.assertEqual(g["Futures shorts today"]["units"], 0)
+        self.assertEqual(v["future"]["build"], "long build-up")
+        self.assertNotIn("Futures longs today", v["trapped"])
+        self.assertEqual(v["atm"], 25650)
+        self.assertEqual(len(v["strikes"]), 4)
+        self.assertIsNotNone(v["intraday"]["options_day"])
+
+    def test_forecast_rule(self):
+        d = self.straddle_tape().day()
+        f = live.forecast(d, "NIFTY", pd.Timestamp("2026-12-21 09:45"))
+        self.assertEqual(f["F"], 1)               # futures price and OI up: long build-up
+        self.assertEqual(f["W"], 0)               # calls and puts added alike
+        self.assertEqual(f["D"], 1)
+        early = live.forecast(d, "NIFTY", pd.Timestamp("2026-12-21 09:30"))
+        self.assertIsNone(early["D"])             # less than 30 minutes of session
+
+
+class Study(unittest.TestCase):
+    def test_binomial_and_holm(self):
+        self.assertAlmostEqual(study_live.binom_p(2, 2), 0.25)
+        self.assertAlmostEqual(study_live.binom_p(0, 3), 1.0)
+        self.assertEqual(study_live.holm([0.01, 0.04]), [0.02, 0.04])
+
+    def test_score(self):
+        f = pd.DataFrame({"day": ["2026-11-04", "2026-12-07", "2026-12-08"], "symbol": "NIFTY", "D": [1, -1, 0],
+                          "F": [1, 1, 1], "W": [0, 0, 0], "momentum": [1, 1, 1], "move": [5.0, -3.0, 2.0]})
+        r = study_live.score(f, "D", "NIFTY")
+        self.assertEqual((r["n"], r["hits"], r["nov_hit"], r["dec_hit"]), (2, 2, 1.0, 1.0))
+        up = study_live.score(f, "always up", "NIFTY")
+        self.assertEqual((up["n"], up["hits"]), (3, 2))
+
+
+class Runner(unittest.TestCase):
+    def test_log_forecasts_once_then_scores(self):
+        import oi_live
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(oi_live, "OUT", Path(tmp)), mock.patch.object(oi_live, "FORECASTS", Path(tmp) / "f.csv"):
+                row = {"day": "2026-12-21", "symbol": "NIFTY", "t": "09:45", "F": 1, "W": 1, "D": 1, "spot": 100.0,
+                       "spot_after": float("nan"), "move": float("nan")}
+                oi_live.log_forecasts([row], "2026-12-21T09:45:05+05:30")
+                later = dict(row, D=-1, spot_after=110.0, move=10.0)      # a recompute never changes the logged call
+                rows = oi_live.log_forecasts([later], "2026-12-21T10:15:05+05:30")
+                self.assertEqual(len(rows), 1)
+                self.assertEqual((rows[0]["D"], rows[0]["made"], rows[0]["hit"]), ("1", "2026-12-21T09:45:05+05:30", "1"))
+                rec = oi_live.record(rows, "NIFTY", "2026-12-21")
+                self.assertEqual(rec["today"], {"n": 1, "hits": 1})
+                with open(Path(tmp) / "f.csv", newline="") as h:
+                    self.assertEqual(len(list(csv.DictReader(h))), 1)
+
+    def test_replay_leaves_live_files_alone(self):
+        import oi_live
+        t = Views().straddle_tape()
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            pd.DataFrame(t.bars).to_csv(tp / "bars.csv", index=False)
+            pd.DataFrame(t.chain).to_csv(tp / "chain.csv", index=False)
+            with mock.patch.object(oi_live, "OUT", tp / "out"), mock.patch.object(oi_live, "FORECASTS", tp / "out" / "f.csv"), \
+                    mock.patch.object(oi_live, "LIVE_JSON", tp / "live.json"):
+                out = oi_live.one_pass(DAY, None, tp / "bars.csv", tp / "chain.csv", True)
+                self.assertFalse((tp / "live.json").exists())
+                self.assertFalse((tp / "out" / "f.csv").exists())
+                saved = json.loads((tp / "out" / "replay" / f"{DAY}.json").read_text())
+                self.assertEqual(saved["indices"][0]["symbol"], "NIFTY")
+                self.assertEqual(out["indices"][0]["forecast"]["live"]["today"]["n"], 0)
+                json.dumps(out)      # plain JSON: no numpy values left
+
+
+if __name__ == "__main__":
+    unittest.main()

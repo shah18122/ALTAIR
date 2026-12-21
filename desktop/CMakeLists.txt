@@ -792,6 +792,22 @@ if(ALTAIR_BUILD_TESTS)
         add_test(NAME desktop_oi_positioning COMMAND altair_oi_positioning_test)
         set_tests_properties(desktop_oi_positioning PROPERTIES TIMEOUT 60 ENVIRONMENT
             "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${Qt6_DIR}/../../../plugins/platforms")
+        # The OI live tab: ops/linux/oi_live.py's live.json, every minute in market hours.
+        qt_add_executable(altair_oi_live_test
+            tests/test_oi_live.cpp
+            oi_live_panel.hpp
+            oi_positioning_panel.hpp
+            live_market.hpp
+            price_client.hpp
+            theme.hpp)
+        target_link_libraries(altair_oi_live_test PRIVATE
+            altair_types altair_time altair_server altair_analytics altair_flags Boost::headers
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+        target_include_directories(altair_oi_live_test
+            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+        add_test(NAME desktop_oi_live COMMAND altair_oi_live_test)
+        set_tests_properties(desktop_oi_live PROPERTIES TIMEOUT 60 ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${Qt6_DIR}/../../../plugins/platforms")
         # The Order Book Imbalance page: every book and print of one instrument, from the
         # real bus and client, through book/flow.hpp.
         qt_add_executable(altair_obi_page_test

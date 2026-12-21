@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""ops/linux/oi_live.py -- the OI monitor, live: every minute in market hours, marked to market.
+
+Each minute: `altair_store decode` of today's recorder tape into a scratch folder (it only reads
+the tape; nice 19, idle I/O, about a second), then research/oi/live.py on the 1-minute bars and
+chain IV, with yesterday's book from the NSE end-of-day cache (ops/linux/oi_monitor.py) for the
+entry price of the OI open before today. Who is writing, buying, rolling straddles, hedging,
+trading intraday or trapped, each group's Rs mark to market, and the pre-registered direction
+forecast with its tested and live hit rates (research/oi/HYPOTHESES_LIVE.md, RESULTS_LIVE.md).
+
+    ops/linux/oi_live.py                      # dry run: what it would read and write
+    ops/linux/oi_live.py --go                 # loop 09:15-15:31 IST, then exit (the user timer)
+    ops/linux/oi_live.py --go --once          # one pass now
+    ops/linux/oi_live.py --go --day 2026-12-18 --bars F --chain F    # replay decoded files
+
+WRITES
+    data/live/oi_monitor/live.json              the desktop's "OI live" tab reads it
+    data/research/oi/live/forecasts.csv         each forecast when first made, scored 30 min later
+    data/research/oi/live/<yyyy>/<day>.json     the day's last view (pushed to altair-data)
+    data/research/oi/live/replay/<day>.json     a replay's view (--bars): live files untouched
+
+No orders, no FYERS calls, no connection to the price service: it reads files only.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from altair_ops import ROOT, IST, ist_now, log, tool  # noqa: E402
+
+import oi_monitor as om  # noqa: E402  (sets the NSE cache path and imports research/oi)
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+import live  # noqa: E402
+import positioning as pz  # noqa: E402
+
+LIVE_JSON = ROOT / "data" / "live" / "oi_monitor" / "live.json"
+OUT = ROOT / "data" / "research" / "oi" / "live"
+FORECASTS = OUT / "forecasts.csv"
+TESTED = ROOT / "research" / "oi" / "results" / "live_forecast_test.csv"
+FC_COLS = ["day", "symbol", "t", "made", "F", "W", "D", "spot", "spot_after", "move", "hit"]
+START, STOP = dt.time(9, 15, 30), dt.time(15, 31, 30)
+
+
+def scratch() -> Path:
+    shm = Path("/dev/shm")
+    base = shm if shm.is_dir() and os.access(shm, os.W_OK) else Path(tempfile.gettempdir())
+    return base / f"altair-oi-live-{os.getuid() if hasattr(os, 'getuid') else 0}"
+
+
+def decode(day: dt.date, root: Path) -> tuple[Path, Path] | None:
+    """Today's tapes -> root/data/store/ticks/<day>/{bars_1m,chain_iv_1m}.csv (read-only to the tapes)."""
+    tapes = ROOT / "data" / "store" / "tapes" / day.isoformat()
+    if not any(tapes.glob("*.tape")):
+        return None
+    cmd = [str(tool("altair_store")), "decode", "--day", day.isoformat(), "--tapes", str(tapes), "--root", str(root)]
+    if shutil.which("ionice"):
+        cmd = ["ionice", "-c3"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "19"] + cmd
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=55)
+    out = root / "data" / "store" / "ticks" / day.isoformat()
+    if r.returncode != 0 or not (out / "bars_1m.csv").is_file():
+        log("oi_live", "WARN", f"decode {day} exit {r.returncode}: {(r.stdout + r.stderr)[-300:]}")
+        return None
+    return out / "bars_1m.csv", out / "chain_iv_1m.csv"
+
+
+def nse_book(day: dt.date) -> pz.TrappedBook | None:
+    """Entry prices of the OI open before `day`, from the NSE files (oi_monitor's cache)."""
+    book, n = pz.TrappedBook(), 0
+    for d in om.weekdays_back(day - dt.timedelta(days=1), om.WARMUP):
+        rows = om.nse_rows(d)
+        if rows is not None:
+            book.update(rows)
+            n += 1
+    return book if n else None
+
+
+def tested() -> dict:
+    """research/oi/results/live_forecast_test.csv -> {symbol: {...}} for the tab."""
+    if not TESTED.is_file():
+        return {}
+    t = pd.read_csv(TESTED)
+    out = {}
+    for s in live.INDEX_OF:
+        d = t[(t.symbol == s) & (t.rule == "D")]
+        up = t[(t.symbol == s) & (t.rule == "always up")]
+        if len(d):
+            r = d.iloc[0]
+            out[s] = {"days": int(r.days), "n": int(r.n), "hit": float(r.hit_rate), "holm_p": float(r.holm_p),
+                      "passes": bool(r.passes) if str(r.passes) in ("True", "False") else False,
+                      "always_up": float(up.iloc[0].hit_rate) if len(up) else None}
+    return out
+
+
+def read_forecasts() -> list[dict]:
+    if not FORECASTS.is_file():
+        return []
+    with open(FORECASTS, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def log_forecasts(rows: list[dict], made: str) -> list[dict]:
+    """Add forecasts not yet logged (keyed day, symbol, time); fill outcomes once known."""
+    old = read_forecasts()
+    have = {(r["day"], r["symbol"], r["t"]): r for r in old}
+    fmt = lambda v: "" if v is None or (isinstance(v, float) and not np.isfinite(v)) else (f"{v:.2f}" if isinstance(v, float) else str(v))  # noqa: E731
+    for f in rows:
+        k = (f["day"], f["symbol"], f["t"])
+        r = have.get(k)
+        if r is None:
+            r = {"day": f["day"], "symbol": f["symbol"], "t": f["t"], "made": made, "F": fmt(f["F"]), "W": fmt(f["W"]),
+                 "D": fmt(f["D"]), "spot": fmt(f["spot"]), "spot_after": "", "move": "", "hit": ""}
+            have[k] = r
+            old.append(r)
+        if r["move"] == "" and f.get("move") is not None and np.isfinite(f["move"]):
+            r["spot_after"], r["move"] = fmt(f["spot_after"]), fmt(f["move"])
+            d = r["D"]
+            r["hit"] = "" if d in ("", "0") or f["move"] == 0 else ("1" if np.sign(f["move"]) == int(d) else "0")
+    old.sort(key=lambda r: (r["day"], r["symbol"], r["t"]))
+    OUT.mkdir(parents=True, exist_ok=True)
+    tmp = FORECASTS.with_suffix(".part")
+    with open(tmp, "w", newline="") as h:
+        w = csv.DictWriter(h, fieldnames=FC_COLS, extrasaction="ignore", lineterminator="\n")
+        w.writeheader()
+        w.writerows(old)
+    tmp.replace(FORECASTS)
+    return old
+
+
+def record(rows: list[dict], sym: str, day: str) -> dict:
+    """Live hit rate of D: today and since the first live day."""
+    def rate(rs):
+        sc = [r for r in rs if r["symbol"] == sym and r["hit"] in ("0", "1")]
+        return {"n": len(sc), "hits": sum(r["hit"] == "1" for r in sc)}
+    return {"today": rate([r for r in rows if r["day"] == day]), "all": rate(rows),
+            "since": min((r["day"] for r in rows if r["symbol"] == sym), default=day),
+            "calls": [{"t": r["t"], "D": r["D"], "move": r["move"], "hit": r["hit"]} for r in rows if r["day"] == day and r["symbol"] == sym]}
+
+
+def clean(x):
+    if isinstance(x, dict):
+        return {str(k): clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [clean(v) for v in x]
+    if isinstance(x, (np.bool_, bool)):
+        return bool(x)
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (np.floating, float)):
+        return None if not np.isfinite(x) else round(float(x), 4)
+    if isinstance(x, (pd.Timestamp, dt.datetime, dt.date)):
+        return x.isoformat()
+    return x
+
+
+def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool, final: bool = False) -> dict | None:
+    """One minute's view. A replay (bars given) writes data/research/oi/live/replay/<day>.json and
+    leaves live.json and the live forecast log alone."""
+    replay = bars is not None
+    if bars is None:
+        got = decode(day, scratch())
+        if got is None:
+            return None
+        bars, chain = got
+    b = pd.read_csv(bars, low_memory=False)
+    c = pd.read_csv(chain, low_memory=False) if chain is not None and Path(chain).is_file() else None
+    ld = live.LiveDay(day, book).run(live.load_minutes(b, c, day))
+    made = ist_now().isoformat(timespec="seconds")
+    fc = []
+    views = []
+    for u in live.INDEX_OF:
+        if not ld.contracts(u)[0] and u not in ld.idx and live.INDEX_OF[u] not in ld.idx:
+            continue
+        views.append(ld.view(u))
+        fc += live.day_forecasts(ld, u)
+    if go and not replay:
+        logged = log_forecasts(fc, made)
+    else:
+        logged = [{"day": f["day"], "symbol": f["symbol"], "t": f["t"], "D": "" if f["D"] is None else str(f["D"]),
+                   "move": "" if not np.isfinite(f["move"]) else f"{f['move']:.2f}",
+                   "hit": "" if f["D"] in (None, 0) or not np.isfinite(f["move"]) or f["move"] == 0
+                   else ("1" if np.sign(f["move"]) == f["D"] else "0")} for f in fc]
+    tst = tested()
+    for v in views:
+        v["forecast"]["tested"] = tst.get(v["symbol"])
+        v["forecast"]["live"] = record(logged, v["symbol"], day.isoformat())
+    out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(), "source": "tape",
+                 "nse_book": book is not None, "status": "Inferred from tick OI, volume and IV; information only.",
+                 "indices": views})
+    if go and replay:
+        dst = OUT / "replay" / f"{day.isoformat()}.json"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(json.dumps(out, indent=1))
+    elif go:
+        LIVE_JSON.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LIVE_JSON.with_suffix(".part")
+        tmp.write_text(json.dumps(out, indent=1))
+        tmp.replace(LIVE_JSON)
+        if final:
+            dst = OUT / f"{day:%Y}" / f"{day.isoformat()}.json"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(json.dumps(out, indent=1))
+    return out
+
+
+def summary_line(out: dict) -> str:
+    parts = []
+    for v in out.get("indices", []):
+        f = v.get("forecast") or {}
+        d = {1: "up", -1: "down", 0: "no call"}.get(f.get("D"), "-")
+        parts.append(f"{v['symbol']} {v.get('spot')} {v.get('reading') or ''} | 30m: {d}")
+    return " || ".join(parts)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--go", action="store_true")
+    ap.add_argument("--once", action="store_true", help="one pass now, then exit")
+    ap.add_argument("--day", default="")
+    ap.add_argument("--bars", default="", help="a decoded bars_1m.csv instead of today's tape")
+    ap.add_argument("--chain", default="", help="its chain_iv_1m.csv")
+    ap.add_argument("--no-book", action="store_true", help="skip the NSE book (OI before today at yesterday's close)")
+    a = ap.parse_args(argv)
+    day = dt.date.fromisoformat(a.day) if a.day else ist_now().date()
+    bars = Path(a.bars) if a.bars else None
+    chain = Path(a.chain) if a.chain else None
+    if not a.go:
+        print(f"would decode {ROOT}/data/store/tapes/{day} into {scratch()} each minute 09:15-15:31 IST "
+              f"(or read {bars}), and write {LIVE_JSON}, {FORECASTS}, {OUT}/{day:%Y}/{day}.json")
+        return 0
+    book = None if a.no_book else nse_book(day)
+    if bars is not None or a.once:
+        out = one_pass(day, book, bars, chain, True)
+        if out is None:
+            log("oi_live", "WARN", f"{day}: no tape or bars yet")
+            return 1
+        log("oi_live", "INFO", "OI live " + summary_line(out))
+        return 0
+    log("oi_live", "INFO", f"OI live {day}: start (NSE book {'yes' if book else 'no'})")
+    last_log = 0.0
+    while True:
+        now = ist_now()
+        if now.date() != day or now.time() > STOP:
+            break
+        if now.time() >= START:
+            try:
+                out = one_pass(day, book, None, None, True, final=ist_now().time() >= dt.time(15, 30, 30))
+                if out is not None and time.time() - last_log > 900:
+                    log("oi_live", "INFO", "OI live " + summary_line(out))
+                    last_log = time.time()
+            except Exception as e:    # noqa: BLE001  (one bad minute must not stop the day)
+                log("oi_live", "WARN", f"pass failed: {type(e).__name__}: {e}")
+        nxt = (ist_now() + dt.timedelta(minutes=1)).replace(second=5, microsecond=0)
+        if ist_now().time() < START:
+            nxt = dt.datetime.combine(day, START, tzinfo=IST)
+        time.sleep(max(1.0, (nxt - ist_now()).total_seconds()))
+    try:
+        one_pass(day, book, None, None, True, final=True)
+    except Exception as e:  # noqa: BLE001
+        log("oi_live", "WARN", f"final pass failed: {type(e).__name__}: {e}")
+    log("oi_live", "INFO", f"OI live {day}: done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
