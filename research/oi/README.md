@@ -22,6 +22,7 @@ market may move.
 | `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
 | `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
+| `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
 
 ## What the monitor shows
 
@@ -150,6 +151,8 @@ overlap:
 | Strangle sellers/buyers | The same for an OTM call and the OTM put the same steps away |
 | Hedged longs/shorts, covered calls | Futures longs/shorts added while OTM puts/calls were net bought, or calls net written (delta units) |
 | Intraday | Volume that did not change OI, today and the last 15 minutes |
+| Fresh / squared | Exact from volume and OI change: fresh = (volume + OI change) / 2 units opened, squared = (volume - OI change) / 2 units closed, per strike, calls, puts and the future, today and the last 15 minutes |
+| Closed, realized | Units each group closed today (OI that fell, taken from that side's book, today's first) and the profit or loss they booked against the group's average entry |
 | Trapped | Any group whose mark to market is below zero |
 
 The 30-minute direction call D = sign(futures build-up + near-ATM put minus call OI change) was
@@ -170,3 +173,20 @@ one minute, the next minute goes back 66-68% of the time, worth 4 NIFTY or 10 BA
 call against a round trip of at least 13 or 32 points in STT alone.
 
     python3 research/oi/study_hit80.py --minutes DIR   # DIR/bars, DIR/chain_iv from altair-data
+
+## Fresh vs squared positions (2026-12-21, RESULTS_FRESH.md)
+
+Every traded unit has a buyer and a seller, each opening or closing, so volume V and OI change
+split exactly: fresh = (V + OI change) / 2 units opened, squared = (V - OI change) / 2 units
+closed. The OI live tab shows the split per strike (last 15 minutes), for calls, puts and the
+future (15 minutes and today), and each group's closed units and realized profit or loss. On the
+recorded sessions the day's OI change is only about 1-2% of the day's option volume (4-8% for
+the futures): nearly everything traded opens and closes the same day. Which side opened is not
+in the volume, so the groups still follow the net OI change by IV.
+
+Does it sharpen the direction call? Pre-registered (`HYPOTHESES_FRESH.md`), 500 setups
+(volume-checked build-ups, fresh put vs call building, the live rule with volume checks) at
+1-60 minutes: none holds 80%, none beats chance on its own, and against their twins without
+volume they were right 50% of the time against 50%. The sign test across the pairs scrapes
+under 0.05 (99 ahead, 72 behind), but the pairs share the same minutes and the gain is about 0.2
+points, so it is not usable.

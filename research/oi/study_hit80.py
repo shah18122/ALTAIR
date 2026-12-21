@@ -140,6 +140,11 @@ def session(m: pd.DataFrame, day: str, u: str) -> dict | None:
             x = p.to_numpy(float, copy=True)
             x[:start] = np.nan
             a[f"{col}{right}"] = x
+        today_rows = rows[rows.t >= d0]
+        v = today_rows.pivot_table(index="t", columns="strike", values="volume", aggfunc="sum")
+        v = v.reindex(grid).reindex(columns=strikes).fillna(0.0).to_numpy(float, copy=True)
+        v[:start] = 0.0
+        a[f"cvol{right}"] = np.cumsum(v, axis=0)          # volume traded since the open, per strike
     for k in ("fut", "fhi", "flo", "foi", "vix"):
         a[k][:start] = np.nan
     a["fvol"][:start] = 0.0
@@ -187,7 +192,10 @@ def raw(a: dict, L: int) -> dict:
          "PCR": chg(a["pcr"]), "IV": chg(a["ivatm"]), "SKEW": chg(a["skew"]), "VIX": chg(a["vix"]),
          "FOI": chg(a["foi"])}
     r["VOL"] = chg(np.cumsum(a["fvol"]))           # future volume traded over the last L minutes
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r["NFUT"] = np.where(r["VOL"] > 0, r["FOI"] / r["VOL"], np.nan)    # (fresh - squared) / volume
     W, centre = np.full(SESSION, np.nan), np.full(SESSION, np.nan)
+    nc, npt = np.full(SESSION, np.nan), np.full(SESSION, np.nan)
     k, step = a["strikes"], a["step"]
     if len(k) and np.isfinite(step):
         for t in np.flatnonzero(ok):
@@ -201,7 +209,13 @@ def raw(a: dict, L: int) -> dict:
             tot = np.where(np.isfinite(dc), dc, 0) + np.where(np.isfinite(dp), dp, 0)
             b = int(np.argmax(tot))
             centre[t] = np.sign(k[b] - a["idx"][t]) if tot[b] > 0 else 0.0
-    r["W"], r["OICENTRE"] = W, centre
+            if "cvolc" in a:
+                vc = float(np.sum(a["cvolc"][t, near] - a["cvolc"][s, near]))
+                vp = float(np.sum(a["cvolp"][t, near] - a["cvolp"][s, near]))
+                nc[t] = np.nansum(dc[near]) / vc if vc > 0 else np.nan
+                npt[t] = np.nansum(dp[near]) / vp if vp > 0 else np.nan
+    r["W"], r["OICENTRE"], r["NC"], r["NP"] = W, centre, nc, npt
+    r["NPC"] = npt - nc
     return r
 
 
@@ -224,6 +238,29 @@ def calls(a: dict, r: dict, thr: dict) -> dict:
     return out
 
 
+FRESH = ["VLB", "VSB", "VSC", "VLU", "VCHURN", "FRESH_PC", "STRONG_FRESH_PC", "BUILDING", "SQUARING", "D_V"]
+TWIN = {"VLB": "LB", "VSB": "SB", "VSC": "SC", "VLU": "LU", "FRESH_PC": "W", "STRONG_FRESH_PC": "STRONG_W", "D_V": "D"}
+
+
+def fresh_calls(a: dict, r: dict, thr: dict) -> dict:
+    """HYPOTHESES_FRESH.md: the same build-ups and OI flows, checked against the volume."""
+    mom, foi, nf, npc = r["MOM"], r["FOI"], r["NFUT"], r["NPC"]
+    known = np.isfinite(mom) & np.isfinite(foi) & np.isfinite(nf)
+    strong = np.abs(nf) >= thr["NFUT"]
+    out = {}
+    for code, (dp, do) in {"VLB": (1, 1), "VSB": (-1, 1), "VSC": (1, -1), "VLU": (-1, -1)}.items():
+        out[code] = np.where(known, ((np.sign(mom) == dp) & (np.sign(foi) == do) & strong).astype(float), np.nan)
+    out["VCHURN"] = np.where(np.isfinite(nf), (np.abs(nf) <= thr["NFUT_LO"]).astype(float), np.nan)
+    out["FRESH_PC"] = np.sign(npc)
+    out["STRONG_FRESH_PC"] = np.where(np.isfinite(npc), np.where(np.abs(npc) >= thr["NPC"], np.sign(npc), 0.0), np.nan)
+    both = np.isfinite(r["NC"]) & np.isfinite(r["NP"])
+    out["BUILDING"] = np.where(both, ((r["NC"] > 0) & (r["NP"] > 0)).astype(float), np.nan)
+    out["SQUARING"] = np.where(both, ((r["NC"] < 0) & (r["NP"] < 0)).astype(float), np.nan)
+    fv = np.where(known, np.where(out["VLB"] == 1, 1.0, np.where(out["VSB"] == 1, -1.0, 0.0)), np.nan)
+    out["D_V"] = np.sign(fv + np.sign(npc))
+    return out
+
+
 def flat_calls(a: dict) -> dict:
     i = np.arange(SESSION)
     live_ = i >= a["start"]
@@ -239,7 +276,7 @@ def flat_calls(a: dict) -> dict:
     return out
 
 
-def intraday(minutes: Path, days: list[str]) -> tuple[pd.DataFrame, list[str]]:
+def intraday(minutes: Path, days: list[str], family: str = "hit80") -> tuple[pd.DataFrame, list[str]]:
     sessions = {}
     for day in days:
         b = minutes / "bars" / f"{day}.csv.gz"
@@ -264,6 +301,12 @@ def intraday(minutes: Path, days: list[str]) -> tuple[pd.DataFrame, list[str]]:
                 thr[(u, L, base)] = float(np.nanpercentile(x[np.isfinite(x)], 80)) if np.isfinite(x).any() else math.inf
             v = np.concatenate([r["VOL"] for r in dev])
             thr[(u, L, "VOL")] = float(np.nanpercentile(v[np.isfinite(v)], 80)) if np.isfinite(v).any() else math.inf
+            for base in ("NFUT", "NPC"):
+                x = np.abs(np.concatenate([r[base] for r in dev]))
+                x = x[np.isfinite(x)]
+                thr[(u, L, base)] = float(np.percentile(x, 80)) if len(x) else math.inf
+                if base == "NFUT":
+                    thr[(u, L, "NFUT_LO")] = float(np.percentile(x, 20)) if len(x) else -math.inf
     rows = []
     for u in live.INDEX_OF:
         for h in H_MIN:
@@ -276,9 +319,10 @@ def intraday(minutes: Path, days: list[str]) -> tuple[pd.DataFrame, list[str]]:
                 mv[:SESSION - h] = a["fut"][h:] - a["fut"][:SESSION - h]
                 y = np.sign(mv)
                 half = 0 if d in dev_days else 1
-                sets = [(0, flat_calls(a))] + [(L, calls(a, raws[(d, u, L)], {k[2]: v for k, v in thr.items()
-                                                                               if k[0] == u and k[1] == L}))
-                                               for L in LOOKBACK]
+                build = calls if family == "hit80" else fresh_calls
+                sets = ([(0, flat_calls(a))] if family == "hit80" else []) + [
+                    (L, build(a, raws[(d, u, L)], {k[2]: v for k, v in thr.items() if k[0] == u and k[1] == L}))
+                    for L in LOOKBACK]
                 for L, cs in sets:
                     for name, c in cs.items():
                         i0 = a["start"] + L
@@ -294,6 +338,7 @@ def intraday(minutes: Path, days: list[str]) -> tuple[pd.DataFrame, list[str]]:
                 e = evaluate(np.concatenate(c), np.concatenate(y), np.concatenate(hf), base_up, np.concatenate(mvs))
                 rows.append({"step": "intraday", "index": u, "condition": name, "lookback": L or "",
                              "horizon": f"{h} min", "h": h, **e})
+    intraday.sessions = sessions
     return pd.DataFrame(rows), used
 
 
@@ -433,7 +478,8 @@ def pct(x: float) -> str:
 
 def name_of(r) -> str:
     way = {"follow": "", "fade": " (opposite)"}
-    if r.condition in EVENT_MIN or r.condition.startswith("TIME") or r.step == "daily" and r.condition not in SIGNED_DAILY:
+    events = EVENT_MIN + ["VLB", "VSB", "VSC", "VLU", "VCHURN", "BUILDING", "SQUARING"]
+    if r.condition in events or r.condition.startswith("TIME") or r.step == "daily" and r.condition not in SIGNED_DAILY:
         side = "up" if r.way > 0 else "down"
         lb = f", last {int(r.lookback)} min" if r.lookback not in ("", 0) and pd.notna(r.lookback) else ""
         return f"{r.condition}{lb} -> {side}"
@@ -517,10 +563,125 @@ def write(t: pd.DataFrame, used: list[str]) -> None:
     (HERE / "RESULTS_HIT80.md").write_text("\n".join(L) + "\n")
 
 
+def churn(sessions: dict) -> dict:
+    """Median over sessions of |the day's OI change| / the day's volume: options and the future."""
+    out = {}
+    for u in live.INDEX_OF:
+        o, f = [], []
+        for (d, uu), a in sessions.items():
+            if uu != u or a["start"] != 0:
+                continue
+            vo = float(a["cvolc"][-1].sum() + a["cvolp"][-1].sum())
+            do = abs(float(np.nansum(a["oic"][-1]) + np.nansum(a["oip"][-1]) - np.nansum(a["oic"][0]) - np.nansum(a["oip"][0])))
+            vf = float(a["fvol"].sum())
+            df = abs(float(a["foi"][-1] - a["foi"][0])) if np.isfinite(a["foi"][[0, -1]]).all() else math.nan
+            if vo > 0:
+                o.append(do / vo)
+            if vf > 0 and np.isfinite(df):
+                f.append(df / vf)
+        out[u] = (float(np.median(o)) if o else math.nan, float(np.median(f)) if f else math.nan, len(o))
+    return out
+
+
+def twins(t: pd.DataFrame, base: pd.DataFrame) -> pd.DataFrame:
+    """Each volume-checked setup next to its twin without volume (same index, lookback, horizon)."""
+    b = base[base.step == "intraday"].copy()
+    b["lookback"] = pd.to_numeric(b.lookback, errors="coerce")
+    rows = []
+    for _, r in t[t.condition.isin(list(TWIN))].iterrows():
+        m = b[(b.condition == TWIN[r.condition]) & (b["index"] == r["index"]) & (b.h == r.h)
+              & (b.lookback == float(r.lookback))]
+        if len(m):
+            o = m.iloc[0]
+            rows.append({"condition": r.condition, "twin": o.condition, "index": r["index"], "lookback": r.lookback, "h": r.h,
+                         "n_hold": r.n_hold, "hit_hold": r.hit_hold, "twin_n_hold": o.n_hold, "twin_hit_hold": o.hit_hold})
+    return pd.DataFrame(rows)
+
+
+def write_fresh(t: pd.DataFrame, used: list[str], sessions: dict) -> None:
+    t.to_csv(RESULTS / "fresh_trials.csv", index=False, float_format="%.6g")
+    base = pd.read_csv(RESULTS / "hit80_trials.csv")
+    tw = twins(t, base)
+    ok = tw[(tw.n_hold >= N_MIN["intraday"]) & (tw.twin_n_hold >= N_MIN["intraday"])]
+    wins, losses = int((ok.hit_hold > ok.twin_hit_hold).sum()), int((ok.hit_hold < ok.twin_hit_hold).sum())
+    sign_p = float(stats.binomtest(wins, wins + losses, 0.5).pvalue) if wins + losses else math.nan
+    real = t[t.real60].sort_values("hit_hold", ascending=False)
+    by_sign = bool(np.isfinite(sign_p) and sign_p < 0.05 and wins > losses)
+    pool_v = float((ok.hit_hold * ok.n_hold).sum() / ok.n_hold.sum()) if len(ok) else math.nan
+    pool_t = float((ok.twin_hit_hold * ok.twin_n_hold).sum() / ok.twin_n_hold.sum()) if len(ok) else math.nan
+    med = float(np.median(ok.hit_hold - ok.twin_hit_hold)) if len(ok) else math.nan
+    if not real.empty:
+        verdict = "volume sharpens the direction call"
+    elif by_sign:
+        verdict = ("it passes the pre-registered sign test, but the gain is too small to use: "
+                   f"pooled, the volume-checked calls were right {pct(pool_v)} of the time and their twins {pct(pool_t)}")
+    else:
+        verdict = "volume does not sharpen the direction call"
+    dev_days = [d for d in used if d < "2026-12-01"]
+    ch = churn(sessions)
+    L = ["# Fresh vs squared positions from volume: results", "",
+         "Pre-registered in HYPOTHESES_FRESH.md (committed before these numbers). Every setup: "
+         "`results/fresh_trials.csv`. Made by `study_hit80.py --fresh`.", "",
+         f"{len(used)} recorded sessions: first half {len(dev_days)} November sessions, second half "
+         f"{len(used) - len(dev_days)} December sessions; right or wrong on the near-month future.", "",
+         "## What the split shows", "",
+         "| Index | Day's OI change / day's volume, options | Same, future | Sessions |", "|---|---|---|---|"]
+    for u, (o, f, n) in ch.items():
+        L.append(f"| {u} | {100 * o:.1f}% | {100 * f:.1f}% | {n} |")
+    L += ["", "So on a typical day about this share of the volume built or closed positions overnight; the rest "
+          "was opened and closed the same day.", "",
+          f"## Verdict: **{verdict}**", "",
+          f"- 80% rule: {int(t.pass80.sum())} of {len(t)} setups held above 80% ({int(t.screen80.sum())} {'was' if int(t.screen80.sum()) == 1 else 'were'} 80%+ "
+          "in the first half on 20 or more calls).",
+          f"- Real at any level: {len(real)} of the {int(t.tested60.sum())} setups that were 60%+ in the first half "
+          "beat chance in the second half (Holm).",
+          f"- Against their twins without volume (both with 20+ second-half calls): volume ahead in {wins}, behind in "
+          f"{losses}, level in {len(ok) - wins - losses}; sign test p = {sign_p:.3g}. Pooled second half: volume version "
+          f"right {pct(pool_v)} of {int(ok.n_hold.sum())} calls, twins {pct(pool_t)} of {int(ok.twin_n_hold.sum())}; "
+          f"median difference {100 * med:+.1f} points. The pairs share the same minutes across lookbacks and horizons, so "
+          "they are not independent and the sign test overstates the evidence.",
+          "- The pre-registration lists 10 conditions but counted 9 (450 setups); all 10 listed were run (500 setups).", ""]
+    if not real.empty:
+        L += ["| Index | Setup | Horizon | First half | Second half | Chance level | Holm | Average move per call |",
+              "|---|---|---|---|---|---|---|---|"]
+        for _, r in real.iterrows():
+            L.append(f"| {r['index']} | {name_of(r)} | {r.horizon} | {pct(r.hit_dev)} of {r.n_dev} | {pct(r.hit_hold)} of "
+                     f"{r.n_hold} | {pct(r.null)} | {r.holm60:.3g} | {r.gain_hold:+.1f} points |")
+        L.append("")
+    L += ["## Volume-checked setups next to their twins (second half, average over lookbacks and horizons)", "",
+          "| Setup | Twin | Pairs | Volume version right | Twin right |", "|---|---|---|---|---|"]
+    for c in TWIN:
+        g = ok[ok.condition == c]
+        if len(g):
+            L.append(f"| {c} | {TWIN[c]} | {len(g)} | {pct((g.hit_hold * g.n_hold).sum() / g.n_hold.sum())} | "
+                     f"{pct((g.twin_hit_hold * g.twin_n_hold).sum() / g.twin_n_hold.sum())} |")
+    L += ["", "## The ladder", "",
+          "| Horizon | Setups | With enough first-half calls | 80%+ in the first half | Expected by luck | Held 80%+ |",
+          "|---|---|---|---|---|---|"]
+    for h in H_MIN:
+        g = t[t.h == h]
+        elig = g[g.n_dev >= N_MIN["intraday"]]
+        L.append(f"| {h} min | {len(g)} | {len(elig)} | {int(g.screen80.sum())} | {elig.luck80.sum():.1f} | {int(g.pass80.sum())} |")
+    L += ["", "## Best first-half setups at each horizon (enough calls) and what they did next", "",
+          "| Horizon | Index | Setup | First half | Second half |", "|---|---|---|---|---|"]
+    for h in H_MIN:
+        g = t[(t.h == h) & (t.n_dev >= N_MIN["intraday"])].sort_values("hit_dev", ascending=False).head(3)
+        for _, r in g.iterrows():
+            L.append(f"| {r.horizon} | {r['index']} | {name_of(r)} | {pct(r.hit_dev)} of {r.n_dev} | {pct(r.hit_hold)} of {r.n_hold} |")
+    (HERE / "RESULTS_FRESH.md").write_text("\n".join(L) + "\n")
+    print(f"fresh: setups {len(t)}, screened {int(t.screen80.sum())}, pass80 {int(t.pass80.sum())}, real60 {len(real)}, "
+          f"twins {wins}-{losses} p={sign_p:.3g}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--minutes", type=Path, required=True, help="folder with bars/ and chain_iv/ per day")
+    ap.add_argument("--fresh", action="store_true", help="the fresh vs squared addendum (HYPOTHESES_FRESH.md)")
     a = ap.parse_args(argv)
+    if a.fresh:
+        tf, used = intraday(a.minutes, sl.DAYS, "fresh")
+        write_fresh(judge(tf), used, intraday.sessions)
+        return 0
     ti, used = intraday(a.minutes, sl.DAYS)
     td = daily()
     t = judge(pd.concat([ti, td], ignore_index=True))
