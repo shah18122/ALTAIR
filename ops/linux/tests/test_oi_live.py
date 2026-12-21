@@ -200,6 +200,35 @@ class Views(unittest.TestCase):
         self.assertEqual(len(v["strikes"]), 4)
         self.assertIsNotNone(v["intraday"]["options_day"])
 
+    def test_tick_fields_move_mtm_like_a_reprice(self):
+        """The tab moves each group's MTM and "now" between passes with d = {symbol: [MTM per rupee,
+        weight in now]}: a re-marked view must agree with old + d x price change, for every group."""
+        d = self.straddle_tape().day()
+        v0 = d.view("NIFTY")
+        self.assertEqual(v0["spot_fyers"], "NSE:NIFTY50-INDEX")
+        self.assertEqual(v0["strikes"][1]["sym_ce"], opt(25600, "CE"))
+        self.assertEqual(v0["strikes"][1]["sym_pe"], opt(25600, "PE"))
+        self.assertEqual(v0["future"]["fyers"], "NSE:NIFTY26DECFUT")
+        self.assertAlmostEqual(v0["px"][opt(25600, "CE")], 85.0)
+        self.assertIn("NSE:NIFTY26DECFUT", v0["px"])
+        bump = {}
+        for i, (sym, c) in enumerate(sorted(d.c.items())):
+            bump[sym] = 0.5 + 0.25 * i
+            c.last += bump[sym]
+        v1 = d.view("NIFTY")
+        seen = 0
+        for g0, g1 in zip(v0["groups"], v1["groups"]):
+            self.assertEqual(g0["name"], g1["name"])
+            if not g0["units"]:
+                self.assertEqual(g0["d"], {})
+                continue
+            seen += 1
+            dm = sum(k * bump[s] for s, (k, _) in g0["d"].items())
+            dn = sum(w * bump[s] for s, (_, w) in g0["d"].items())
+            self.assertAlmostEqual(g1["mtm"], g0["mtm"] + dm, places=6, msg=g0["name"])
+            self.assertAlmostEqual(g1["now"], g0["now"] + dn, places=6, msg=g0["name"])
+        self.assertGreaterEqual(seen, 4)   # writers, futures longs, straddle sellers...
+
     def test_forecast_rule(self):
         d = self.straddle_tape().day()
         f = live.forecast(d, "NIFTY", pd.Timestamp("2026-12-21 09:45"))
@@ -256,6 +285,7 @@ class Runner(unittest.TestCase):
                 self.assertFalse((tp / "out" / "f.csv").exists())
                 saved = json.loads((tp / "out" / "replay" / f"{DAY}.json").read_text())
                 self.assertEqual(saved["indices"][0]["symbol"], "NIFTY")
+                self.assertIsNone(saved["as_of"])     # a replay has no live feed to follow
                 self.assertEqual(out["indices"][0]["forecast"]["live"]["today"]["n"], 0)
                 json.dumps(out)      # plain JSON: no numpy values left
 

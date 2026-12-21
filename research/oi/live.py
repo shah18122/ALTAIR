@@ -430,6 +430,8 @@ class LiveDay:
         out["intraday"] = self._intraday(opts, futs, end)
         out["flows"] = self._flows(opts, futs, end, out["atm"], step)
         out["strikes"] = self._strikes(opts, end)
+        out["spot_fyers"] = INDEX_OF.get(underlying, underlying)
+        out["px"] = {c.sym: c.last for c in opts + futs[:1] if np.isfinite(c.last)}
         out.update(self._chain_stats(opts))
         trapped = [g for g in out["groups"] if g["units"] > 0 and g["mtm"] < 0]
         out["trapped_rs"] = float(-sum(g["mtm"] for g in trapped if g["kind"] in ("writers", "buyers", "futures", "carried")))
@@ -473,13 +475,16 @@ class LiveDay:
             legs = [(c, bk) for c, bk in legs if bk.units > 0 and np.isfinite(c.last)]
             units = sum(bk.units for _, bk in legs)
             if units <= 0:
-                return {"name": name, "kind": kind, "units": 0.0, "entry": None, "now": None, "mtm": 0.0, "where": [], **closed}
+                return {"name": name, "kind": kind, "units": 0.0, "entry": None, "now": None, "mtm": 0.0, "where": [], "d": {},
+                        **closed}
             entry = sum(bk.units * bk.avg for _, bk in legs) / units
             nowp = sum(bk.units * c.last for c, bk in legs) / units
             mtm = sum(sign * bk.units * (c.last - bk.avg) for c, bk in legs)
             where = [{"strike": c.strike, "units": bk.units, "entry": bk.avg, "now": c.last, "mtm": sign * bk.units * (c.last - bk.avg)}
                      for c, bk in sorted(legs, key=lambda x: -x[1].units)[:3] if c.kind != "future"]
-            return {"name": name, "kind": kind, "units": units, "entry": entry, "now": nowp, "mtm": mtm, "where": where, **closed}
+            d = {c.sym: [sign * bk.units, bk.units / units] for c, bk in legs}
+            return {"name": name, "kind": kind, "units": units, "entry": entry, "now": nowp, "mtm": mtm, "where": where, "d": d,
+                    **closed}
         calls = [c for c in opts if c.kind == "call"]
         puts = [c for c in opts if c.kind == "put"]
         out = [grp("Call writers today", [(c, c.w) for c in calls], -1, "writers"),
@@ -580,6 +585,7 @@ class LiveDay:
         def mtm(name: str, bk: dict, sign: int, strangle: bool) -> dict:
             units = entry = nowv = val = 0.0
             where = []
+            d: dict = {}
             for key, x in bk.items():
                 ce, pe = (by.get((key[1], "call")), by.get((key[0], "put"))) if strangle else (by.get((key, "call")), by.get((key, "put")))
                 if x.units <= 0 or ce is None or pe is None or not (np.isfinite(ce.last) and np.isfinite(pe.last)):
@@ -589,11 +595,16 @@ class LiveDay:
                 entry += x.units * x.avg
                 nowv += x.units * prem
                 val += sign * x.units * (prem - x.avg)
+                for leg in (ce, pe):
+                    d.setdefault(leg.sym, [0.0, 0.0])
+                    d[leg.sym][0] += sign * x.units
+                    d[leg.sym][1] += x.units
                 where.append({"strike": f"{key[0]:.0f}/{key[1]:.0f}" if strangle else key, "units": x.units, "entry": x.avg,
                               "now": prem, "mtm": sign * x.units * (prem - x.avg)})
             where.sort(key=lambda w: -w["units"])
+            d = {k: [v[0], v[1] / units] for k, v in d.items()} if units else {}
             return {"name": name, "kind": "pairs", "units": units, "entry": entry / units if units else None,
-                    "now": nowv / units if units else None, "mtm": val, "where": where[:4]}
+                    "now": nowv / units if units else None, "mtm": val, "where": where[:4], "d": d}
         return [mtm("Straddle sellers", books["ss"], -1, False), mtm("Straddle buyers", books["sb"], 1, False),
                 mtm("Strangle sellers", books["gs"], -1, True), mtm("Strangle buyers", books["gb"], 1, True)]
 
@@ -636,13 +647,19 @@ class LiveDay:
         for key, name in names.items():
             units = sum(r["units"] for r in recs[key])
             val = 0.0
+            d: dict = {}
             if f is not None:
                 for r in recs[key]:
                     val += r["fsign"] * r["units"] * (f.last - r["fut_entry"])
                     val += sum(sg * n * (c.last - px) for c, n, px, sg in r["legs"] if np.isfinite(c.last))
+                    d.setdefault(f.sym, [0.0, 1.0])[0] += r["fsign"] * r["units"]
+                    for c, n, px, sg in r["legs"]:
+                        if np.isfinite(c.last):
+                            d.setdefault(c.sym, [0.0, 0.0])[0] += sg * n
             groups.append({"name": name, "kind": "hedgers", "units": units,
                            "entry": sum(r["units"] * r["fut_entry"] for r in recs[key]) / units if units else None,
-                           "now": f.last if units and f is not None else None, "mtm": val if units else 0.0, "where": []})
+                           "now": f.last if units and f is not None else None, "mtm": val if units else 0.0, "where": [],
+                           "d": d if units else {}})
             summary[key] = units
         summary["share_of_new_futures"] = sum(summary[k] for k in names) / gross["fut"] if gross["fut"] > 0 else None
         return {"summary": summary, "groups": groups}
@@ -696,7 +713,7 @@ class LiveDay:
             avg = c.all_avg()
             i0 = self._i(c.s, t15)
             has = len(c.s.get("t", [])) > i0
-            r.update({f"fresh_{s}": c.fresh, f"squared_{s}": c.squared,
+            r.update({f"sym_{s}": c.sym, f"fresh_{s}": c.fresh, f"squared_{s}": c.squared,
                       f"fresh15_{s}": float(np.nansum(c.s["fresh"][i0:])) if has else 0.0,
                       f"squared15_{s}": float(np.nansum(c.s["squared"][i0:])) if has else 0.0})
             r.update({f"oi_{s}": c.oi, f"doi_{s}": doi, f"doi15_{s}": d15, f"price_{s}": c.last, f"prev_{s}": c.prev_close,

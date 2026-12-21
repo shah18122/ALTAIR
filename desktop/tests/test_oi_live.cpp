@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 
 #include <cstdio>
+#include <map>
 
 namespace {
 int failures = 0;
@@ -98,6 +99,107 @@ int main(int argc, char** argv) {
     p.set_index(QStringLiteral("BANKNIFTY"));
     check(p.groups()->rowCount() == 0 && p.strikes()->rowCount() == 0 && p.summary().contains(QStringLiteral("no call")),
           "switch index: empty groups, no call");
+    {
+        // Tick by tick between passes: the feed moves prices, OI, fresh/squared, the spot and each
+        // group's now and MTM, from the feed as it stood when the monitor read the tape.
+        using altair::ui::LivePrice;
+        QTemporaryDir tick_dir;
+        QDir(tick_dir.path()).mkpath(QStringLiteral("data/live/oi_monitor"));
+        QFile u(tick_dir.path() + QStringLiteral("/data/live/universe.csv"));
+        check(u.open(QIODevice::WriteOnly), "write universe");
+        u.write("token,fyers,symbol,underlying,kind,expiry,strike,lot,tick,group,depth\n"
+                "101,NSE:NIFTY26D2225600CE,NIFTY26D2225600CE,NIFTY,call,2026-12-22,25600,65,0.05,NIFTY,0\n"
+                "102,NSE:NIFTY26D2225600PE,NIFTY26D2225600PE,NIFTY,put,2026-12-22,25600,65,0.05,NIFTY,0\n"
+                "201,NSE:NIFTY26DECFUT,NIFTY26DECFUT,NIFTY,future,2026-12-29,0,65,0.1,NIFTY,1\n"
+                "301,NSE:NIFTY50-INDEX,NIFTY 50,NIFTY,index,,0,1,0.05,Indices,0\n");
+        u.close();
+        std::map<quint32, LivePrice> feed;
+        const auto set = [&](quint32 t, double last, qint64 vol, qint64 oi, bool has_oi = true) {
+            LivePrice& lp = feed[t];
+            lp.last_paise = static_cast<std::int64_t>(last * 100 + 0.5);
+            lp.volume = vol;
+            lp.oi = oi;
+            lp.has_volume = vol >= 0;
+            lp.has_oi = has_oi;
+            lp.exchange_ts_ns = 0;
+        };
+        // 2026-12-21 14:52:00 IST
+        const qint64 as_of = QDateTime(QDate(2026, 12, 21), QTime(14, 52, 0), QTimeZone(19800)).toMSecsSinceEpoch();
+        qint64 now = as_of - 5000;
+        OiLivePanel t(tick_dir.path());
+        t.set_clock([&now] { return now; });
+        t.set_price_source([&feed](quint32 tok) -> const LivePrice* {
+            const auto it = feed.find(tok);
+            return it == feed.end() ? nullptr : &it->second;
+        });
+        set(101, 100.0, 1000, 5000);
+        set(102, 80.0, 2000, 6000);
+        set(301, 25550.0, -1, 0, false);
+        for (quint32 k : {101u, 102u, 301u}) t.tick(k);       // kept: the base for the pass at 14:52:00
+        check(t.stamp().contains(QStringLiteral("not running")), "ticks before any pass: nothing shown");
+        QFile g(tick_dir.path() + QStringLiteral("/data/live/oi_monitor/live.json"));
+        check(g.open(QIODevice::WriteOnly), "write pass");
+        g.write(R"({"day":"2026-12-21","made":"2026-12-21T14:52:03+05:30","as_of":"2026-12-21T14:52:00",
+ "indices":[{"symbol":"NIFTY","time":"14:53","spot":25550.0,"spot_open":25500.0,"atm":25600,"spot_fyers":"NSE:NIFTY50-INDEX",
+   "future":{"fyers":"NSE:NIFTY26DECFUT","oi":9000,"doi":100,"build":"long build-up","build_15m":"long build-up"},
+   "px":{"NSE:NIFTY26D2225600CE":100.0,"NSE:NIFTY26D2225600PE":80.0,"NSE:NIFTY26DECFUT":25600.0},
+   "flows":{"calls":{"fresh":5000,"squared":5000,"fresh_15m":600,"squared_15m":400},
+            "puts":{"fresh":4000,"squared":4000,"fresh_15m":500,"squared_15m":500},
+            "futures":{"fresh":700,"squared":300,"fresh_15m":60,"squared_15m":40}},
+   "forecast":{},
+   "groups":[{"name":"Call writers today","units":100000,"entry":110,"now":100,"mtm":2000000,"closed":0,"realized":0,"where":[],
+              "d":{"NSE:NIFTY26D2225600CE":[-100000,1.0]}},
+             {"name":"Futures longs today","units":50000,"entry":25500,"now":25600,"mtm":5000000,"closed":0,"realized":0,"where":[],
+              "d":{"NSE:NIFTY26DECFUT":[50000,1.0]}}],
+   "strikes":[{"strike":25600,"sym_ce":"NSE:NIFTY26D2225600CE","sym_pe":"NSE:NIFTY26D2225600PE",
+               "oi_ce":5000,"doi_ce":400,"price_ce":100,"avg_ce":101,"fresh15_ce":1200,"squared15_ce":1000,
+               "oi_pe":6000,"doi_pe":-200,"price_pe":80,"avg_pe":90,"fresh15_pe":300,"squared15_pe":500}]}]})");
+        g.close();
+        now = as_of + 3000;
+        t.refresh();
+        check(t.strikes()->item(0, 4)->text() == QStringLiteral("5,000"), "pass: OI from the file");
+        // Ticks after the pass.
+        now = as_of + 4000;
+        set(101, 102.0, 1100, 5040);          // +100 traded, OI +40: 70 opened, 30 closed
+        set(102, 79.0, 2050, 5990);           // +50 traded, OI -10: 20 opened, 30 closed
+        set(201, 25610.0, 310, 9006);         // the future's first tick: counted from here
+        set(301, 25560.0, -1, 0, false);
+        feed[101].exchange_ts_ns = (as_of + 3900) * 1'000'000;
+        for (quint32 k : {101u, 102u, 201u, 301u}) t.tick(k);
+        t.flush_ticks();
+        check(t.strikes()->item(0, 4)->text() == QStringLiteral("5,040"), "tick: OI from the feed");
+        check(t.strikes()->item(0, 3)->text() == QStringLiteral("+440"), "tick: OI change since the close moves");
+        check(t.strikes()->item(0, 2)->text() == QStringLiteral("1,270/1,030"), "tick: fresh/squared adds what the ticks opened and closed");
+        check(t.strikes()->item(0, 12)->text() == QStringLiteral("320/530"), "tick: put side fresh/squared");
+        check(t.strikes()->item(0, 6)->text() == QStringLiteral("102.0") && t.strikes()->item(0, 8)->text() == QStringLiteral("79.0"),
+              "tick: prices");
+        check(t.strikes()->item(0, 5)->foreground().color() == QColor(0xE0, 0x6C, 0x6C), "tick: call writers' average now under water");
+        check(t.groups()->item(0, 4)->text() == QStringLiteral("+18.0 L") && t.groups()->item(0, 3)->text() == QStringLiteral("102.0"),
+              "tick: writers' MTM and now follow the price");
+        check(t.groups()->item(1, 4)->text() == QStringLiteral("+55.0 L"), "tick: futures longs' MTM follows the future");
+        const QString ts = t.summary();
+        check(ts.contains(QStringLiteral("Spot <b>25,560.0</b>")), "tick: spot");
+        check(ts.contains(QStringLiteral("Fresh/squared 15m: calls 61/39 · puts 50/50 · futures 60/40 (today 50/50 · 50/50 · 70/30)")),
+              "tick: fresh/squared line");
+        check(t.stamp() == QStringLiteral("2026-12-21 · live 14:52:03 · groups 14:52:00"), "tick: stamp shows the newest tick");
+        check(t.ticking(), "ticking");
+        now = as_of + 5000;
+        set(201, 25600.0, 330, 9016);         // +20 traded, OI +10 since its first tick: 15 opened, 5 closed
+        t.tick(201);
+        t.flush_ticks();
+        check(t.summary().contains(QStringLiteral("futures 63/37")), "tick: a contract with no tick before the pass counts from its first");
+        check(t.groups()->item(1, 4)->text() == QStringLiteral("+50.0 L"), "tick: back to the pass price, back to its MTM");
+        feed[101].simulated = true;
+        set(101, 150.0, 1100, 5040);
+        feed[101].simulated = true;
+        t.tick(101);
+        t.flush_ticks();
+        check(t.strikes()->item(0, 6)->text() == QStringLiteral("102.0"), "a simulated price is never shown as live");
+        // No tick for a while (the feed stopped): the stamp says how old the file is again.
+        now = as_of + 70000;
+        t.refresh();
+        check(!t.ticking() && t.stamp().startsWith(QStringLiteral("2026-12-21 · updated")), "no ticks: the file's age again");
+    }
     std::printf("%s\n", failures == 0 ? "all oi live checks passed" : "oi live checks did not pass");
     return failures == 0 ? 0 : 1;
 }

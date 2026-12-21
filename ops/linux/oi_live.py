@@ -2,7 +2,8 @@
 """ops/linux/oi_live.py -- the OI monitor, live: every minute in market hours, marked to market.
 
 Each minute: `altair_store decode` of today's recorder tape into a scratch folder (it only reads
-the tape; nice 19, idle I/O, about a second), then research/oi/live.py on the 1-minute bars and
+the tape; nice 19, idle I/O; a second early in the day, about a minute for the ~2 GB tape of the
+last hour, when the passes run back to back), then research/oi/live.py on the 1-minute bars and
 chain IV, with yesterday's book from the NSE end-of-day cache (ops/linux/oi_monitor.py) for the
 entry price of the OI open before today. Who is writing, buying, rolling straddles, hedging,
 trading intraday or trapped, each group's Rs mark to market, and the pre-registered direction
@@ -18,6 +19,11 @@ WRITES
     data/research/oi/live/forecasts.csv         each forecast when first made, scored 30 min later
     data/research/oi/live/<yyyy>/<day>.json     the day's last view (pushed to altair-data)
     data/research/oi/live/replay/<day>.json     a replay's view (--bars): live files untouched
+
+Between passes the tab moves every number that follows the price feed by itself, tick by tick
+(desktop/oi_live_panel.hpp): live.json names each contract's feed symbol ("sym_ce", "sym_pe",
+future "fyers", "spot_fyers"), the prices it was marked at ("px"), each group's MTM per rupee of
+each leg ("d": {symbol: [mtm per rupee, weight in "now"]}) and "as_of", when the tape was read.
 
 No orders, no FYERS calls, no connection to the price service: it reads files only.
 """
@@ -71,7 +77,9 @@ def decode(day: dt.date, root: Path) -> tuple[Path, Path] | None:
         cmd = ["ionice", "-c3"] + cmd
     if shutil.which("nice"):
         cmd = ["nice", "-n", "19"] + cmd
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=55)
+    # The whole day's tape each pass: ~2 GB by the close, about a minute at nice 19. 55 s timed
+    # out every pass after ~14:10 on 2026-12-21; four minutes leaves room to the close.
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=240)
     out = root / "data" / "store" / "ticks" / day.isoformat()
     if r.returncode != 0 or not (out / "bars_1m.csv").is_file():
         log("oi_live", "WARN", f"decode {day} exit {r.returncode}: {(r.stdout + r.stderr)[-300:]}")
@@ -172,7 +180,9 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
     """One minute's view. A replay (bars given) writes data/research/oi/live/replay/<day>.json and
     leaves live.json and the live forecast log alone."""
     replay = bars is not None
+    as_of = None
     if bars is None:
+        as_of = ist_now()    # the tape holds every tick to here: the tab's base for its own ticks
         got = decode(day, scratch())
         if got is None:
             return None
@@ -199,7 +209,9 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
     for v in views:
         v["forecast"]["tested"] = tst.get(v["symbol"])
         v["forecast"]["live"] = record(logged, v["symbol"], day.isoformat())
-    out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(), "source": "tape",
+    out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(),
+                 "as_of": as_of.replace(tzinfo=None).isoformat(timespec="seconds") if as_of is not None else None,
+                 "source": "tape",
                  "nse_book": book is not None, "status": "Inferred from tick OI, volume and IV; information only.",
                  "indices": views})
     if go and replay:
@@ -265,7 +277,8 @@ def main(argv=None) -> int:
                     last_log = time.time()
             except Exception as e:    # noqa: BLE001  (one bad minute must not stop the day)
                 log("oi_live", "WARN", f"pass failed: {type(e).__name__}: {e}")
-        nxt = (ist_now() + dt.timedelta(minutes=1)).replace(second=5, microsecond=0)
+        # The next minute's pass; at once when this one ran past it (a long tape late in the day).
+        nxt = (now + dt.timedelta(minutes=1)).replace(second=5, microsecond=0)
         if ist_now().time() < START:
             nxt = dt.datetime.combine(day, START, tzinfo=IST)
         time.sleep(max(1.0, (nxt - ist_now()).total_seconds()))

@@ -4,15 +4,29 @@
 // straddles, hedging, trading intraday or trapped, each group's Rs mark to market and what it
 // closed and booked today, fresh vs squared units (volume and OI change), the strikes, and the
 // pre-registered 30-minute NIFTY/BANKNIFTY direction call with its tested and live hit
-// rates (research/oi/HYPOTHESES_LIVE.md). Every group is inferred: OI is anonymous. Reads a file;
-// places nothing.
+// rates (research/oi/HYPOTHESES_LIVE.md). Every group is inferred: OI is anonymous.
+//
+// TICK BY TICK BETWEEN PASSES. With the Terminal's price stream (set_stream) every tick moves
+// what follows the feed: each strike's price, OI, OI change and fresh/squared units, the
+// fresh/squared line, the spot and each group's "now" and MTM. The base is the feed as it stood
+// when the monitor read the tape (live.json "as_of", from the ticks this tab kept), so a new
+// pass lands where the ticks already were. Who holds what (units, entry, closed) moves only with
+// the passes. Reads a file and the stream; places nothing.
 #pragma once
 
 #include "oi_positioning_panel.hpp"
 
 #include <QDateTime>
+#include <QHash>
+#include <QSet>
+#include <QTimeZone>
 
 #include <algorithm>
+#include <deque>
+#include <functional>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
 
 namespace altair::ui {
 
@@ -48,6 +62,25 @@ inline QString fs_share(const QJsonValue& fresh, const QJsonValue& squared) {
     const int a = static_cast<int>(std::lround(100 * f / (f + q)));
     return QString::number(a) + QLatin1Char('/') + QString::number(100 - a);
 }
+/// Units opened and units closed by a change of volume and OI (research/oi/live.py fresh_squared):
+/// an OI move bigger than the volume (a late OI update) is all fresh or all squared.
+inline std::pair<double, double> fresh_squared(double volume, double doi) {
+    const double v = std::max(std::isfinite(volume) ? volume : 0.0, std::isfinite(doi) ? std::abs(doi) : 0.0);
+    const double d = std::isfinite(doi) ? doi : 0.0;
+    return {(v + d) / 2, (v - d) / 2};
+}
+/// "2026-12-21T14:52:05" (IST, as ops/linux/oi_live.py writes it) -> ms since the epoch; 0 if none.
+inline qint64 ist_ms(const QString& s) {
+    if (s.size() < 19) return 0;
+    QDateTime t = QDateTime::fromString(s.left(19), Qt::ISODate);
+    if (!t.isValid()) return 0;
+    t.setTimeZone(QTimeZone(19800));
+    return t.toMSecsSinceEpoch();
+}
+/// ms since the epoch -> "14:52:05" IST.
+inline QString ist_clock(qint64 ms) {
+    return QDateTime::fromMSecsSinceEpoch(ms, QTimeZone(19800)).toString(QStringLiteral("HH:mm:ss"));
+}
 inline QString pct(const QJsonValue& v) {
     return v.isDouble() ? QString::number(100 * v.toDouble(), 'f', 0) + QStringLiteral("%") : QStringLiteral("—");
 }
@@ -72,6 +105,8 @@ public:
         bar->addWidget(index_);
         bar->addStretch();
         stamp_label_ = new QLabel(this);
+        stamp_label_->setToolTip(QStringLiteral("live: the newest tick applied · groups: when the monitor last read the tape "
+                                                "(who holds what moves with its passes)"));
         bar->addWidget(stamp_label_);
         v->addLayout(bar);
         summary_ = new QLabel(this);
@@ -85,7 +120,8 @@ public:
                                   split);
         groups_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         groups_->setToolTip(QStringLiteral("Writers/buyers: new OI while IV fell / rose. Closed: units the group closed today "
-                                           "(OI that fell), Realized: what that booked. Groups overlap. Red = under water."));
+                                           "(OI that fell), Realized: what that booked. Groups overlap. Red = under water. "
+                                           "Now and MTM move every tick."));
         split->addWidget(groups_);
         strikes_ = make_live_table(15, {QStringLiteral("CE 15m"), QStringLiteral("CE today"), QStringLiteral("CE fresh/sq"),
                                         QStringLiteral("CE ΔOI"), QStringLiteral("CE OI"), QStringLiteral("CE avg"),
@@ -94,9 +130,9 @@ public:
                                         QStringLiteral("PE fresh/sq"), QStringLiteral("PE today"), QStringLiteral("PE 15m")},
                                    split);
         strikes_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        strikes_->setToolTip(QStringLiteral("fresh/sq = units opened / closed in the last 15 min (fresh - squared = OI change, "
-                                            "fresh + squared = volume); avg = average entry of all open OI (writers' price); "
-                                            "red = writers under water"));
+        strikes_->setToolTip(QStringLiteral("fresh/sq = units opened / closed in the 15 min to the monitor's last pass, plus every "
+                                            "tick since (fresh - squared = OI change, fresh + squared = volume); avg = average "
+                                            "entry of all open OI (writers' price); red = writers under water"));
         split->addWidget(strikes_);
         split->setStretchFactor(0, 45);
         split->setStretchFactor(1, 55);
@@ -105,11 +141,46 @@ public:
         status_->setWordWrap(true);
         v->addWidget(status_);
         QObject::connect(index_, &QComboBox::currentIndexChanged, this, [this] { show_index(); });
-        timer_.setInterval(10000);
+        timer_.setInterval(2000);
         QObject::connect(&timer_, &QTimer::timeout, this, [this] { if (isVisible()) refresh(); });
         timer_.start();
         refresh();
     }
+
+    /// The live feed (the Terminal's price stream): every tick moves the numbers that follow the
+    /// price between the monitor's passes. Without it the tab shows the file alone.
+    void set_stream(const PriceClient* client) {
+        if (client == nullptr) return;
+        set_price_source([client](quint32 t) { return client->price(t); });
+        QObject::connect(client, &PriceClient::priceUpdated, this, [this](unsigned t) { tick(t); });
+    }
+    /// Tests: the feed's latest state by token, and the clock (ms since the epoch).
+    void set_price_source(std::function<const LivePrice*(quint32)> f) {
+        price_of_ = std::move(f);
+        show_index();
+    }
+    void set_clock(std::function<qint64()> f) { clock_ = std::move(f); }
+
+    /// One feed update: kept as the base for the next pass, on screen within 200 ms.
+    void tick(quint32 token) {
+        const LivePrice* p = live_price(token);
+        if (p == nullptr) return;
+        const qint64 now = clock();
+        const qint64 vol = p->has_volume ? p->volume : -1, oi = p->has_oi ? p->oi : -1;
+        auto& h = hist_[token];
+        if (h.empty() || h.back().vol != vol || h.back().oi != oi) h.push_back({now, vol, oi});
+        // Ten minutes is far behind the slowest pass; the newest older sample stays as a base.
+        while (h.size() > 1 && h[1].ms < now - 10 * 60 * 1000) h.pop_front();
+        if (!watched_.contains(token)) return;
+        last_tick_ms_ = now;
+        if (paint_pending_) return;
+        paint_pending_ = true;
+        QTimer::singleShot(200, this, [this] { paint_ticks(false); });
+    }
+    /// Tests: paint the ticks now, shown or not.
+    void flush_ticks() { paint_ticks(true); }
+    /// True while ticks are moving the tab (one in the last 30 s).
+    [[nodiscard]] bool ticking() const { return last_paint_ms_ > 0 && clock() - last_paint_ms_ < 30000; }
 
     void refresh() {
         const QString path = root_ + QLatin1Char('/') + QLatin1String(kOiLiveJson);
@@ -124,7 +195,7 @@ public:
         }
         if (doc_.isEmpty()) {
             stamp_label_->setText(QStringLiteral("not running yet (ops/linux/oi_live.py)"));
-        } else {
+        } else if (!ticking()) {
             const qint64 age = fi.lastModified().secsTo(QDateTime::currentDateTime());
             stamp_label_->setText(doc_.value(QStringLiteral("day")).toString() + QStringLiteral(" · updated ")
                                   + (age < 120 ? QString::number(std::max<qint64>(age, 0)) + QStringLiteral(" s ago")
@@ -138,22 +209,40 @@ public:
     [[nodiscard]] QString stamp() const { return stamp_label_->text(); }
     void set_index(const QString& name) { index_->setCurrentText(name); }
 
+protected:
+    void showEvent(QShowEvent* e) override {
+        QWidget::showEvent(e);
+        paint_ticks(false);
+    }
+
 private:
-    void show_index() {
+    struct TickSample { qint64 ms = 0, vol = -1, oi = -1; };
+    /// One contract on screen: what the file said at the pass, and the feed at the pass.
+    struct TickLeg {
+        quint32 token = 0;
+        int row = -1;              ///< strikes row; -1 = the future
+        bool call = true;
+        double oi = NAN, doi = NAN, fresh15 = 0, squared15 = 0, avg = NAN;
+        qint64 base_vol = -1, base_oi = -1;
+        double dfresh = 0, dsquared = 0;
+    };
+    struct TickGroup {
+        int row = 0;
+        QString name;
+        double mtm = 0, now = NAN;
+        std::vector<std::tuple<quint32, double, double>> d;   ///< token, MTM per rupee, weight in now
+    };
+
+    [[nodiscard]] qint64 clock() const { return clock_ ? clock_() : QDateTime::currentMSecsSinceEpoch(); }
+    /// The feed's state for a token: never a simulated or replayed one.
+    [[nodiscard]] const LivePrice* live_price(quint32 token) const {
+        const LivePrice* p = price_of_ ? price_of_(token) : nullptr;
+        return p != nullptr && !p->simulated && !p->replay ? p : nullptr;
+    }
+
+    [[nodiscard]] QString summary_text(const QJsonObject& s) const {
         using namespace oi_detail;
         using namespace oi_live_detail;
-        QJsonObject s;
-        for (const auto& x : doc_.value(QStringLiteral("indices")).toArray())
-            if (x.toObject().value(QStringLiteral("symbol")).toString() == index_->currentText()) s = x.toObject();
-        status_->setText(doc_.isEmpty() ? QString()
-                                        : QStringLiteral("Groups are inferred from tick OI, volume and IV (OI is anonymous) and overlap. "
-                                                         "Information only."));
-        if (s.isEmpty()) {
-            summary_->setText(QStringLiteral("—"));
-            groups_->setRowCount(0);
-            strikes_->setRowCount(0);
-            return;
-        }
         // Line 1: market and levels.
         const QJsonObject fut = s.value(QStringLiteral("future")).toObject();
         const double spot = s.value(QStringLiteral("spot")).toDouble(NAN);
@@ -219,7 +308,29 @@ private:
         }
         const QString rd = s.value(QStringLiteral("reading")).toString();
         if (!rd.isEmpty()) t += QStringLiteral("<br><i>%1</i>").arg(rd.toHtmlEscaped());
-        summary_->setText(t);
+        return t;
+    }
+
+    void show_index() {
+        using namespace oi_detail;
+        using namespace oi_live_detail;
+        QJsonObject s;
+        for (const auto& x : doc_.value(QStringLiteral("indices")).toArray())
+            if (x.toObject().value(QStringLiteral("symbol")).toString() == index_->currentText()) s = x.toObject();
+        cur_ = s;
+        legs_.clear();
+        tgroups_.clear();
+        watched_.clear();
+        status_->setText(doc_.isEmpty() ? QString()
+                                        : QStringLiteral("Groups are inferred from tick OI, volume and IV (OI is anonymous) and overlap. "
+                                                         "Information only."));
+        if (s.isEmpty()) {
+            summary_->setText(QStringLiteral("—"));
+            groups_->setRowCount(0);
+            strikes_->setRowCount(0);
+            return;
+        }
+        summary_->setText(summary_text(s));
         // Groups with something open.
         const QJsonArray gs = s.value(QStringLiteral("groups")).toArray();
         QList<QJsonObject> rows;
@@ -275,6 +386,155 @@ private:
                                          + num(r.value(QStringLiteral("strike"))));
             side("pe", 14, 13, 12, 11, 10, 9, 8);
         }
+        arm_ticks(s, rows, ks);
+        paint_ticks(false);
+    }
+
+    /// The contracts on screen, by feed token (data/live/universe.csv), with the feed as it stood
+    /// when the monitor read the tape: the ticks this tab kept, else the first tick from now.
+    void arm_ticks(const QJsonObject& s, const QList<QJsonObject>& rows, const QJsonArray& ks) {
+        using namespace oi_live_detail;
+        if (!price_of_) return;
+        const qint64 as_of = ist_ms(doc_.value(QStringLiteral("as_of")).toString());
+        if (as_of == 0) return;   // a replay, or a monitor from before the ticks
+        const QString upath = root_ + QStringLiteral("/data/live/universe.csv");
+        const QFileInfo ui(upath);
+        const qint64 ustamp = ui.exists() ? ui.lastModified().toMSecsSinceEpoch() + ui.size() : 0;
+        if (ustamp != universe_stamp_) {
+            universe_stamp_ = ustamp;
+            token_of_.clear();
+            for (const auto& r : load_live_universe(upath)) token_of_.insert(r.fyers, r.token);
+        }
+        const auto base = [&](TickLeg& L) {
+            const auto it = hist_.find(L.token);
+            if (it == hist_.end()) return;
+            for (auto j = it->second.rbegin(); j != it->second.rend(); ++j)
+                if (j->ms <= as_of) { L.base_vol = j->vol; L.base_oi = j->oi; return; }
+        };
+        const auto leg = [&](const QString& sym, int row, bool call, const QJsonObject& r, const QString& k) {
+            const quint32 t = token_of_.value(sym, 0u);
+            if (t == 0) return;
+            TickLeg L;
+            L.token = t;
+            L.row = row;
+            L.call = call;
+            L.oi = r.value(QStringLiteral("oi") + k).toDouble(NAN);
+            L.doi = r.value(QStringLiteral("doi") + k).toDouble(NAN);
+            L.fresh15 = r.value(QStringLiteral("fresh15") + k).toDouble(0);
+            L.squared15 = r.value(QStringLiteral("squared15") + k).toDouble(0);
+            L.avg = r.value(QStringLiteral("avg") + k).toDouble(NAN);
+            base(L);
+            legs_.push_back(L);
+            watched_.insert(t);
+        };
+        for (int i = 0; i < ks.size(); ++i) {
+            const QJsonObject r = ks[i].toObject();
+            leg(r.value(QStringLiteral("sym_ce")).toString(), i, true, r, QStringLiteral("_ce"));
+            leg(r.value(QStringLiteral("sym_pe")).toString(), i, false, r, QStringLiteral("_pe"));
+        }
+        const QJsonObject fut = s.value(QStringLiteral("future")).toObject();
+        leg(fut.value(QStringLiteral("fyers")).toString(), -1, true, fut, QString());
+        spot_token_ = token_of_.value(s.value(QStringLiteral("spot_fyers")).toString(), 0u);
+        if (spot_token_ != 0) watched_.insert(spot_token_);
+        px_.clear();
+        const QJsonObject px = s.value(QStringLiteral("px")).toObject();
+        for (auto it = px.begin(); it != px.end(); ++it)
+            if (const quint32 t = token_of_.value(it.key(), 0u); t != 0) px_.insert(t, it.value().toDouble());
+        for (int i = 0; i < rows.size(); ++i) {
+            const QJsonObject g = rows[i];
+            TickGroup G;
+            G.row = i;
+            G.name = g.value(QStringLiteral("name")).toString();
+            G.mtm = g.value(QStringLiteral("mtm")).toDouble(0);
+            G.now = g.value(QStringLiteral("now")).toDouble(NAN);
+            const QJsonObject d = g.value(QStringLiteral("d")).toObject();
+            for (auto it = d.begin(); it != d.end(); ++it) {
+                const quint32 t = token_of_.value(it.key(), 0u);
+                const QJsonArray kw = it.value().toArray();
+                if (t == 0 || kw.size() < 2 || !px_.contains(t)) continue;
+                G.d.emplace_back(t, kw[0].toDouble(), kw[1].toDouble());
+                watched_.insert(t);
+            }
+            if (!G.d.empty()) tgroups_.push_back(std::move(G));
+        }
+    }
+
+    /// Every contract's change since the monitor's pass, on screen.
+    void paint_ticks(bool force) {
+        using namespace oi_detail;
+        using namespace oi_live_detail;
+        paint_pending_ = false;
+        if ((!force && !isVisible()) || legs_.empty() || cur_.isEmpty()) return;
+        const QColor red(0xE0, 0x6C, 0x6C), plain(0xD0, 0xD6, 0xDE);
+        double cf = 0, cq = 0, pf = 0, pq = 0, ff = 0, fq = 0;   // since the pass: calls, puts, future
+        std::int64_t newest = 0;
+        for (auto& L : legs_) {
+            const LivePrice* p = live_price(L.token);
+            if (p == nullptr) continue;
+            newest = std::max(newest, p->exchange_ts_ns);
+            const qint64 vol = p->has_volume ? p->volume : -1, oi = p->has_oi ? p->oi : -1;
+            if (L.base_vol < 0) L.base_vol = vol;   // no tick kept from before the pass: count from now
+            if (L.base_oi < 0) L.base_oi = oi;
+            const double dv = vol >= 0 && L.base_vol >= 0 ? static_cast<double>(std::max<qint64>(vol - L.base_vol, 0)) : 0.0;
+            const double doi = oi >= 0 && L.base_oi >= 0 ? static_cast<double>(oi - L.base_oi) : 0.0;
+            std::tie(L.dfresh, L.dsquared) = fresh_squared(dv, doi);
+            if (L.row < 0) { ff += L.dfresh; fq += L.dsquared; continue; }
+            (L.call ? cf : pf) += L.dfresh;
+            (L.call ? cq : pq) += L.dsquared;
+            const int c_fs = L.call ? 2 : 12, c_doi = L.call ? 3 : 11, c_oi = L.call ? 4 : 10, c_avg = L.call ? 5 : 9,
+                      c_now = L.call ? 6 : 8;
+            if (oi >= 0 && std::isfinite(L.oi)) {
+                live_set(strikes_, L.row, c_oi, units(QJsonValue(static_cast<double>(oi))));
+                const double d = L.doi + (static_cast<double>(oi) - L.oi);
+                live_set(strikes_, L.row, c_doi, signed_units(QJsonValue(d)), tone(d));
+            }
+            const double f = L.fresh15 + L.dfresh, q = L.squared15 + L.dsquared;
+            live_set(strikes_, L.row, c_fs, units(QJsonValue(f)) + QLatin1Char('/') + units(QJsonValue(q)), tone(f - q));
+            if (p->last_paise > 0) {
+                const double px = static_cast<double>(p->last_paise) / 100.0;
+                live_set(strikes_, L.row, c_now, num(QJsonValue(px), 1));
+                live_set(strikes_, L.row, c_avg, num(QJsonValue(L.avg), 1), std::isfinite(L.avg) && px > L.avg ? red : plain);
+            }
+        }
+        for (const auto& G : tgroups_) {
+            double m = G.mtm, n = G.now;
+            for (const auto& [t, k, w] : G.d) {
+                const LivePrice* p = live_price(t);
+                if (p == nullptr || p->last_paise <= 0) continue;
+                const double dp = static_cast<double>(p->last_paise) / 100.0 - px_.value(t);
+                m += k * dp;
+                n += w * dp;
+            }
+            live_set(groups_, G.row, 0, G.name, m < 0 ? red : plain);
+            if (std::isfinite(n)) live_set(groups_, G.row, 3, num(QJsonValue(n), 1));
+            live_set(groups_, G.row, 4, rupees(QJsonValue(m)), tone(m));
+        }
+        QJsonObject s = cur_;
+        if (const LivePrice* p = spot_token_ != 0 ? live_price(spot_token_) : nullptr; p != nullptr && p->last_paise > 0) {
+            s.insert(QStringLiteral("spot"), static_cast<double>(p->last_paise) / 100.0);
+            newest = std::max(newest, p->exchange_ts_ns);
+        }
+        QJsonObject fl = s.value(QStringLiteral("flows")).toObject();
+        const auto add = [&fl](const char* seg, double f, double q) {
+            QJsonObject o = fl.value(QLatin1String(seg)).toObject();
+            if (o.isEmpty()) return;
+            for (const auto& [k, x] : {std::pair{"fresh", f}, std::pair{"squared", q}, std::pair{"fresh_15m", f}, std::pair{"squared_15m", q}})
+                o.insert(QLatin1String(k), o.value(QLatin1String(k)).toDouble(0) + x);
+            fl.insert(QLatin1String(seg), o);
+        };
+        add("calls", cf, cq);
+        add("puts", pf, pq);
+        add("futures", ff, fq);
+        s.insert(QStringLiteral("flows"), fl);
+        summary_->setText(summary_text(s));
+        if (newest > 0 || last_tick_ms_ > 0) {
+            last_paint_ms_ = clock();
+            const qint64 as_of = ist_ms(doc_.value(QStringLiteral("as_of")).toString());
+            // The exchange's time of the newest tick; this machine's when the feed sends none.
+            stamp_label_->setText(doc_.value(QStringLiteral("day")).toString() + QStringLiteral(" · live ")
+                                  + ist_clock(newest > 0 ? newest / 1'000'000 : last_tick_ms_) + QStringLiteral(" · groups ")
+                                  + ist_clock(as_of));
+        }
     }
 
     QString root_;
@@ -285,8 +545,23 @@ private:
     QTableWidget* groups_ = nullptr;
     QTableWidget* strikes_ = nullptr;
     QJsonObject doc_;
+    QJsonObject cur_;           ///< the index on screen, as the file has it
     qint64 stamp_ = -1;
     QTimer timer_;
+    // Ticks between passes.
+    std::function<const LivePrice*(quint32)> price_of_;
+    std::function<qint64()> clock_;
+    std::unordered_map<quint32, std::deque<TickSample>> hist_;
+    QHash<QString, quint32> token_of_;
+    qint64 universe_stamp_ = -1;
+    std::vector<TickLeg> legs_;
+    std::vector<TickGroup> tgroups_;
+    QHash<quint32, double> px_;  ///< the price each contract was marked at in the pass
+    QSet<quint32> watched_;
+    quint32 spot_token_ = 0;
+    bool paint_pending_ = false;
+    qint64 last_paint_ms_ = 0;
+    qint64 last_tick_ms_ = 0;   ///< when a contract on screen last ticked (this machine's clock)
 };
 
 } // namespace altair::ui
