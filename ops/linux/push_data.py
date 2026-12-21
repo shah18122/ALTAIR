@@ -186,6 +186,12 @@ def main() -> int:
         plain(oi_dir / "findings.csv", "research/oi/findings.csv")
     for f in sorted(oi_dir.glob("[0-9][0-9][0-9][0-9]/*.json")):
         plain(f, f"research/oi/daily/{f.parent.name}/{f.name}")
+    # OI live (ops/linux/oi_live.py): every direction call, scored, and each day's last view.
+    lv = oi_dir / "live"
+    if (lv / "forecasts.csv").is_file():
+        plain(lv / "forecasts.csv", "research/oi/live/forecasts.csv")
+    for f in sorted(lv.glob("[0-9][0-9][0-9][0-9]/*.json")):
+        plain(f, f"research/oi/live/daily/{f.parent.name}/{f.name}")
     lg = ROOT / "data" / "logs" / f"altair-{day}.log"
     if lg.is_file():
         plain(lg, f"logs/altair-{day}.log")

@@ -18,6 +18,9 @@ market may move.
 | `option_paths.py` -> `results/paths_daily.csv.gz` | Option prices for 1-5 sessions and to expiry (NIFTY weekly, BANKNIFTY monthly), strikes at the close of t and at the open of t+1 |
 | `timeframes.py` | The option-selling trade by holding period, shared by the study and the Simulator's `oi_options` |
 | `HYPOTHESES_TIMEFRAMES.md`, `study_timeframes.py` -> `RESULTS_TIMEFRAMES.md`, `results/timeframes_trials.csv` | Option selling across holding periods, with and without OI: gross, net, every trade |
+| `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
+| `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab |
+| `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
 
 ## What the monitor shows
 
@@ -127,4 +130,30 @@ research/oi/study/timeframes_trades.csv.gz.
 
     research/oi/option_paths.py          # NSE cache + FYERS index daily -> results/paths_daily.csv.gz
     research/oi/study_timeframes.py      # -> RESULTS_TIMEFRAMES.md, results/timeframes_trials.csv
+
+## Live, marked to market (2026-12-21, RESULTS_LIVE.md)
+
+`ops/linux/oi_live.py` decodes the day's tape every minute (it reads the file; the feed is not
+touched) and runs `live.py` on the 100 recorded contracts (NIFTY weekly and BANKNIFTY monthly
+strikes near ATM, the futures, the indices), with yesterday's book from the NSE files for the
+entry price of the OI open before today. Every group is inferred (OI is anonymous) and they
+overlap:
+
+| Group | How it is spotted |
+|---|---|
+| Call/put writers, buyers today | New OI in a minute the option's IV fell (writers) or rose (buyers); IV flat: its price move |
+| Writers before today | OI open at yesterday's close, at the writers' average from the NSE book |
+| Futures longs/shorts | New OI on up/down minutes; before today from the NSE book |
+| Straddle sellers/buyers | Both legs of a strike within a step of ATM gain OI in the same 15 minutes while IV falls/rises |
+| Straddle rolls | Sellers leave one strike and write another in the same 15 minutes (spot moved) |
+| Strangle sellers/buyers | The same for an OTM call and the OTM put the same steps away |
+| Hedged longs/shorts, covered calls | Futures longs/shorts added while OTM puts/calls were net bought, or calls net written (delta units) |
+| Intraday | Volume that did not change OI, today and the last 15 minutes |
+| Trapped | Any group whose mark to market is below zero |
+
+The 30-minute direction call D = sign(futures build-up + near-ATM put minus call OI change) was
+fixed before it was tested (`HYPOTHESES_LIVE.md`). On the 17 recorded sessions it was right 52%
+of the time on NIFTY and 56% on BANKNIFTY, no better than "always up" (54%, 56%): **it does not
+pass**. The tab shows it with those numbers and keeps a live record of every call
+(`data/research/oi/live/forecasts.csv`, pushed to altair-data).
 
