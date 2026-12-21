@@ -1,8 +1,9 @@
 // desktop/oi_live_panel.hpp -- Models > Vol Forecasts, "OI live" tab: the OI monitor during
 // market hours, marked to market. Reads data/live/oi_monitor/live.json (ops/linux/oi_live.py,
 // every minute 09:15-15:31 IST from the recorder's tape): who is writing, buying, rolling
-// straddles, hedging, trading intraday or trapped, each group's Rs mark to market, the strikes,
-// and the pre-registered 30-minute NIFTY/BANKNIFTY direction call with its tested and live hit
+// straddles, hedging, trading intraday or trapped, each group's Rs mark to market and what it
+// closed and booked today, fresh vs squared units (volume and OI change), the strikes, and the
+// pre-registered 30-minute NIFTY/BANKNIFTY direction call with its tested and live hit
 // rates (research/oi/HYPOTHESES_LIVE.md). Every group is inferred: OI is anonymous. Reads a file;
 // places nothing.
 #pragma once
@@ -40,6 +41,13 @@ inline QString signed_units(const QJsonValue& v) {
     const QString s = std::abs(x) >= 1e5 ? en.toString(x / 1e5, 'f', 1) + QStringLiteral(" L") : en.toString(x, 'f', 0);
     return (x > 0 ? QStringLiteral("+") : QString()) + s;
 }
+/// "49/51": fresh and squared shares of the volume (fresh - squared = OI change, fresh + squared = volume).
+inline QString fs_share(const QJsonValue& fresh, const QJsonValue& squared) {
+    const double f = fresh.toDouble(0), q = squared.toDouble(0);
+    if (!(f + q > 0)) return QStringLiteral("—");
+    const int a = static_cast<int>(std::lround(100 * f / (f + q)));
+    return QString::number(a) + QLatin1Char('/') + QString::number(100 - a);
+}
 inline QString pct(const QJsonValue& v) {
     return v.isDouble() ? QString::number(100 * v.toDouble(), 'f', 0) + QStringLiteral("%") : QStringLiteral("—");
 }
@@ -71,20 +79,24 @@ public:
         summary_->setTextFormat(Qt::RichText);
         v->addWidget(summary_);
         auto* split = new QSplitter(Qt::Vertical, this);
-        groups_ = make_live_table(6, {QStringLiteral("Who (inferred)"), QStringLiteral("Units"), QStringLiteral("Entry"),
-                                      QStringLiteral("Now"), QStringLiteral("MTM ₹"), QStringLiteral("Where")},
+        groups_ = make_live_table(8, {QStringLiteral("Who (inferred)"), QStringLiteral("Units"), QStringLiteral("Entry"),
+                                      QStringLiteral("Now"), QStringLiteral("MTM ₹"), QStringLiteral("Closed"),
+                                      QStringLiteral("Realized ₹"), QStringLiteral("Where")},
                                   split);
         groups_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        groups_->setToolTip(QStringLiteral("Writers/buyers: new OI while IV fell / rose. Groups overlap. Red = under water."));
+        groups_->setToolTip(QStringLiteral("Writers/buyers: new OI while IV fell / rose. Closed: units the group closed today "
+                                           "(OI that fell), Realized: what that booked. Groups overlap. Red = under water."));
         split->addWidget(groups_);
-        strikes_ = make_live_table(13, {QStringLiteral("CE 15m"), QStringLiteral("CE today"), QStringLiteral("CE ΔOI"),
-                                        QStringLiteral("CE OI"), QStringLiteral("CE avg"), QStringLiteral("CE now"),
-                                        QStringLiteral("Strike"), QStringLiteral("PE now"), QStringLiteral("PE avg"),
-                                        QStringLiteral("PE OI"), QStringLiteral("PE ΔOI"), QStringLiteral("PE today"),
-                                        QStringLiteral("PE 15m")},
+        strikes_ = make_live_table(15, {QStringLiteral("CE 15m"), QStringLiteral("CE today"), QStringLiteral("CE fresh/sq"),
+                                        QStringLiteral("CE ΔOI"), QStringLiteral("CE OI"), QStringLiteral("CE avg"),
+                                        QStringLiteral("CE now"), QStringLiteral("Strike"), QStringLiteral("PE now"),
+                                        QStringLiteral("PE avg"), QStringLiteral("PE OI"), QStringLiteral("PE ΔOI"),
+                                        QStringLiteral("PE fresh/sq"), QStringLiteral("PE today"), QStringLiteral("PE 15m")},
                                    split);
         strikes_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        strikes_->setToolTip(QStringLiteral("avg = average entry of all open OI (writers' price); red = writers under water"));
+        strikes_->setToolTip(QStringLiteral("fresh/sq = units opened / closed in the last 15 min (fresh - squared = OI change, "
+                                            "fresh + squared = volume); avg = average entry of all open OI (writers' price); "
+                                            "red = writers under water"));
         split->addWidget(strikes_);
         split->setStretchFactor(0, 45);
         split->setStretchFactor(1, 55);
@@ -193,6 +205,18 @@ private:
         if (s.value(QStringLiteral("trapped_rs")).toDouble() > 0)
             l3 << QStringLiteral("<span style='color:#E06C6C'>Trapped %1</span>").arg(rupees(QJsonValue(-s.value(QStringLiteral("trapped_rs")).toDouble())));
         t += QStringLiteral("<br>") + l3.join(QStringLiteral(" · "));
+        // Line 4: fresh vs squared units, the last 15 minutes and today.
+        const QJsonObject fl = s.value(QStringLiteral("flows")).toObject();
+        if (!fl.isEmpty()) {
+            const auto share = [&](const char* seg, bool m15) {
+                const QJsonObject o = fl.value(QLatin1String(seg)).toObject();
+                return m15 ? fs_share(o.value(QStringLiteral("fresh_15m")), o.value(QStringLiteral("squared_15m")))
+                           : fs_share(o.value(QStringLiteral("fresh")), o.value(QStringLiteral("squared")));
+            };
+            t += QStringLiteral("<br>Fresh/squared 15m: calls %1 · puts %2 · futures %3 (today %4 · %5 · %6)")
+                     .arg(share("calls", true), share("puts", true), share("futures", true), share("calls", false),
+                          share("puts", false), share("futures", false));
+        }
         const QString rd = s.value(QStringLiteral("reading")).toString();
         if (!rd.isEmpty()) t += QStringLiteral("<br><i>%1</i>").arg(rd.toHtmlEscaped());
         summary_->setText(t);
@@ -200,7 +224,8 @@ private:
         const QJsonArray gs = s.value(QStringLiteral("groups")).toArray();
         QList<QJsonObject> rows;
         for (const auto& g : gs)
-            if (g.toObject().value(QStringLiteral("units")).toDouble() > 0) rows << g.toObject();
+            if (g.toObject().value(QStringLiteral("units")).toDouble() > 0 || g.toObject().value(QStringLiteral("closed")).toDouble() > 0)
+                rows << g.toObject();
         groups_->setRowCount(static_cast<int>(rows.size()));
         const QColor red(0xE0, 0x6C, 0x6C), plain(0xD0, 0xD6, 0xDE);
         for (int i = 0; i < rows.size(); ++i) {
@@ -216,7 +241,11 @@ private:
             live_set(groups_, i, 2, num(g.value(QStringLiteral("entry")), 1));
             live_set(groups_, i, 3, num(g.value(QStringLiteral("now")), 1));
             live_set(groups_, i, 4, rupees(g.value(QStringLiteral("mtm"))), tone(m));
-            live_set(groups_, i, 5, where.join(QStringLiteral(" · ")));
+            live_set(groups_, i, 5, units(g.value(QStringLiteral("closed"))));
+            const QJsonValue rz = g.value(QStringLiteral("realized"));
+            live_set(groups_, i, 6, g.value(QStringLiteral("closed")).toDouble() > 0 ? rupees(rz) : QStringLiteral("—"),
+                     tone(rz.toDouble(NAN)));
+            live_set(groups_, i, 7, where.join(QStringLiteral(" · ")));
         }
         // Strikes, ATM marked.
         const QJsonArray ks = s.value(QStringLiteral("strikes")).toArray();
@@ -224,12 +253,15 @@ private:
         strikes_->setRowCount(static_cast<int>(ks.size()));
         for (int i = 0; i < ks.size(); ++i) {
             const QJsonObject r = ks[i].toObject();
-            const auto side = [&](const char* sd, int c15, int cday, int cdoi, int coi, int cavg, int cnow) {
+            const auto side = [&](const char* sd, int c15, int cday, int cfs, int cdoi, int coi, int cavg, int cnow) {
                 const QString k = QLatin1String(sd);
                 const QString b15 = r.value(QStringLiteral("build15_") + k).toString();
                 const QString bd = r.value(QStringLiteral("build_") + k).toString();
                 live_set(strikes_, i, c15, b15 == QLatin1String("flat") ? QString() : b15, build_tone(b15));
                 live_set(strikes_, i, cday, bd == QLatin1String("flat") ? QString() : bd, build_tone(bd));
+                const QJsonValue fr = r.value(QStringLiteral("fresh15_") + k), sq = r.value(QStringLiteral("squared15_") + k);
+                live_set(strikes_, i, cfs, fr.isDouble() || sq.isDouble() ? QString(units(fr) + QLatin1Char('/') + units(sq)) : QString(),
+                         tone(fr.toDouble(0) - sq.toDouble(0)));
                 live_set(strikes_, i, cdoi, signed_units(r.value(QStringLiteral("doi_") + k)),
                          tone(r.value(QStringLiteral("doi_") + k).toDouble(NAN)));
                 live_set(strikes_, i, coi, units(r.value(QStringLiteral("oi_") + k)));
@@ -237,11 +269,11 @@ private:
                          r.value(QStringLiteral("under_") + k).toBool() ? red : plain);
                 live_set(strikes_, i, cnow, num(r.value(QStringLiteral("price_") + k), 1));
             };
-            side("ce", 0, 1, 2, 3, 4, 5);
+            side("ce", 0, 1, 2, 3, 4, 5, 6);
             const double k = r.value(QStringLiteral("strike")).toDouble();
-            live_set(strikes_, i, 6, (std::isfinite(atm) && std::abs(k - atm) < 1e-6 ? QStringLiteral("▶ ") : QString())
+            live_set(strikes_, i, 7, (std::isfinite(atm) && std::abs(k - atm) < 1e-6 ? QStringLiteral("▶ ") : QString())
                                          + num(r.value(QStringLiteral("strike"))));
-            side("pe", 12, 11, 10, 9, 8, 7);
+            side("pe", 14, 13, 12, 11, 10, 9, 8);
         }
     }
 

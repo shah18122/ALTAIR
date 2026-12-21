@@ -21,6 +21,8 @@ market may move.
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
 | `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
+| `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
+| `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
 
 ## What the monitor shows
 
@@ -149,6 +151,8 @@ overlap:
 | Strangle sellers/buyers | The same for an OTM call and the OTM put the same steps away |
 | Hedged longs/shorts, covered calls | Futures longs/shorts added while OTM puts/calls were net bought, or calls net written (delta units) |
 | Intraday | Volume that did not change OI, today and the last 15 minutes |
+| Fresh / squared | Exact from volume and OI change: fresh = (volume + OI change) / 2 units opened, squared = (volume - OI change) / 2 units closed, per strike, calls, puts and the future, today and the last 15 minutes |
+| Closed, realized | Units each group closed today (OI that fell, taken from that side's book, today's first) and the profit or loss they booked against the group's average entry |
 | Trapped | Any group whose mark to market is below zero |
 
 The 30-minute direction call D = sign(futures build-up + near-ATM put minus call OI change) was
@@ -157,3 +161,32 @@ of the time on NIFTY and 56% on BANKNIFTY, no better than "always up" (54%, 56%)
 pass**. The tab shows it with those numbers and keeps a live record of every call
 (`data/research/oi/live/forecasts.csv`, pushed to altair-data).
 
+## Any call right 80% of the time? (2026-12-21, RESULTS_HIT80.md)
+
+Searched step by step, intraday first (1, 5, 15, 30, 60 minutes on the 17 recorded sessions, right
+or wrong on the future), then 1, 2, 3, 5, 10, 20 sessions on 2019-26: 1,746 setups (every OI,
+futures, IV, VIX, price and calendar condition, follow or fade), the way round picked on the first
+half, tested on the second with Holm. **None was even 80% right in the first half on 20 (intraday)
+or 30 (daily) calls.** The 33 setups that were 80%+ on fewer calls were right 52% of the time
+afterwards. The only call that beats chance at all: after the future jumps away from the index in
+one minute, the next minute goes back 66-68% of the time, worth 4 NIFTY or 10 BANKNIFTY points a
+call against a round trip of at least 13 or 32 points in STT alone.
+
+    python3 research/oi/study_hit80.py --minutes DIR   # DIR/bars, DIR/chain_iv from altair-data
+
+## Fresh vs squared positions (2026-12-21, RESULTS_FRESH.md)
+
+Every traded unit has a buyer and a seller, each opening or closing, so volume V and OI change
+split exactly: fresh = (V + OI change) / 2 units opened, squared = (V - OI change) / 2 units
+closed. The OI live tab shows the split per strike (last 15 minutes), for calls, puts and the
+future (15 minutes and today), and each group's closed units and realized profit or loss. On the
+recorded sessions the day's OI change is only about 1-2% of the day's option volume (4-8% for
+the futures): nearly everything traded opens and closes the same day. Which side opened is not
+in the volume, so the groups still follow the net OI change by IV.
+
+Does it sharpen the direction call? Pre-registered (`HYPOTHESES_FRESH.md`), 500 setups
+(volume-checked build-ups, fresh put vs call building, the live rule with volume checks) at
+1-60 minutes: none holds 80%, none beats chance on its own, and against their twins without
+volume they were right 50% of the time against 50%. The sign test across the pairs scrapes
+under 0.05 (99 ahead, 72 behind), but the pairs share the same minutes and the gain is about 0.2
+points, so it is not usable.

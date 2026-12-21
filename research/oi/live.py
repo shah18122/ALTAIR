@@ -14,7 +14,14 @@ group below is INFERRED from how OI, price, IV and volume moved, minute by minut
                      on an up minute = new longs, on a down minute = new shorts.
   exits              OI that falls in an IV-up (price-up) minute = writers buying back
                      (covering), IV-down = buyers selling (unwinding): taken from that side's
-                     book first.
+                     book first, today's before older; each unit closed books its profit or
+                     loss against the group's average entry (realized).
+  fresh / squared    volume splits exactly into units opened and units closed: fresh =
+                     (volume + OI change) / 2, squared = (volume - OI change) / 2 (every traded
+                     unit has a buyer and a seller, each opening or closing), per strike, per
+                     segment and minute. Most of it opens and closes the same day, so the
+                     groups' books follow the net change; which side opened is not in the
+                     volume.
   before today       OI open at yesterday's close, at the writers' average entry that
                      positioning.TrappedBook keeps from the NSE files (else yesterday's close).
   straddle sellers   both legs of one strike within a step of ATM gain OI in the same 15
@@ -66,9 +73,12 @@ MIN = pd.Timedelta(minutes=1)
 
 @dataclass
 class Book:
-    """Units open and their average entry."""
+    """Units open and their average entry; side +1 long, -1 short, 0 unknown (no realized)."""
     units: float = 0.0
     avg: float = 0.0
+    side: int = 0
+    closed: float = 0.0       # units closed today
+    realized: float = 0.0     # Rs booked by the units closed today
 
     def add(self, n: float, px: float) -> None:
         if n <= 0 or not np.isfinite(px):
@@ -76,12 +86,25 @@ class Book:
         self.avg = (self.units * self.avg + n * px) / (self.units + n)
         self.units += n
 
-    def take(self, n: float) -> float:
+    def take(self, n: float, px: float = math.nan) -> float:
         t = min(max(n, 0.0), self.units)
+        if t > 0:
+            self.closed += t
+            if self.side and np.isfinite(px):
+                self.realized += self.side * t * (px - self.avg)
         self.units -= t
         if self.units <= 1e-9:
             self.units, self.avg = 0.0, 0.0
         return t
+
+
+def fresh_squared(volume: float, doi: float) -> tuple[float, float]:
+    """Units opened and units closed in a window with this volume and OI change: fresh - squared =
+    OI change, fresh + squared = volume. An OI move bigger than the volume (a late OI update) is
+    all fresh or all squared."""
+    v = max(volume if np.isfinite(volume) else 0.0, abs(doi) if np.isfinite(doi) else 0.0)
+    d = doi if np.isfinite(doi) else 0.0
+    return (v + d) / 2, (v - d) / 2
 
 
 @dataclass
@@ -104,7 +127,14 @@ class Contract:
     iv: float = math.nan
     delta: float = math.nan
     volume: float = 0.0
+    fresh: float = 0.0
+    squared: float = 0.0
     s: dict = field(default_factory=dict)             # the day's minutes as numpy arrays
+
+    def __post_init__(self) -> None:
+        self.w.side, self.b.side, self.u.side = -1, 1, 0
+        self.before.side = 1 if self.kind == "future" else -1   # options: shown from the writers' side
+        self.before_short.side = -1
 
     @property
     def right(self) -> str:
@@ -244,7 +274,7 @@ class LiveDay:
     def _walk(self, c: Contract, g: pd.DataFrame) -> None:
         n = len(g)
         s = {k: np.full(n, np.nan) for k in ("open", "close", "px", "oi", "volume", "add_w", "add_b", "add_u", "removed", "delta",
-                                             "iv")}
+                                             "iv", "fresh", "squared")}
         s["t"] = g.t.values
         s["iv0"] = c.iv
         oi0, px0, iv0 = c.oi, c.close, c.iv
@@ -276,11 +306,14 @@ class LiveDay:
                              (c.b, c.before, c.u, c.w) if side < 0 else (c.u, c.before, c.w, c.b))
                 left = rem
                 for bk in order:
-                    left -= bk.take(left)
+                    left -= bk.take(left, px)
                     if left <= 0:
                         break
             vol = vo[i] if np.isfinite(vo[i]) else 0.0
+            fresh, squared = fresh_squared(vol, d)
             c.volume += vol
+            c.fresh += fresh
+            c.squared += squared
             if np.isfinite(oi):
                 c.oi = oi
             if np.isfinite(close):
@@ -295,7 +328,8 @@ class LiveDay:
             if c.kind != "future" and np.isfinite(de[i]):
                 c.delta = de[i]
             for k, v in (("open", o[i]), ("close", close), ("px", px), ("oi", oi), ("volume", vol), ("add_w", aw), ("add_b", ab),
-                         ("add_u", au), ("removed", rem), ("delta", 1.0 if c.kind == "future" else de[i]), ("iv", c.iv)):
+                         ("add_u", au), ("removed", rem), ("delta", 1.0 if c.kind == "future" else de[i]), ("iv", c.iv),
+                         ("fresh", fresh), ("squared", squared)):
                 s[k][i] = v
             oi0 = oi if np.isfinite(oi) else oi0
             px0 = close if np.isfinite(close) else px0
@@ -353,7 +387,8 @@ class LiveDay:
         return {"doi": float(s["oi"][i1 - 1] - self.oi_at(sym, t0)), "p0": self.px_at(sym, t0), "p1": float(s["close"][i1 - 1]),
                 "div": float(s["iv"][i1 - 1]) - iv0 if np.isfinite(iv0) and np.isfinite(s["iv"][i1 - 1]) else math.nan,
                 "vwap": vw, "add_w": float(np.nansum(s["add_w"][i0:i1])), "add_b": float(np.nansum(s["add_b"][i0:i1])),
-                "volume": float(np.nansum(s["volume"][i0:i1])),
+                "volume": float(np.nansum(s["volume"][i0:i1])), "fresh": float(np.nansum(s["fresh"][i0:i1])),
+                "squared": float(np.nansum(s["squared"][i0:i1])),
                 "delta": float(np.nanmean(dl)) if np.isfinite(dl).any() else math.nan}
 
     # -- one index
@@ -393,6 +428,7 @@ class LiveDay:
         out["straddle"] = pairs["straddle"]
         out["hedgers"] = hedge["summary"]
         out["intraday"] = self._intraday(opts, futs, end)
+        out["flows"] = self._flows(opts, futs, end, out["atm"], step)
         out["strikes"] = self._strikes(opts, end)
         out.update(self._chain_stats(opts))
         trapped = [g for g in out["groups"] if g["units"] > 0 and g["mtm"] < 0]
@@ -433,16 +469,17 @@ class LiveDay:
 
     def _groups(self, opts: list[Contract], futs: list[Contract]) -> list[dict]:
         def grp(name: str, legs: list[tuple[Contract, Book]], sign: int, kind: str) -> dict:
+            closed = {"closed": sum(bk.closed for _, bk in legs), "realized": sum(bk.realized for _, bk in legs)}
             legs = [(c, bk) for c, bk in legs if bk.units > 0 and np.isfinite(c.last)]
             units = sum(bk.units for _, bk in legs)
             if units <= 0:
-                return {"name": name, "kind": kind, "units": 0.0, "entry": None, "now": None, "mtm": 0.0, "where": []}
+                return {"name": name, "kind": kind, "units": 0.0, "entry": None, "now": None, "mtm": 0.0, "where": [], **closed}
             entry = sum(bk.units * bk.avg for _, bk in legs) / units
             nowp = sum(bk.units * c.last for c, bk in legs) / units
             mtm = sum(sign * bk.units * (c.last - bk.avg) for c, bk in legs)
             where = [{"strike": c.strike, "units": bk.units, "entry": bk.avg, "now": c.last, "mtm": sign * bk.units * (c.last - bk.avg)}
                      for c, bk in sorted(legs, key=lambda x: -x[1].units)[:3] if c.kind != "future"]
-            return {"name": name, "kind": kind, "units": units, "entry": entry, "now": nowp, "mtm": mtm, "where": where}
+            return {"name": name, "kind": kind, "units": units, "entry": entry, "now": nowp, "mtm": mtm, "where": where, **closed}
         calls = [c for c in opts if c.kind == "call"]
         puts = [c for c in opts if c.kind == "put"]
         out = [grp("Call writers today", [(c, c.w) for c in calls], -1, "writers"),
@@ -627,6 +664,27 @@ class LiveDay:
             out[f"{seg}_volume"] = vol
         return out
 
+    def _flows(self, opts: list[Contract], futs: list[Contract], end, atm, step: float) -> dict:
+        """Fresh vs squared units, today and the last 15 minutes: calls and puts (every recorded
+        strike, and the 5 each side of the ATM), the near future. net = (fresh - squared) / volume."""
+        t15 = end - pd.Timedelta(minutes=WINDOW)
+        near = (lambda c: atm is not None and np.isfinite(step) and abs(c.strike - atm) <= 5 * step + 1e-9)
+        segs = {"calls": [c for c in opts if c.kind == "call"], "puts": [c for c in opts if c.kind == "put"],
+                "calls_atm": [c for c in opts if c.kind == "call" and near(c)],
+                "puts_atm": [c for c in opts if c.kind == "put" and near(c)], "futures": futs[:1]}
+        out = {}
+        for seg, cs in segs.items():
+            f = sq = f15 = sq15 = 0.0
+            for c in cs:
+                f, sq = f + c.fresh, sq + c.squared
+                i0 = self._i(c.s, t15)
+                if len(c.s.get("t", [])) > i0:
+                    f15 += float(np.nansum(c.s["fresh"][i0:]))
+                    sq15 += float(np.nansum(c.s["squared"][i0:]))
+            out[seg] = {"fresh": f, "squared": sq, "net": (f - sq) / (f + sq) if f + sq > 0 else None,
+                        "fresh_15m": f15, "squared_15m": sq15, "net_15m": (f15 - sq15) / (f15 + sq15) if f15 + sq15 > 0 else None}
+        return out
+
     def _strikes(self, opts: list[Contract], end) -> list[dict]:
         rows: dict = {}
         t15 = end - pd.Timedelta(minutes=WINDOW)
@@ -636,6 +694,11 @@ class LiveDay:
             doi, dp = c.oi - c.prev_oi, c.close - c.prev_close
             d15, p15 = c.oi - self.oi_at(c.sym, t15), c.close - self.px_at(c.sym, t15)
             avg = c.all_avg()
+            i0 = self._i(c.s, t15)
+            has = len(c.s.get("t", [])) > i0
+            r.update({f"fresh_{s}": c.fresh, f"squared_{s}": c.squared,
+                      f"fresh15_{s}": float(np.nansum(c.s["fresh"][i0:])) if has else 0.0,
+                      f"squared15_{s}": float(np.nansum(c.s["squared"][i0:])) if has else 0.0})
             r.update({f"oi_{s}": c.oi, f"doi_{s}": doi, f"doi15_{s}": d15, f"price_{s}": c.last, f"prev_{s}": c.prev_close,
                       f"build_{s}": pz.build_up(dp, doi), f"build15_{s}": pz.build_up(p15, d15), f"avg_{s}": avg, f"iv_{s}": c.iv,
                       f"writers_{s}": c.w.units, f"buyers_{s}": c.b.units, f"volume_{s}": c.volume,
@@ -704,6 +767,14 @@ def reading(v: dict) -> str:
     if new:
         g = max(new, key=lambda g: g["units"] * (g["entry"] or 0))
         parts.append(f"most new option money: {g['name'].replace(' today', '').lower()}")
+    fl = v.get("flows") or {}
+    said = []
+    for seg, word in (("calls", "calls"), ("puts", "puts"), ("futures", "futures")):
+        n = (fl.get(seg) or {}).get("net_15m")
+        if n is not None and abs(n) >= 0.1:            # at least 55% of the volume one way
+            said.append(f"{word} {100 * (1 + abs(n)) / 2:.0f}% {'fresh' if n > 0 else 'squared'}")
+    if said:
+        parts.append("15m: " + ", ".join(said))
     st = v.get("straddle") or {}
     if st.get("rolls"):
         r = st["rolls"][-1]
