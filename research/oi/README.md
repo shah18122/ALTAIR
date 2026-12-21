@@ -19,7 +19,7 @@ market may move.
 | `timeframes.py` | The option-selling trade by holding period, shared by the study and the Simulator's `oi_options` |
 | `HYPOTHESES_TIMEFRAMES.md`, `study_timeframes.py` -> `RESULTS_TIMEFRAMES.md`, `results/timeframes_trials.csv` | Option selling across holding periods, with and without OI: gross, net, every trade |
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
-| `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab |
+| `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab (tick by tick between the monitor's passes) |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
 | `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
 | `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
@@ -139,7 +139,15 @@ research/oi/study/timeframes_trades.csv.gz.
 touched) and runs `live.py` on the 100 recorded contracts (NIFTY weekly and BANKNIFTY monthly
 strikes near ATM, the futures, the indices), with yesterday's book from the NSE files for the
 entry price of the OI open before today. Every group is inferred (OI is anonymous) and they
-overlap:
+overlap.
+
+Between passes the OI live tab moves by itself on every tick of the Terminal's price stream:
+each strike's price, OI, OI change and fresh/squared units, the fresh/squared line, the spot,
+and each group's "now" and MTM (`live.json` gives each contract's feed symbol, the prices of the
+pass and each group's MTM per rupee of each leg, `d`). The base is the feed as it stood when the
+pass read the tape (`as_of`), so the next pass lands where the ticks already were. Who holds what
+(units, entry, closed) moves with the passes: about a minute late in the day, when the whole
+day's tape (~2 GB) takes that long to read.
 
 | Group | How it is spotted |
 |---|---|
