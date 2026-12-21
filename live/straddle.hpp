@@ -419,6 +419,11 @@ public:
         if (!(in_.vol.sigma_day > 0.0)) { r.why = "no HAR forecast of today's realised vol"; return r; }
         const std::int64_t today = live_day_of(live_ist_minute_index(ns));
         const int minute = live_minute_of_day(live_ist_minute_index(ns));
+        if (!live_model_detail::bars_cover_open(e.bars(idx->token), minute)) {
+            r.why = "this run started mid-session: today's realised vol before " + start_text(e.bars(idx->token))
+                  + " is not in it, so IV >= RV cannot be read; no sale";
+            return r;
+        }
         const bool roll = in_.rules.expiry_day == ExpiryDayRule::Roll;
         if (in_.rules.expiry_day == ExpiryDayRule::Skip) {
             const auto nearest = e.chain(in_.vol.under, LiveKind::Call);
@@ -793,6 +798,9 @@ private:
         e.note_decision(name(), note_);
     }
 
+    [[nodiscard]] static std::string start_text(const std::vector<LiveBar>& bars) {
+        return bars.empty() ? std::string("now") : live_fmt::hhmm(bars.front().start_of_day());
+    }
     /// A restart: legs this model sold earlier today are in the book. Hold them; never sell twice.
     void resume(LiveEngine& e, int m) {
         resumed_checked_ = true;

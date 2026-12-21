@@ -60,7 +60,7 @@ struct Run {
 /// `restarted`: as an engine restarted mid-morning whose journal shows this
 /// model sold earlier today and is already flat (its legs bought back).
 Run session(double sigma_day, const LiveStraddleRules& rules = {}, std::vector<double> closes = {}, int near = 2,
-            bool next_week = false, bool restarted = false, int k_lo = 23000, int k_hi = 25000) {
+            bool next_week = false, bool restarted = false, int k_lo = 23000, int k_hi = 25000, int start_minute = 0) {
     const std::int64_t today = parse_day("2026-10-01");
     const auto u = universe(today, near, next_week, k_lo, k_hi);
     LiveEngine e(u, [](const LiveInstrument&, bool, double qty, double px, std::int64_t) { return 0.0005 * qty * px; });
@@ -77,14 +77,17 @@ Run session(double sigma_day, const LiveStraddleRules& rules = {}, std::vector<d
     seeds.nifty = 24000; seeds.banknifty = 54000; seeds.vix = 13;
     const std::int64_t open_ns = (today * 86400 + 9 * 3600 + 15 * 60 - 19800) * 1'000'000'000LL;
     LiveSim sim(u, seeds, 11, open_ns);
-    sim.board([&](const LiveInstrument&, const LiveSimEvent& ev) { e.on_quote(ev.quote, open_ns); });
+    if (start_minute == 0) sim.board([&](const LiveInstrument&, const LiveSimEvent& ev) { e.on_quote(ev.quote, open_ns); });
     Run r;
     for (int step = 0; step < 6 * 3600 + 15 * 60; ++step) {
+        // `start_minute`: an engine (re)started then -- it sees nothing before it.
+        const bool on = start_minute == 0 || live_minute_of_day(live_ist_minute_index(sim.now_ns())) >= start_minute;
         sim.step(1'000'000'000, [&](const LiveInstrument&, const LiveSimEvent& ev) {
+            if (!on) return;
             e.on_quote(ev.quote, sim.now_ns());
             if (ev.trade) e.on_trade(ev.price, ev.price.exchange_ts_ns);
         });
-        e.advance(sim.now_ns());
+        if (on) e.advance(sim.now_ns());
         if (r.entry_minute < 0 && !e.book().flat(model->name())) {
             r.entry_minute = live_minute_of_day(live_ist_minute_index(e.clock_ns()));
             r.first = model->reading();
@@ -276,6 +279,13 @@ int main() {
     check(calm.first.iv_bid < calm.first.iv_bid_calendar, "over a weekend-free span with a Saturday expiry, trading-time IV is below calendar");
     check(calm.why_in.find("calendar-time bid") != std::string::npos && calm.why_in.find("old today-only forecast") != std::string::npos,
           "the entry logs the old readings beside the new");
+    {
+        // 12-21: an engine restarted at 10:45 had no bars before 10:45, read the
+        // intraday vol so far as 0 and sold. It must not sell on that reading.
+        const Run late = session(0.004, {}, {}, 2, false, false, 23000, 25000, 10 * 60 + 45);
+        check(late.sold_calls + late.sold_puts == 0, "started mid-session (no bars from the open): nothing sold");
+        check(late.all_findings.find("started mid-session") != std::string::npos, "and the day says why");
+    }
     // ---- history, stress, expiry day ---------------------------------------
     {
         LiveStraddleRules R;
