@@ -11,6 +11,8 @@ refuses any other folder, and refuses a clone whose origin is the public ALTAIR 
 
 WHAT GOES, for the one day: bars/<yyyy>/<day>.csv.gz, candles/<seg>/<inst>/<tf>/<day>.csv,
 iv/<INDEX>/<day>.csv, vol/<yyyy>/<day>.csv.gz, chain_iv/<yyyy>/<day>.csv.gz,
+depth/<yyyy>/<day>.csv.gz (five-level book per minute), flow/<yyyy>/<day>.csv.gz (aggressor
+buy/sell volume per minute),
 chain_snap/<day>/<HHMM>.csv.gz, fyers_chain/<day>/<name>.csv.gz (altair_fyers_chain's
 FYERS option-chain history), reports/<day>/ (decode, snapshot manifest, conflicts,
 run.json, forecast_curriculum.txt, leak_check.csv, vol_forecast.txt, train_all/), logs/altair-<day>.log,
@@ -120,7 +122,8 @@ def main() -> int:
     yyyy = day[:4]
     s = ROOT / "data" / "store"
     ticks = s / "ticks" / day
-    for name, kind in (("bars_1m.csv", "bars"), ("vol_1m.csv", "vol"), ("chain_iv_1m.csv", "chain_iv")):
+    for name, kind in (("bars_1m.csv", "bars"), ("vol_1m.csv", "vol"), ("chain_iv_1m.csv", "chain_iv"),
+                       ("depth_1m.csv", "depth"), ("flow_1m.csv", "flow")):
         if (ticks / name).is_file():
             gz(ticks / name, f"{kind}/{yyyy}/{day}.csv.gz")
     snapdir = s / "chain_snap" / day
@@ -179,17 +182,15 @@ def main() -> int:
     sb = s / "runs" / day / "scoreboard.csv"
     if sb.is_file():
         plain(sb, f"scoreboard/{day}.csv")
-    # OI positioning (ops/linux/oi_monitor.py): the daily findings table and every day's JSON
-    # (the NSE version of a day is written at 20:00, after that day's 15:47 push: send all).
+    # OI live (ops/linux/oi_live.py), the only OI system: every direction call, scored, and each
+    # day's last view. (The old nightly OI tab's findings.csv and daily JSON, research/oi/daily/ in
+    # altair-data, stay there as history; nothing writes them any more.)
     oi_dir = ROOT / "data" / "research" / "oi"
-    if (oi_dir / "findings.csv").is_file():
-        plain(oi_dir / "findings.csv", "research/oi/findings.csv")
-    for f in sorted(oi_dir.glob("[0-9][0-9][0-9][0-9]/*.json")):
-        plain(f, f"research/oi/daily/{f.parent.name}/{f.name}")
-    # OI live (ops/linux/oi_live.py): every direction call, scored, and each day's last view.
     lv = oi_dir / "live"
     if (lv / "forecasts.csv").is_file():
         plain(lv / "forecasts.csv", "research/oi/live/forecasts.csv")
+    if (lv / "engine_history.csv").is_file():
+        plain(lv / "engine_history.csv", "research/oi/live/engine_history.csv")
     for f in sorted(lv.glob("[0-9][0-9][0-9][0-9]/*.json")):
         plain(f, f"research/oi/live/daily/{f.parent.name}/{f.name}")
     lg = ROOT / "data" / "logs" / f"altair-{day}.log"

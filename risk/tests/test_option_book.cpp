@@ -193,6 +193,66 @@ void test_simulation() {
           "scenario hedge lots use the lot size");
 }
 
+/// The Black-76 price on a given forward at `vol`, rounded to the paisa.
+Price mark_on_forward(OptionRight right, Price strike, Timestamp expiry, Price forward, double vol) {
+    const double years = static_cast<double>(expiry.ns_since_epoch() - kNow.ns_since_epoch())
+                       / (365.0 * 86'400.0 * 1e9);
+    const auto g = black76(right, forward, strike, Years{years}, Vol{vol}, 0.065);
+    return Price{static_cast<std::int64_t>(g->price + 0.5)};
+}
+
+void test_forward_basis() {
+    // A market whose forward sits below spot x e^(rT) (a dividend or a carry under the rate):
+    // F = S e^((r - q)T) with q = 4%, both options priced at 15% on that forward.
+    const double years = 30.0 / 365.0;
+    const Price fwd{static_cast<std::int64_t>(2'500'000.0 * std::exp((0.065 - 0.04) * years) + 0.5)};
+    auto call = option_leg(30, OptionRight::Call, Price{2'500'000}, kExpiry30, -75, Price{0});
+    auto put = option_leg(31, OptionRight::Put, Price{2'500'000}, kExpiry30, -75, Price{0});
+    call.mark = mark_on_forward(OptionRight::Call, Price{2'500'000}, kExpiry30, fwd, 0.15);
+    put.mark = mark_on_forward(OptionRight::Put, Price{2'500'000}, kExpiry30, fwd, 0.15);
+    const auto c0 = value_book_leg(call, kSpot, params());
+    const auto p0 = value_book_leg(put, kSpot, params());
+    check(c0.implied && p0.implied && p0.implied->raw() - c0.implied->raw() > 0.02,
+          "on spot with no dividend the same market reads the put 2+ vol points above the call");
+    check(c0.unit && c0.unit->basis == GreekBasis::Spot, "without a forward the leg says it used spot");
+    call.forward = fwd;
+    put.forward = fwd;
+    const auto c1 = value_book_leg(call, kSpot, params());
+    const auto p1 = value_book_leg(put, kSpot, params());
+    check(c1.implied && p1.implied && near(c1.implied->raw(), 0.15, 2e-4) && near(p1.implied->raw(), 0.15, 2e-4),
+          "on the expiry's forward both legs recover 15%");
+    check(c1.unit && c1.unit->basis == GreekBasis::Forward, "with a forward the leg says Black-76 on the forward");
+    check(std::fabs(c1.delta + p1.delta) < 8.0 && std::fabs(c1.delta + p1.delta) < std::fabs(c0.delta + p0.delta),
+          "a short straddle at the forward's strike is closer to delta-flat than the spot model says");
+
+    // Same model: Black-76 on S e^(rT) is Black-Scholes on spot with no dividend.
+    auto a = option_leg(32, OptionRight::Call, Price{2'550'000}, kExpiry30, 75, Price{0});
+    auto b = a;
+    b.forward = Price{static_cast<std::int64_t>(2'500'000.0 * std::exp(0.065 * years) + 0.5)};
+    const auto va = value_book_leg(a, kSpot, params());
+    const auto vb = value_book_leg(b, kSpot, params());
+    check(va.implied && vb.implied && near(va.implied->raw(), vb.implied->raw(), 2e-5),
+          "Black-76 on S e^(rT) gives the Black-Scholes IV");
+    check(va.unit && vb.unit && near(vb.unit->delta * std::exp(0.065 * years), va.unit->delta, 2e-4)
+              && near(vb.vega, va.vega, 0.01 * std::fabs(va.vega)),
+          "delta per rupee of forward x dF/dS is delta per rupee of spot; vega is the same");
+
+    // What-if: a 1% move moves the forward 1%.
+    const std::vector<BookLeg> legs{call, put};
+    const std::vector<BookLegView> views{c1, p1};
+    const std::vector<BookShift> shifts{{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+    const auto rows = simulate_book(legs, views, 1, kSpot, params(), shifts);
+    check(rows.size() == 2 && rows[0].complete && rows[0].pnl && std::llabs(rows[0].pnl->raw()) <= 150,
+          "no move: the forward model reprices the marks");
+    const Price f1{static_cast<std::int64_t>(static_cast<double>(fwd.raw()) * 1.01 + 0.5)};
+    const auto gc = black76(OptionRight::Call, f1, Price{2'500'000}, Years{years}, Vol{0.15}, 0.065);
+    const auto gp = black76(OptionRight::Put, f1, Price{2'500'000}, Years{years}, Vol{0.15}, 0.065);
+    const double expect = -75.0 * (gc->price - static_cast<double>(call.mark->raw()))
+                        - 75.0 * (gp->price - static_cast<double>(put.mark->raw()));
+    check(rows[1].pnl && near(static_cast<double>(rows[1].pnl->raw()), expect, 200.0),
+          "a 1% spot move reprices on the forward moved 1%");
+}
+
 void test_expenses() {
     ChargeSchedule sch{};
     sch.valid_from = Timestamp{0};
@@ -253,6 +313,7 @@ int main() {
     test_futures_and_parity();
     test_summary();
     test_simulation();
+    test_forward_basis();
     test_expenses();
     std::printf("Option book: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

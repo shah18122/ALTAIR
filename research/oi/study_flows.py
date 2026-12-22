@@ -61,7 +61,7 @@ def build() -> pd.DataFrame:
                 ch = pz.chain(r, ex)
                 pch = pz.chain(prev_rows[prev_rows.symbol == sym], ex)
                 x5 = pz.fresh_oi(ch, pch)
-                x6 = pz.straddle_pair_share(pz.strike_changes(ch, pch))
+                x6 = pz.straddle_pair_share(pz.strike_changes(ch, pch, new_is_zero=True))
             rec.append({**base, "symbol": sym, "x5": x5, "x6": x6})
         prev_rows = rows
         if o is not None:

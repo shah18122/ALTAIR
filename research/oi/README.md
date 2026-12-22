@@ -8,8 +8,7 @@ market may move.
 |---|---|
 | `positioning.py` | The maths, shared by the monitor and the study: participant views, build-up classes, PCR, max pain, OI walls, trapped book |
 | `fetch_nse.py` | NSE participant-wise OI and index F&O end-of-day files (allowed "if needed" since 2026-12-10), cached and tagged apart from FYERS |
-| `../../ops/linux/oi_monitor.py` | The daily monitor, run by the nightly at 15:47 (FYERS bars, near ATM) and 20:00 (NSE, full chain) |
-| `../../desktop/oi_positioning_panel.hpp` | Models > Vol Forecasts > **OI** tab (Ctrl+K: "Vol Forecasts") |
+| `../../ops/linux/nse_eod.py` | Keeps the NSE end-of-day cache filled (nightly step 6d). Fetch only: LIVE OI starts each day from the book built from it |
 | `HYPOTHESES.md` | The test, committed before it ran |
 | `HYPOTHESES_EVENTS.md`, `study_events.py` -> `RESULTS_EVENTS.md` | Event study: the move after each condition |
 | `HYPOTHESES_FLOWS.md`, `study_flows.py` -> `RESULTS_FLOWS.md` | Inferred participants and abnormality flags, and their test |
@@ -20,11 +19,52 @@ market may move.
 | `HYPOTHESES_TIMEFRAMES.md`, `study_timeframes.py` -> `RESULTS_TIMEFRAMES.md`, `results/timeframes_trials.csv` | Option selling across holding periods, with and without OI: gross, net, every trade |
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
 | `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab (tick by tick between the monitor's passes) |
+| `engine.py`, `../../config/market_engine.json` | The unified market engine inside each live pass: integrity, trend per timeframe, dynamic levels, OI classes with evidence and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, parity check, order flow, weighted score (descriptive) |
+| `HYPOTHESES_ENGINE.md`, `study_engine.py` -> `RESULTS_ENGINE.md`, `results/engine_replay.csv`, `results/engine_tests.csv` | The engine's score as a direction call, replayed every 15 minutes on the recorded sessions with no look-ahead (re-run to add new sessions) |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
 | `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
 | `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
 
-## What the monitor shows
+## LIVE OI is the only OI system (2026-12-22)
+
+The nightly OI monitor (`ops/linux/oi_monitor.py`) and its desktop "OI" tab were removed on
+2026-12-22: two OI pipelines gave two answers. LIVE OI (`live.py`, `ops/linux/oi_live.py`, the
+"OI live" tab) is the only OI view. What stays from the nightly side is research data only: the
+NSE cache (kept current by `ops/linux/nse_eod.py`), the studies below and their results, and
+the old daily JSON/findings already in altair-data (`research/oi/daily/`, history, not written
+any more). The sections below describe what the removed monitor showed and what was tested.
+
+## The unified engine (2026-12-22, `engine.py`)
+
+Each live pass also runs `engine.reading()` per index on the same minutes, plus the decoder's
+order book (`depth_1m.csv`, resting liquidity), trade side (`flow_1m.csv`, buyer- vs
+seller-initiated volume by Lee-Ready against the book BEFORE each print) and vol (`vol_1m.csv`),
+and prior sessions' candles. The result is each index's `engine` key in `live.json`. Every
+threshold and weight is in `config/market_engine.json`; `ops/linux/tests/test_engine.py` has
+one test per formula.
+
+| Part | Formula (observed / inferred) |
+|---|---|
+| Snapshots | value at t = the last bar that started before t; changes are snapshot differences (previous minute, 5m, 15m, the open = yesterday's close), never sums, so a repeated row or pass counts nothing twice. No update = stale with its age, never 0. The open is the tape's pre-open row; a contract without one (about half the NIFTY strikes on 12-21) takes yesterday's NSE end-of-day OI, marked * in the tab (on 12-21 the NSE close equalled the tape's pre-open OI on 64 of 72 contracts that had both, the rest within 1%) |
+| OI class | `z` = dOI over the contract's robust 1-minute sd today x sqrt(minutes); \|z\| < 2 = uncertain. Who pushed (inferred): the aggressor imbalance, else (options) the IV change, else the premium. New OI + buyers = long build-up, + sellers = short build-up; OI down + buyers = short covering, + sellers = long unwinding. The price x OI quadrant is kept as evidence. Direction: call buyers and put writers bullish. Confidence 0.4 when certain, +0.2 per other piece of evidence that agrees (book OBI, aggressor, IV, premium), -0.1 per one that disagrees |
+| Buckets | ATM = within 1 strike step of the strike nearest the parity forward; ITM/OTM by right |
+| PCR | over strikes with BOTH sides known (a side not subscribed is unknown, not 0): OI, ITM/ATM/OTM, volume; 60-session percentile from `engine_history.csv` |
+| Accumulation | near ATM (+-5 steps), 15m: sum(direction x confidence x \|dOI\|) / sum(\|dOI\|) over all near-ATM contracts; a state needs 2 confident contracts and 60 % of the confident change |
+| DWOI | OI x Black-76 delta (calls +, puts -), and the change split into positions vs delta drift |
+| Parity | (C - P) - e^{-rT}(F - K) on the median parity forward; flagged after 3 minutes outside half-spreads + Rs 0.5 |
+| Levels | 5m/15m fractal swings, yesterday's H/L/C, the future's VWAP less basis, OI walls; zones of 0.25 x ATR(15m); break = 2 5m closes beyond by 0.1 x ATR; flip = a later retest that closes on the new side; failed break = 2 closes back |
+| Trend | the research/mtf classifier per timeframe on completed bars (1-60m, 1d); lower timeframes against the 60m trend = pullback while its last swing low/high holds, structure break once taken (a vote, never an average) |
+| Score | sum of weight x part score / sum of weights of the parts that have data: structure 20, OI 20, flow 20, delta 15, premium behaviour (25-delta risk reversal change) 10, levels 10, PCR 5; OI + PCR <= 25; OI, delta and PCR halved within 2 days of expiry; "high volatility: uncertain" when RV(15m) >= the 60-session mean p90; "conflicting" when both sides add > 0.3 |
+
+The score is DESCRIPTIVE: no trend configuration beat always-up/down out of sample
+(research/mtf/RESULTS.md), and the score's own pre-registered replay (HYPOTHESES_ENGINE.md,
+RESULTS_ENGINE.md, 2026-12-22) found no edge: on 16 recorded sessions its calls were right
+52 % at 15 minutes for both indices against 53 % for the better of always-up/down, and below
+it at 30 and 60 minutes. The tab quotes that result under the score (`results/engine_tests.csv`).
+It is shown with its parts and never traded. To add new sessions, re-run
+`study_engine.py --data /srv/altair-data` (same code, same frozen config).
+
+## What the monitor showed (removed 2026-12-22)
 
 - **Participants**: index futures long/short, net and change; index options net
   (calls long - short - puts long + short) and change, per FII / DII / Pro / Client.

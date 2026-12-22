@@ -68,7 +68,15 @@ struct GreekRow {
                               : QDateTime::currentMSecsSinceEpoch() * 1'000'000LL;
     r.years = g.c.expiry_day > 0
         ? static_cast<double>((g.c.expiry_day * 86400 + 36000) * 1'000'000'000LL - now_ns) / (365.0 * 86400.0 * 1e9) : 0.0;
-    const ChainForward f = chain_forward(client, g.fut, g.fut_expiry, g.spot, g.c.expiry_day, r.years, rate);
+    // The open chain's forward (put-call parity of this expiry) when it is this leg's chain; else the
+    // future's mid carried to the expiry, else the spot (desktop/live_market.hpp chain_forward).
+    ChainForward f;
+    if (smile != nullptr && smile->under == g.under && smile->expiry_day == g.c.expiry_day && smile->forward > 0.0) {
+        f.paise = smile->forward * 100.0;
+        f.from = QStringLiteral("the open chain's parity forward");
+    } else {
+        f = chain_forward(client, g.fut, g.fut_expiry, g.spot, g.c.expiry_day, r.years, rate);
+    }
     r.forward = f.paise / 100.0;
     r.spot = static_cast<double>(live_mid(client, g.spot)) / 100.0;
     if (p != nullptr) {

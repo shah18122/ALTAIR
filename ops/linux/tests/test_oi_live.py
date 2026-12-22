@@ -116,6 +116,35 @@ class Classify(unittest.TestCase):
         self.assertEqual(c.w.units, 100)          # price down: writers
 
 
+class MissingSides(unittest.TestCase):
+    def test_pcr_counts_only_strikes_with_both_sides(self):
+        """A strike whose put is not subscribed must not count as zero put OI."""
+        t = Tape()
+        for i in range(2):
+            t.bar(9, 15 + i, opt(25600, "CE"), "call", "NIFTY", 25600, 100.0, 1000)
+            t.bar(9, 15 + i, opt(25600, "PE"), "put", "NIFTY", 25600, 90.0, 1500)
+            t.bar(9, 15 + i, opt(25700, "CE"), "call", "NIFTY", 25700, 60.0, 9000)     # no 25700 PE in the window
+            t.index(9, 15 + i, 25610.0)
+        v = t.day().view("NIFTY")
+        self.assertAlmostEqual(v["pcr"], 1.5)
+        self.assertEqual(v["pcr_strikes"], 1)
+        self.assertEqual(v["call_wall"], 25700)          # a wall is a strike that is there
+
+    def test_no_oi_at_all_is_unknown_not_zero(self):
+        t = Tape()
+        s = opt(25600, "CE")
+        t.bar(9, 15, s, "call", "NIFTY", 25600, 100.0, "")
+        t.bar(9, 16, s, "call", "NIFTY", 25600, 101.0, 800)
+        t.index(9, 15, 25600.0)
+        t.index(9, 16, 25600.0)
+        d = t.day()
+        c = d.c[s]
+        self.assertTrue(np.isnan(c.prev_oi))
+        self.assertEqual(c.oi, 800)
+        row = next(r for r in d.view("NIFTY")["strikes"] if r["strike"] == 25600)
+        self.assertTrue(row["doi_ce"] is None or np.isnan(row["doi_ce"]))    # not +800 of "build-up"
+
+
 class Fresh(unittest.TestCase):
     def test_split(self):
         self.assertEqual(live.fresh_squared(1000, 200), (600.0, 400.0))
@@ -287,6 +316,10 @@ class Runner(unittest.TestCase):
                 self.assertEqual(saved["indices"][0]["symbol"], "NIFTY")
                 self.assertIsNone(saved["as_of"])     # a replay has no live feed to follow
                 self.assertEqual(out["indices"][0]["forecast"]["live"]["today"]["n"], 0)
+                eng = saved["indices"][0]["engine"]             # the unified engine rides along
+                self.assertEqual(eng["as_of"], out["indices"][0]["engine"]["as_of"])
+                self.assertIn("parts", eng["score"])
+                self.assertIsNone(eng["integrity"]["feed_age_min"])   # no wall clock in a replay
                 json.dumps(out)      # plain JSON: no numpy values left
 
 

@@ -87,6 +87,17 @@ def build_sign(kind: str) -> int:
     return {LONG_BUILD: 1, SHORT_BUILD: -1}.get(kind, 0)
 
 
+def market_direction(kind: str, right: str = "XX") -> int:
+    """What a build-up class says about the UNDERLYING: +1 bullish, -1 bearish, 0 none.
+
+    On a future or a call the premium moves with the index, so long build-up and short covering
+    lean bullish. On a put the premium moves against it, so the same class leans the other way:
+    put long build-up (puts bought, premium up) is bearish, put short build-up (puts written) is
+    bullish. The label is a price x OI quadrant; this sign is an inference, not who bought."""
+    base = {LONG_BUILD: 1, SHORT_COVER: 1, SHORT_BUILD: -1, LONG_UNWIND: -1}.get(kind, 0)
+    return -base if str(right).upper() == "PE" else base
+
+
 # ---- one expiry's chain ----------------------------------------------------------------------
 
 def chain(day_rows: pd.DataFrame, expiry) -> pd.DataFrame:
@@ -134,13 +145,19 @@ def near_expiry(day_rows: pd.DataFrame, day, min_days: int = 1):
     return None
 
 
-def strike_changes(today: pd.DataFrame, prev: pd.DataFrame | None) -> pd.DataFrame:
-    """Per strike and side: OI, OI change, price change, build-up class."""
+def strike_changes(today: pd.DataFrame, prev: pd.DataFrame | None, new_is_zero: bool = False) -> pd.DataFrame:
+    """Per strike and side: OI, OI change, price change, build-up class.
+
+    A strike missing from `prev` has NO change (NaN, class flat) unless `new_is_zero`: only a full
+    end-of-day chain (NSE bhavcopy lists every contract) may say a missing strike was not listed and
+    so held 0 OI. A partial chain (the recorder's near-ATM window) must never read a strike that just
+    came into view as fresh build-up."""
     t = today.copy()
     if prev is not None and not prev.empty:
         p = prev.reindex(t.index)
         for s in ("ce", "pe"):
-            t[f"doi_{s}"] = t[f"oi_{s}"] - p[f"oi_{s}"].fillna(0)
+            base = p[f"oi_{s}"].fillna(0) if new_is_zero else p[f"oi_{s}"]
+            t[f"doi_{s}"] = t[f"oi_{s}"] - base
             t[f"dp_{s}"] = t[f"close_{s}"] - p[f"close_{s}"]
     else:
         for s in ("ce", "pe"):
@@ -280,7 +297,7 @@ def snapshot(day: str, symbol: str, rows: pd.DataFrame, prev_rows: pd.DataFrame 
     if exp:
         ch = chain(r, exp)
         pch = chain(pr, exp) if pr is not None else None
-        sc = strike_changes(ch, pch)
+        sc = strike_changes(ch, pch, new_is_zero=True)     # NSE: the full chain
         pw, cw = walls(ch)
         out.update({"pcr": pcr(ch), "pcr_prev": pcr(pch) if pch is not None and not pch.empty else np.nan,
                     "max_pain": max_pain(ch), "put_wall": pw, "call_wall": cw})

@@ -30,7 +30,7 @@ void usage(const char* exe) {
         "    %s decode --day YYYY-MM-DD [--tapes DIR] [--root DIR] [--ticks]\n"
         "        the day's tapes (default <root>/data/store/tapes/<day>) into\n"
         "        <root>/data/store/ticks/<day>/ (bars_1m.csv, vol_1m.csv, chain_iv_1m.csv,\n"
-        "        depth_1m.csv, _decode.json; with --ticks\n"
+        "        depth_1m.csv, flow_1m.csv, _decode.json; with --ticks\n"
         "        also trades, quotes and books), <root>/data/store/tape_bars/ and the near\n"
         "        futures' five-level depth in <root>/data/store/depth_bars/.\n\n"
         "    %s snapshot --cutoff YYYY-MM-DD --source NAME=DIR [--source ...] [--fill NAME=DIR ...]\n"
@@ -77,6 +77,7 @@ int decode(const fs::path& root, const std::string& day, fs::path tapes, bool ti
     }
     dec.finish_depth();
     if (!st::write_file(out / "bars_1m.csv", dec.bars_csv()) || !st::write_file(out / "depth_1m.csv", dec.depth_csv())
+        || !st::write_file(out / "flow_1m.csv", dec.flow_csv())
         || !st::write_file(out / "_decode.json", dec.stats_json(day))) {
         act::write(root, "store", "ERROR", "decode " + day + ": cannot write " + out.string());
         return 3;

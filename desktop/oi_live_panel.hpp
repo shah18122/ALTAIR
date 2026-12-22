@@ -1,4 +1,4 @@
-// desktop/oi_live_panel.hpp -- Models > Vol Forecasts, "OI live" tab: the OI monitor during
+// desktop/oi_live_panel.hpp -- Models > Vol Forecasts, "OI live" tab, the only OI view: the OI monitor during
 // market hours, marked to market. Reads data/live/oi_monitor/live.json (ops/linux/oi_live.py,
 // every minute 09:15-15:31 IST from the recorder's tape): who is writing, buying, rolling
 // straddles, hedging, trading intraday or trapped, each group's Rs mark to market and what it
@@ -12,16 +12,39 @@
 // when the monitor read the tape (live.json "as_of", from the ticks this tab kept), so a new
 // pass lands where the ticks already were. Who holds what (units, entry, closed) moves only with
 // the passes. Reads a file and the stream; places nothing.
+//
+// SECTIONS (desktop/oi_engine_view.hpp): the market engine's reading of the same pass (live.json
+// "engine", research/oi/engine.py) in Market overview, OI analysis, Participants (the groups and
+// strikes above), Order flow, Options analytics and Final intelligence; the OI analysis also
+// moves tick by tick.
 #pragma once
 
-#include "oi_positioning_panel.hpp"
+#include "live_market.hpp"
+#include "oi_common.hpp"
+#include "oi_engine_view.hpp"
 
+#include <QComboBox>
 #include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
+#include <QHBoxLayout>
 #include <QHash>
+#include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLocale>
 #include <QSet>
+#include <QSplitter>
+#include <QTableWidget>
 #include <QTimeZone>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <tuple>
@@ -136,7 +159,8 @@ public:
         split->addWidget(strikes_);
         split->setStretchFactor(0, 45);
         split->setStretchFactor(1, 55);
-        v->addWidget(split, 1);
+        engine_ = new OiEngineView(split, this);
+        v->addWidget(engine_, 1);
         status_ = new QLabel(this);
         status_->setWordWrap(true);
         v->addWidget(status_);
@@ -204,6 +228,7 @@ public:
     }
 
     [[nodiscard]] QTableWidget* groups() const noexcept { return groups_; }
+    [[nodiscard]] OiEngineView* engine() const noexcept { return engine_; }
     [[nodiscard]] QTableWidget* strikes() const noexcept { return strikes_; }
     [[nodiscard]] QString summary() const { return summary_->text(); }
     [[nodiscard]] QString stamp() const { return stamp_label_->text(); }
@@ -321,6 +346,7 @@ private:
         legs_.clear();
         tgroups_.clear();
         watched_.clear();
+        eng_tok_.clear();
         status_->setText(doc_.isEmpty() ? QString()
                                         : QStringLiteral("Groups are inferred from tick OI, volume and IV (OI is anonymous) and overlap. "
                                                          "Information only."));
@@ -328,9 +354,11 @@ private:
             summary_->setText(QStringLiteral("—"));
             groups_->setRowCount(0);
             strikes_->setRowCount(0);
+            engine_->set_engine({});
             return;
         }
         summary_->setText(summary_text(s));
+        engine_->set_engine(s.value(QStringLiteral("engine")).toObject());
         // Groups with something open.
         const QJsonArray gs = s.value(QStringLiteral("groups")).toArray();
         QList<QJsonObject> rows;
@@ -368,8 +396,9 @@ private:
                 const QString k = QLatin1String(sd);
                 const QString b15 = r.value(QStringLiteral("build15_") + k).toString();
                 const QString bd = r.value(QStringLiteral("build_") + k).toString();
-                live_set(strikes_, i, c15, b15 == QLatin1String("flat") ? QString() : b15, build_tone(b15));
-                live_set(strikes_, i, cday, bd == QLatin1String("flat") ? QString() : bd, build_tone(bd));
+                const bool put = k == QLatin1String("pe");          // put classes lean the other way for the index
+                live_set(strikes_, i, c15, b15 == QLatin1String("flat") ? QString() : b15, build_tone(b15, put));
+                live_set(strikes_, i, cday, bd == QLatin1String("flat") ? QString() : bd, build_tone(bd, put));
                 const QJsonValue fr = r.value(QStringLiteral("fresh15_") + k), sq = r.value(QStringLiteral("squared15_") + k);
                 live_set(strikes_, i, cfs, fr.isDouble() || sq.isDouble() ? QString(units(fr) + QLatin1Char('/') + units(sq)) : QString(),
                          tone(fr.toDouble(0) - sq.toDouble(0)));
@@ -436,6 +465,11 @@ private:
         leg(fut.value(QStringLiteral("fyers")).toString(), -1, true, fut, QString());
         spot_token_ = token_of_.value(s.value(QStringLiteral("spot_fyers")).toString(), 0u);
         if (spot_token_ != 0) watched_.insert(spot_token_);
+        for (const QString& sym : engine_->symbols())
+            if (const quint32 t = token_of_.value(sym, 0u); t != 0) {
+                eng_tok_.insert(t, sym);
+                watched_.insert(t);
+            }
         px_.clear();
         const QJsonObject px = s.value(QStringLiteral("px")).toObject();
         for (auto it = px.begin(); it != px.end(); ++it)
@@ -464,7 +498,7 @@ private:
         using namespace oi_detail;
         using namespace oi_live_detail;
         paint_pending_ = false;
-        if ((!force && !isVisible()) || legs_.empty() || cur_.isEmpty()) return;
+        if ((!force && !isVisible()) || (legs_.empty() && eng_tok_.isEmpty()) || cur_.isEmpty()) return;
         const QColor red(0xE0, 0x6C, 0x6C), plain(0xD0, 0xD6, 0xDE);
         double cf = 0, cq = 0, pf = 0, pq = 0, ff = 0, fq = 0;   // since the pass: calls, puts, future
         std::int64_t newest = 0;
@@ -496,6 +530,15 @@ private:
                 live_set(strikes_, L.row, c_avg, num(QJsonValue(L.avg), 1), std::isfinite(L.avg) && px > L.avg ? red : plain);
             }
         }
+        // The engine's OI analysis: every followed contract's OI and price from the feed.
+        for (auto it = eng_tok_.cbegin(); it != eng_tok_.cend(); ++it) {
+            const LivePrice* p = live_price(it.key());
+            if (p == nullptr) continue;
+            newest = std::max(newest, p->exchange_ts_ns);
+            engine_->live(it.value(), p->has_oi ? static_cast<double>(p->oi) : oi_engine_detail::kNaN,
+                          p->last_paise > 0 ? static_cast<double>(p->last_paise) / 100.0 : oi_engine_detail::kNaN);
+        }
+        engine_->paint_live();
         for (const auto& G : tgroups_) {
             double m = G.mtm, n = G.now;
             for (const auto& [t, k, w] : G.d) {
@@ -544,6 +587,7 @@ private:
     QLabel* status_ = nullptr;
     QTableWidget* groups_ = nullptr;
     QTableWidget* strikes_ = nullptr;
+    OiEngineView* engine_ = nullptr;
     QJsonObject doc_;
     QJsonObject cur_;           ///< the index on screen, as the file has it
     qint64 stamp_ = -1;
@@ -558,6 +602,7 @@ private:
     std::vector<TickGroup> tgroups_;
     QHash<quint32, double> px_;  ///< the price each contract was marked at in the pass
     QSet<quint32> watched_;
+    QHash<quint32, QString> eng_tok_;   ///< the engine's contracts on the feed
     quint32 spot_token_ = 0;
     bool paint_pending_ = false;
     qint64 last_paint_ms_ = 0;

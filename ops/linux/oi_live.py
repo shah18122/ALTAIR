@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
-"""ops/linux/oi_live.py -- the OI monitor, live: every minute in market hours, marked to market.
+"""ops/linux/oi_live.py -- LIVE OI, the only OI system: every minute in market hours, marked to market.
 
 Each minute: `altair_store decode` of today's recorder tape into a scratch folder (it only reads
 the tape; nice 19, idle I/O; a second early in the day, about a minute for the ~2 GB tape of the
 last hour, when the passes run back to back), then research/oi/live.py on the 1-minute bars and
-chain IV, with yesterday's book from the NSE end-of-day cache (ops/linux/oi_monitor.py) for the
+chain IV, with yesterday's book from the NSE end-of-day cache (ops/linux/nse_eod.py) for the
 entry price of the OI open before today. Who is writing, buying, rolling straddles, hedging,
 trading intraday or trapped, each group's Rs mark to market, and the pre-registered direction
 forecast with its tested and live hit rates (research/oi/HYPOTHESES_LIVE.md, RESULTS_LIVE.md).
+Then the unified engine (research/oi/engine.py, config/market_engine.json) on the same minutes,
+plus the decoder's order book (depth_1m.csv), trade side (flow_1m.csv) and vol (vol_1m.csv) and
+prior sessions' candles: integrity, trend per timeframe, dynamic levels, OI classes with evidence
+and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, put-call parity and the
+weighted score with every part shown, under each index's "engine" key.
 
     ops/linux/oi_live.py                      # dry run: what it would read and write
     ops/linux/oi_live.py --go                 # loop 09:15-15:31 IST, then exit (the user timer)
     ops/linux/oi_live.py --go --once          # one pass now
     ops/linux/oi_live.py --go --day 2026-12-18 --bars F --chain F    # replay decoded files
+    ops/linux/oi_live.py --go --backfill-history                     # engine_history.csv from data/store/ticks/
 
 WRITES
     data/live/oi_monitor/live.json              the desktop's "OI live" tab reads it
     data/research/oi/live/forecasts.csv         each forecast when first made, scored 30 min later
     data/research/oi/live/<yyyy>/<day>.json     the day's last view (pushed to altair-data)
     data/research/oi/live/replay/<day>.json     a replay's view (--bars): live files untouched
+    data/research/oi/live/engine_history.csv    each session's closing PCR and RV(15m) mean / p90 (the
+                                                engine's 60-session percentiles), added at the close
 
 Between passes the tab moves every number that follows the price feed by itself, tick by tick
 (desktop/oi_live_panel.hpp): live.json names each contract's feed symbol ("sym_ce", "sym_pe",
@@ -45,11 +53,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from altair_ops import ROOT, IST, ist_now, log, tool  # noqa: E402
 
-import oi_monitor as om  # noqa: E402  (sets the NSE cache path and imports research/oi)
+import nse_eod as eod  # noqa: E402  (sets the NSE cache path and imports research/oi)
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+import engine  # noqa: E402
 import live  # noqa: E402
 import positioning as pz  # noqa: E402
 
@@ -58,6 +67,12 @@ OUT = ROOT / "data" / "research" / "oi" / "live"
 FORECASTS = OUT / "forecasts.csv"
 TESTED = ROOT / "research" / "oi" / "results" / "live_forecast_test.csv"
 FC_COLS = ["day", "symbol", "t", "made", "F", "W", "D", "spot", "spot_after", "move", "hit"]
+ENGINE_HISTORY = OUT / "engine_history.csv"
+HIST_COLS = ["day", "underlying", "pcr_close", "pcr_strikes", "rv15_mean", "rv15_p90"]
+# Prior sessions' 1m / 1d candles for the engine's trend and levels: the FYERS store, the decoded
+# tape bars, then the altair-data clone (the first root that has a day wins).
+HIST_ROOTS = [ROOT / "data" / "store" / "fyers", ROOT / "data" / "store" / "tape_bars", Path("/srv/altair-data/candles")]
+_hist_cache: dict[tuple[str, str], dict] = {}
 START, STOP = dt.time(9, 15, 30), dt.time(15, 31, 30)
 
 
@@ -68,7 +83,8 @@ def scratch() -> Path:
 
 
 def decode(day: dt.date, root: Path) -> tuple[Path, Path] | None:
-    """Today's tapes -> root/data/store/ticks/<day>/{bars_1m,chain_iv_1m}.csv (read-only to the tapes)."""
+    """Today's tapes -> root/data/store/ticks/<day>/{bars,vol,chain_iv,depth,flow}_1m.csv (read-only to
+    the tapes). Returns the bars and chain paths; the rest sit beside them (siblings())."""
     tapes = ROOT / "data" / "store" / "tapes" / day.isoformat()
     if not any(tapes.glob("*.tape")):
         return None
@@ -87,13 +103,89 @@ def decode(day: dt.date, root: Path) -> tuple[Path, Path] | None:
     return out / "bars_1m.csv", out / "chain_iv_1m.csv"
 
 
+def siblings(bars: Path) -> dict[str, pd.DataFrame | None]:
+    """The decoder's other minute files next to bars_1m.csv: vol_1m, depth_1m, flow_1m (None if absent)."""
+    out = {}
+    for name in ("vol", "depth", "flow"):
+        p = Path(bars).parent / f"{name}_1m.csv"
+        try:
+            out[name] = pd.read_csv(p, low_memory=False) if p.is_file() else None
+        except (OSError, ValueError, pd.errors.ParserError):
+            out[name] = None
+    return out
+
+
+def engine_hist(day: dt.date, underlying: str) -> dict:
+    """Prior sessions' candles, read once a day (they do not change during the session)."""
+    key = (day.isoformat(), underlying)
+    if key not in _hist_cache:
+        _hist_cache[key] = engine.load_hist(day, underlying, HIST_ROOTS)
+    return _hist_cache[key]
+
+
+def add_history(rows: list[dict], path: Path = ENGINE_HISTORY) -> int:
+    """Insert or replace each (day, underlying) row of engine_history.csv; atomic write."""
+    rows = [r for r in rows if r]
+    if not rows:
+        return 0
+    old = engine.load_history(path)
+    new = pd.DataFrame(rows, columns=HIST_COLS)
+    if old is not None and len(old):
+        keys = set(zip(new.day, new.underlying))
+        old = old[[(d, u) not in keys for d, u in zip(old.day.astype(str), old.underlying.astype(str))]]
+        new = pd.concat([old.reindex(columns=HIST_COLS), new])
+    new = new.sort_values(["day", "underlying"]).reset_index(drop=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    new.to_csv(tmp, index=False, float_format="%.6g")
+    tmp.replace(path)
+    return len(rows)
+
+
+def backfill_history(ticks: Path, today: dt.date) -> int:
+    """engine_history.csv rows for every decoded day before `today` in data/store/ticks/<day>/."""
+    rows = []
+    for d in sorted(p for p in ticks.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]") if p.is_dir()):
+        day = dt.date.fromisoformat(d.name)
+        if day >= today or not (d / "bars_1m.csv").is_file():
+            continue
+        b = pd.read_csv(d / "bars_1m.csv", low_memory=False)
+        c = pd.read_csv(d / "chain_iv_1m.csv", low_memory=False) if (d / "chain_iv_1m.csv").is_file() else None
+        m = live.load_minutes(b, c, day)
+        vol = siblings(d / "bars_1m.csv")["vol"]
+        for u in live.INDEX_OF:
+            rows.append(engine.history_row(day, u, m, vol))
+    return add_history(rows)
+
+
+def open_refs(book: pz.TrappedBook | None, m: pd.DataFrame) -> dict[str, tuple[float, float]]:
+    """{symbol: (OI, close)} at the NSE book's last close (nse_book: the last weekday before today
+    with a file), for every option and future in the minutes: the engine's "open" snapshot when the
+    tape has no pre-open row for a contract."""
+    if book is None or m is None or not len(m) or not {"fyers", "kind", "underlying", "expiry", "strike"} <= set(m):
+        return {}
+    out = {}
+    for sym, g in m.groupby("fyers", sort=False):
+        r0 = g.iloc[0]
+        kind = str(r0.kind)
+        if kind not in ("call", "put", "future"):
+            continue
+        right = {"call": "CE", "put": "PE"}.get(kind, "XX")
+        k = float(r0.strike) if kind != "future" and np.isfinite(float(r0.strike)) else 0.0
+        p = book.book.get((str(r0.underlying), str(r0.expiry), k, right))
+        if p is not None and np.isfinite(p.oi) and p.oi >= 0:
+            out[str(sym)] = (float(p.oi), float(p.last))
+    return out
+
+
 def nse_book(day: dt.date) -> pz.TrappedBook | None:
-    """Entry prices of the OI open before `day`, from the NSE files (oi_monitor's cache)."""
+    """Entry prices of the OI open before `day`, from the NSE end-of-day cache (ops/linux/nse_eod.py)."""
     book, n = pz.TrappedBook(), 0
-    for d in om.weekdays_back(day - dt.timedelta(days=1), om.WARMUP):
-        rows = om.nse_rows(d)
+    for d in eod.weekdays_back(day - dt.timedelta(days=1), eod.WARMUP):
+        rows = eod.nse_rows(d)
         if rows is not None:
             book.update(rows)
+            book.day = d                      # the close its OI is from (shown with the engine's open)
             n += 1
     return book if n else None
 
@@ -189,7 +281,8 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
         bars, chain = got
     b = pd.read_csv(bars, low_memory=False)
     c = pd.read_csv(chain, low_memory=False) if chain is not None and Path(chain).is_file() else None
-    ld = live.LiveDay(day, book).run(live.load_minutes(b, c, day))
+    m = live.load_minutes(b, c, day)
+    ld = live.LiveDay(day, book).run(m)
     made = ist_now().isoformat(timespec="seconds")
     fc = []
     views = []
@@ -209,6 +302,27 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
     for v in views:
         v["forecast"]["tested"] = tst.get(v["symbol"])
         v["forecast"]["live"] = record(logged, v["symbol"], day.isoformat())
+    # The unified engine on the same minutes (its own failure must not cost the pass).
+    side = siblings(Path(bars))
+    history = engine.load_history(ENGINE_HISTORY)
+    cfg = engine.load_config()
+    wall = pd.Timestamp(as_of.replace(tzinfo=None)) if as_of is not None else None
+    hrows = []
+    opens = open_refs(book, m)
+    open_day = getattr(book, "day", None)
+    for v in views:
+        u = v["symbol"]
+        try:
+            v["engine"] = engine.reading(day, u, m, c, side["vol"], side["depth"], side["flow"], engine_hist(day, u),
+                                         history, wall, cfg, opens,
+                                         open_day.isoformat() if open_day is not None else None)
+            if final and not replay:
+                hrows.append(engine.history_row(day, u, m, side["vol"]))
+        except Exception as e:  # noqa: BLE001
+            log("oi_live", "WARN", f"engine {u}: {type(e).__name__}: {e}")
+            v["engine"] = None
+    if go and hrows:
+        add_history(hrows)
     out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(),
                  "as_of": as_of.replace(tzinfo=None).isoformat(timespec="seconds") if as_of is not None else None,
                  "source": "tape",
@@ -235,7 +349,9 @@ def summary_line(out: dict) -> str:
     for v in out.get("indices", []):
         f = v.get("forecast") or {}
         d = {1: "up", -1: "down", 0: "no call"}.get(f.get("D"), "-")
-        parts.append(f"{v['symbol']} {v.get('spot')} {v.get('reading') or ''} | 30m: {d}")
+        e = (v.get("engine") or {}).get("score") or {}
+        eng = f" | engine: {e.get('label')} ({e.get('value')})" if e else ""
+        parts.append(f"{v['symbol']} {v.get('spot')} {v.get('reading') or ''} | 30m: {d}{eng}")
     return " || ".join(parts)
 
 
@@ -247,8 +363,17 @@ def main(argv=None) -> int:
     ap.add_argument("--bars", default="", help="a decoded bars_1m.csv instead of today's tape")
     ap.add_argument("--chain", default="", help="its chain_iv_1m.csv")
     ap.add_argument("--no-book", action="store_true", help="skip the NSE book (OI before today at yesterday's close)")
+    ap.add_argument("--backfill-history", action="store_true",
+                    help="write engine_history.csv rows for every decoded day in data/store/ticks/, then exit")
     a = ap.parse_args(argv)
     day = dt.date.fromisoformat(a.day) if a.day else ist_now().date()
+    if a.backfill_history:
+        if not a.go:
+            print(f"would add a row per index for each day in {ROOT}/data/store/ticks/ before {day} to {ENGINE_HISTORY}")
+            return 0
+        n = backfill_history(ROOT / "data" / "store" / "ticks", day)
+        log("oi_live", "INFO", f"engine history: {n} rows -> {ENGINE_HISTORY}")
+        return 0
     bars = Path(a.bars) if a.bars else None
     chain = Path(a.chain) if a.chain else None
     if not a.go:

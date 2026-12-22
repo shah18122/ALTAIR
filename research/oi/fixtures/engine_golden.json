@@ -1,0 +1,14 @@
+{
+ "config_sha256": "1db1b2a524a966e7f0c974f4a98ab8958cb8937a46260c45a4d1cbfd1d0656af",
+ "value": 0.441548649,
+ "label": "bullish",
+ "parts": {
+  "structure": null,
+  "oi": 0.433333333,
+  "flow": null,
+  "delta": 0.466666667,
+  "volume_premium": 0.291312612,
+  "sr": null,
+  "pcr": 1.0
+ }
+}

@@ -59,6 +59,9 @@ int main(int argc, char** argv) {
   {"symbol":"BANKNIFTY","time":"10:16","spot":63228,"groups":[],"strikes":[],"forecast":{}}]})");
     f.close();
     OiLivePanel p(dir.path());
+    check(p.engine()->count() == 6 && p.engine()->tabText(2) == QStringLiteral("Participants"),
+          "sections: the groups and strikes are the Participants section");
+    check(p.engine()->overview_text().contains(QStringLiteral("No engine reading")), "a file without the engine says so");
     check(p.groups()->rowCount() == 4, "groups with nothing open and nothing closed are left out");
     check(p.groups()->item(0, 0)->text() == QStringLiteral("Call writers today"), "first group");
     check(p.groups()->item(0, 1)->text() == QStringLiteral("25.1 L"), "units in lakh");
@@ -153,7 +156,11 @@ int main(int argc, char** argv) {
               "d":{"NSE:NIFTY26DECFUT":[50000,1.0]}}],
    "strikes":[{"strike":25600,"sym_ce":"NSE:NIFTY26D2225600CE","sym_pe":"NSE:NIFTY26D2225600PE",
                "oi_ce":5000,"doi_ce":400,"price_ce":100,"avg_ce":101,"fresh15_ce":1200,"squared15_ce":1000,
-               "oi_pe":6000,"doi_pe":-200,"price_pe":80,"avg_pe":90,"fresh15_pe":300,"squared15_pe":500}]}]})");
+               "oi_pe":6000,"doi_pe":-200,"price_pe":80,"avg_pe":90,"fresh15_pe":300,"squared15_pe":500}],
+   "engine":{"as_of":"14:53","integrity":{},"overview":{"future":25600.0,"forward":25590.0,"step":50},"score":{"parts":[]},
+     "oi":{"band":1,"contracts":[],
+       "chain":[{"sym":"NSE:NIFTY26D2225600CE","strike":25600,"right":"CE","px":100.0,"oi":{"now":5000,"prev":4990,"5m":4900,"15m":4800,"open":4600}},
+                {"sym":"NSE:NIFTY26D2225600PE","strike":25600,"right":"PE","px":80.0,"oi":{"now":6000,"prev":6010,"5m":6100,"15m":6200,"open":6200}}]}}}]})");
         g.close();
         now = as_of + 3000;
         t.refresh();
@@ -168,6 +175,8 @@ int main(int argc, char** argv) {
         for (quint32 k : {101u, 102u, 201u, 301u}) t.tick(k);
         t.flush_ticks();
         check(t.strikes()->item(0, 4)->text() == QStringLiteral("5,040"), "tick: OI from the feed");
+        check(std::abs(t.engine()->live_pcr().pcr - 5990.0 / 5040.0) < 1e-9, "tick: the engine's PCR follows the feed");
+        check(t.engine()->live_atm() == 25600.0, "tick: the engine's ATM from the forward moved by the future");
         check(t.strikes()->item(0, 3)->text() == QStringLiteral("+440"), "tick: OI change since the close moves");
         check(t.strikes()->item(0, 2)->text() == QStringLiteral("1,270/1,030"), "tick: fresh/squared adds what the ticks opened and closed");
         check(t.strikes()->item(0, 12)->text() == QStringLiteral("320/530"), "tick: put side fresh/squared");

@@ -334,12 +334,13 @@ def main() -> int:
         log("nightly", "INFO" if s1.returncode == 0 else "ERROR",
             (s1.stdout.strip().splitlines() or [f"S1 scorer exit {s1.returncode}: {s1.stderr.strip()[-200:]}"])[-1])
 
-    # ---- 6d. OI positioning: participants, build-up, PCR, max pain, trapped (ops/linux/oi_monitor.py).
-    # 15:47 from the recorder's FYERS bars; 20:00 again from the NSE end-of-day files (full chain).
-    oi = subprocess.run([sys.executable, str(Path(__file__).with_name("oi_monitor.py")), "--day", day_s, "--go"],
+    # ---- 6d. NSE end-of-day OI cache (ops/linux/nse_eod.py): fetch only. LIVE OI (oi_live.py) starts
+    # each session from yesterday's book built from it; research/oi studies read it. No OI view here:
+    # LIVE OI is the only OI system (the old nightly OI tab, oi_monitor.py, was removed 2026-12-22).
+    oi = subprocess.run([sys.executable, str(Path(__file__).with_name("nse_eod.py")), "--day", day_s, "--go"],
                         cwd=ROOT, capture_output=True, text=True, timeout=1800)
     log("nightly", "INFO" if oi.returncode == 0 else "WARN",
-        f"OI monitor exit {oi.returncode}" + (f": {oi.stderr.strip()[-200:]}" if oi.returncode else ""))
+        f"NSE EOD cache exit {oi.returncode}" + (f": {oi.stderr.strip()[-200:]}" if oi.returncode else ""))
 
     # ---- 7. tidy -----------------------------------------------------------------
     snaps = sorted(p for p in (store / "snapshots").glob("????-??-??") if p.is_dir()) if (store / "snapshots").is_dir() else []

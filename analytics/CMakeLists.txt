@@ -41,6 +41,11 @@ if(ALTAIR_BUILD_TESTS)
     target_link_libraries(altair_chain_soa_test PRIVATE altair_analytics altair_flags)
     add_test(NAME chain_soa COMMAND altair_chain_soa_test)
 
+    # The forward an expiry is priced on: median of put-call parity over the nearest strikes.
+    add_executable(altair_parity_forward_test tests/test_parity_forward.cpp)
+    target_link_libraries(altair_parity_forward_test PRIVATE altair_analytics altair_flags)
+    add_test(NAME parity_forward COMMAND altair_parity_forward_test)
+
     add_executable(altair_iv_test tests/test_iv.cpp)
     target_link_libraries(altair_iv_test PRIVATE altair_analytics altair_flags)
     add_test(NAME iv COMMAND altair_iv_test)

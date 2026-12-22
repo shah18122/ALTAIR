@@ -42,6 +42,7 @@
 
 #include <analytics/greeks.hpp>
 #include <analytics/iv.hpp>
+#include <analytics/parity_forward.hpp>
 #include <analytics/vanna_volga.hpp>
 #include <live/contract_units.hpp>
 
@@ -696,41 +697,67 @@ struct ChainContract {
     bool call = true;
 };
 
-/// The forward an option is valued on: the near future's mid carried to the
-/// options' expiry; else the spot grown at the rate; else put-call parity at
-/// the strike where call and put are closest (an index with no future).
+/// ask - bid of an instrument's top of book in paise; infinity when only a last trade is known, so
+/// such a price is never used for the forward while quoted strikes exist.
+[[nodiscard]] inline double live_spread(const PriceClient* client, quint32 tok) {
+    const LivePrice* p = client != nullptr && tok != 0 ? client->price(tok) : nullptr;
+    if (p != nullptr && p->has_quote && p->quote.has(kQuoteHasTop) && p->quote.bid > 0 && p->quote.ask > p->quote.bid)
+        return static_cast<double>(p->quote.ask - p->quote.bid);
+    return std::numeric_limits<double>::infinity();
+}
+
+/// The forward an option is valued on (Black-76; research/pricing/RESULTS.md, 2026-12-22):
+///   1. put-call parity of THAT expiry: the median over the five strikes nearest the money with both
+///      legs quoted, spreads within 2 % of the mid (analytics/parity_forward.hpp); last trades only
+///      when no strike is quoted on both sides;
+///   2. else the near future's mid, carried back to the options' expiry at the rate;
+///   3. else the spot grown at the carry parity last implied (`carry`, r - q), or at the rate with
+///      no dividend when parity has never been seen.
+/// Parity comes first because the option settles on the index at its own expiry and the market sets
+/// that forward through C - P; the future of a monthly expiry trades 6-10 points rich to it and a
+/// weekly has no future at all. When parity succeeds and the spot is known, `carry` is updated.
 struct ChainForward { double paise = 0.0; QString from; };
 
 [[nodiscard]] inline ChainForward chain_forward(const PriceClient* client, quint32 fut, qint64 fut_expiry, quint32 spot,
                                                 qint64 expiry, double years, double rate,
-                                                const std::map<double, std::pair<ChainContract, ChainContract>>* strikes = nullptr) {
+                                                const std::map<double, std::pair<ChainContract, ChainContract>>* strikes = nullptr,
+                                                double* carry = nullptr) {
     ChainForward f;
-    f.paise = static_cast<double>(live_mid(client, fut));
-    f.from = QStringLiteral("future mid");
     const qint64 spot_px = live_mid(client, spot);
-    if (!(f.paise > 0.0) && spot_px > 0 && years > 0.0) {
-        f.paise = static_cast<double>(spot_px) * std::exp(rate * years);
-        f.from = QStringLiteral("spot × e^rT");
-    }
-    if (fut != 0 && fut_expiry != expiry && f.paise > 0.0 && f.from == QLatin1String("future mid")) {
-        // The near future expires after the options: carry it back to the
-        // options' expiry rather than use a later forward.
-        const double tf = static_cast<double>((fut_expiry - expiry) * 86400) / (365.0 * 86400.0);
-        f.paise *= std::exp(-rate * tf);
-        f.from = QStringLiteral("future mid, carried to expiry");
-    }
-    if (!(f.paise > 0.0) && strikes != nullptr && years > 0.0) {
-        double best = std::numeric_limits<double>::infinity();
+    if (strikes != nullptr && years > 0.0) {
+        std::vector<ForwardQuote> q;
         for (const auto& [k, pr] : *strikes) {
             const qint64 c = live_mid(client, pr.first.token), p = live_mid(client, pr.second.token);
             if (c <= 0 || p <= 0) continue;
-            const double gap = std::fabs(static_cast<double>(c - p));
-            if (gap < best) {
-                best = gap;
-                f.paise = k * 100.0 + static_cast<double>(c - p) * std::exp(rate * years);
-            }
+            q.push_back({k * 100.0, static_cast<double>(c), static_cast<double>(p),
+                         live_spread(client, pr.first.token), live_spread(client, pr.second.token)});
         }
-        if (f.paise > 0.0) f.from = QStringLiteral("put-call parity");
+        ParityForward pf = parity_forward(q, years, rate);
+        bool quoted = true;
+        if (!pf.ok()) { pf = parity_forward(q, years, rate, 5, 0.0); quoted = false; }
+        if (pf.ok()) {
+            f.paise = pf.forward;
+            f.from = quoted ? QStringLiteral("put-call parity, %1 strikes").arg(pf.strikes_used)
+                            : QStringLiteral("put-call parity, last trades");
+            if (carry != nullptr && spot_px > 0) *carry = implied_carry(pf.forward, static_cast<double>(spot_px), years);
+            return f;
+        }
+    }
+    if (const qint64 fm = live_mid(client, fut); fm > 0) {
+        f.paise = static_cast<double>(fm);
+        f.from = QStringLiteral("future mid");
+        if (fut_expiry != expiry) {
+            // The near future expires after the options: carry it back to the options' expiry.
+            const double tf = static_cast<double>((fut_expiry - expiry) * 86400) / (365.0 * 86400.0);
+            f.paise *= std::exp(-rate * tf);
+            f.from = QStringLiteral("future mid, carried to expiry");
+        }
+        return f;
+    }
+    if (spot_px > 0 && years > 0.0) {
+        const bool known = carry != nullptr && std::isfinite(*carry);
+        f.paise = static_cast<double>(spot_px) * std::exp((known ? *carry : rate) * years);
+        f.from = known ? QStringLiteral("spot × e^(carry·T), carry from parity") : QStringLiteral("spot × e^rT, no dividend");
     }
     return f;
 }
@@ -947,7 +974,8 @@ public:
                                   : QDateTime::currentMSecsSinceEpoch() * 1'000'000LL;
         const double years = expiry_day_ > 0
             ? static_cast<double>((expiry_day_ * 86400 + 36000) * 1'000'000'000LL - now_ns) / (365.0 * 86400.0 * 1e9) : 0.0;
-        const ChainForward fwd = chain_forward(client_, fut_, fut_expiry_, spot_, expiry_day_, years, rate_, &strikes_);
+        if (carry_expiry_ != expiry_day_) { carry_ = std::numeric_limits<double>::quiet_NaN(); carry_expiry_ = expiry_day_; }
+        const ChainForward fwd = chain_forward(client_, fut_, fut_expiry_, spot_, expiry_day_, years, rate_, &strikes_, &carry_);
         const double forward = fwd.paise;
         double atm = 0.0;
         for (const auto& [k, pr] : strikes_) if (atm == 0.0 || std::fabs(k - forward / 100.0) < std::fabs(atm - forward / 100.0)) atm = k;
@@ -1111,6 +1139,9 @@ private:
     std::vector<std::pair<quint32, QString>> requested_;
     quint32 fut_ = 0, spot_ = 0;
     qint64 fut_expiry_ = 0, expiry_day_ = 0;
+    /// The carry (r - q) parity last implied for `carry_expiry_`: the spot fallback grows at it.
+    double carry_ = std::numeric_limits<double>::quiet_NaN();
+    qint64 carry_expiry_ = 0;
     double atm_ = 0.0, requested_center_ = 0.0;
     ChainSmile smile_;
     double rate_ = altair::kInrRiskFreeRate;
