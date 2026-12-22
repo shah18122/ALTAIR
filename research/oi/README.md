@@ -44,7 +44,7 @@ one test per formula.
 
 | Part | Formula (observed / inferred) |
 |---|---|
-| Snapshots | value at t = the last bar that started before t; changes are snapshot differences (previous minute, 5m, 15m, the open = yesterday's close), never sums, so a repeated row or pass counts nothing twice. No update = stale with its age, never 0 |
+| Snapshots | value at t = the last bar that started before t; changes are snapshot differences (previous minute, 5m, 15m, the open = yesterday's close), never sums, so a repeated row or pass counts nothing twice. No update = stale with its age, never 0. The open is the tape's pre-open row; a contract without one (about half the NIFTY strikes on 12-21) takes yesterday's NSE end-of-day OI, marked * in the tab (on 12-21 the NSE close equalled the tape's pre-open OI on 64 of 72 contracts that had both, the rest within 1%) |
 | OI class | `z` = dOI over the contract's robust 1-minute sd today x sqrt(minutes); \|z\| < 2 = uncertain. Who pushed (inferred): the aggressor imbalance, else (options) the IV change, else the premium. New OI + buyers = long build-up, + sellers = short build-up; OI down + buyers = short covering, + sellers = long unwinding. The price x OI quadrant is kept as evidence. Direction: call buyers and put writers bullish. Confidence 0.4 when certain, +0.2 per other piece of evidence that agrees (book OBI, aggressor, IV, premium), -0.1 per one that disagrees |
 | Buckets | ATM = within 1 strike step of the strike nearest the parity forward; ITM/OTM by right |
 | PCR | over strikes with BOTH sides known (a side not subscribed is unknown, not 0): OI, ITM/ATM/OTM, volume; 60-session percentile from `engine_history.csv` |

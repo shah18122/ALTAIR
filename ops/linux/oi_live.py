@@ -158,6 +158,26 @@ def backfill_history(ticks: Path, today: dt.date) -> int:
     return add_history(rows)
 
 
+def open_refs(book: pz.TrappedBook | None, m: pd.DataFrame) -> dict[str, tuple[float, float]]:
+    """{symbol: (OI, close)} at the NSE book's last close (nse_book: the last weekday before today
+    with a file), for every option and future in the minutes: the engine's "open" snapshot when the
+    tape has no pre-open row for a contract."""
+    if book is None or m is None or not len(m) or not {"fyers", "kind", "underlying", "expiry", "strike"} <= set(m):
+        return {}
+    out = {}
+    for sym, g in m.groupby("fyers", sort=False):
+        r0 = g.iloc[0]
+        kind = str(r0.kind)
+        if kind not in ("call", "put", "future"):
+            continue
+        right = {"call": "CE", "put": "PE"}.get(kind, "XX")
+        k = float(r0.strike) if kind != "future" and np.isfinite(float(r0.strike)) else 0.0
+        p = book.book.get((str(r0.underlying), str(r0.expiry), k, right))
+        if p is not None and np.isfinite(p.oi) and p.oi >= 0:
+            out[str(sym)] = (float(p.oi), float(p.last))
+    return out
+
+
 def nse_book(day: dt.date) -> pz.TrappedBook | None:
     """Entry prices of the OI open before `day`, from the NSE end-of-day cache (ops/linux/nse_eod.py)."""
     book, n = pz.TrappedBook(), 0
@@ -165,6 +185,7 @@ def nse_book(day: dt.date) -> pz.TrappedBook | None:
         rows = eod.nse_rows(d)
         if rows is not None:
             book.update(rows)
+            book.day = d                      # the close its OI is from (shown with the engine's open)
             n += 1
     return book if n else None
 
@@ -287,11 +308,14 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
     cfg = engine.load_config()
     wall = pd.Timestamp(as_of.replace(tzinfo=None)) if as_of is not None else None
     hrows = []
+    opens = open_refs(book, m)
+    open_day = getattr(book, "day", None)
     for v in views:
         u = v["symbol"]
         try:
             v["engine"] = engine.reading(day, u, m, c, side["vol"], side["depth"], side["flow"], engine_hist(day, u),
-                                         history, wall, cfg)
+                                         history, wall, cfg, opens,
+                                         open_day.isoformat() if open_day is not None else None)
             if final and not replay:
                 hrows.append(engine.history_row(day, u, m, side["vol"]))
         except Exception as e:  # noqa: BLE001

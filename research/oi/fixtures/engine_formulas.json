@@ -1,0 +1,143 @@
+{
+ "note": "Pins research/oi/engine.py (bucket, pcr_from, positioning.build_up) and desktop/oi_engine_view.hpp (oi_engine_detail) to the same numbers: ops/linux/tests/test_engine.py and desktop/tests/test_oi_engine.cpp both read this file. null = unknown (not subscribed / no value).",
+ "atm": 25600.0,
+ "step": 50.0,
+ "band": 1,
+ "rows": [
+  [
+   25450,
+   "CE",
+   1200
+  ],
+  [
+   25450,
+   "PE",
+   3000
+  ],
+  [
+   25500,
+   "CE",
+   2000
+  ],
+  [
+   25500,
+   "PE",
+   5000
+  ],
+  [
+   25550,
+   "CE",
+   3000
+  ],
+  [
+   25550,
+   "PE",
+   4000
+  ],
+  [
+   25600,
+   "CE",
+   6000
+  ],
+  [
+   25600,
+   "PE",
+   5500
+  ],
+  [
+   25650,
+   "CE",
+   5000
+  ],
+  [
+   25650,
+   "PE",
+   2500
+  ],
+  [
+   25700,
+   "CE",
+   7000
+  ],
+  [
+   25750,
+   "PE",
+   900
+  ],
+  [
+   25800,
+   "CE",
+   4000
+  ],
+  [
+   25800,
+   "PE",
+   null
+  ]
+ ],
+ "buckets": [
+  "ITM",
+  "OTM",
+  "ITM",
+  "OTM",
+  "ATM",
+  "ATM",
+  "ATM",
+  "ATM",
+  "ATM",
+  "ATM",
+  "OTM",
+  "ITM",
+  "OTM",
+  "ITM"
+ ],
+ "pcr": {
+  "pcr": 1.1627906977,
+  "strikes": 5,
+  "pcr_itm": 0.0,
+  "pcr_atm": 0.8571428571,
+  "pcr_otm": null
+ },
+ "quadrants": [
+  [
+   1,
+   10,
+   "long build-up"
+  ],
+  [
+   -1,
+   10,
+   "short build-up"
+  ],
+  [
+   1,
+   -10,
+   "short covering"
+  ],
+  [
+   -1,
+   -10,
+   "long unwinding"
+  ],
+  [
+   0,
+   10,
+   "flat"
+  ],
+  [
+   1,
+   0,
+   "flat"
+  ],
+  [
+   null,
+   5,
+   "flat"
+  ],
+  [
+   2.5,
+   null,
+   "flat"
+  ]
+ ]
+}

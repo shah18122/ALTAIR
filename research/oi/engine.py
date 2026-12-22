@@ -102,6 +102,27 @@ class Series:
         self.t = g.t.values.astype("datetime64[ns]")
         for c in ("open", "high", "low", "close", "volume", "oi", "iv", "delta", "price"):
             setattr(self, c, g[c].to_numpy(dtype=float) if c in g else np.full(len(g), np.nan))
+        self.open_src: str | None = None      # where the open snapshot (yesterday's close) came from
+
+    COLS = ("open", "high", "low", "close", "volume", "oi", "iv", "delta", "price")
+
+    def set_open(self, start: pd.Timestamp, oi: float, close: float) -> bool:
+        """Yesterday's closing OI and price from another source (the NSE end-of-day file) as the
+        snapshot just before the open, for a contract whose tape has no usable pre-open row. A row
+        one minute before `start`, after any earlier row and before every bar of the session; no
+        volume, no IV. False (and nothing changes) when the tape already has a pre-open OI."""
+        if _fin(self.at("oi", start)) or not _fin(oi):
+            return False
+        t = np.datetime64(pd.Timestamp(start) - MIN)
+        i = int(np.searchsorted(self.t, t, side="left"))
+        if i < len(self.t) and self.t[i] == t:
+            return False
+        self.t = np.insert(self.t, i, t)
+        row = {"open": close, "high": close, "low": close, "close": close, "volume": math.nan, "oi": oi,
+               "iv": math.nan, "delta": math.nan, "price": math.nan}
+        for c in self.COLS:
+            setattr(self, c, np.insert(getattr(self, c), i, row[c]))
+        return True
 
     def idx(self, tau) -> int:
         return int(np.searchsorted(self.t, np.datetime64(pd.Timestamp(tau)), side="left")) - 1
@@ -361,29 +382,34 @@ def ratio(num: float, den: float) -> float:
     return num / den if _fin(num) and _fin(den) and den > 0 else math.nan
 
 
-def pcr_table(snap: Snap, tau, atm: float, cfg: dict, t0=None) -> dict:
-    """PCRs over the strikes whose call AND put OI are both known at tau (a side that is not
-    subscribed is unknown, not zero), so both sides always cover the same strikes: the OI PCR, the
-    ITM / ATM / OTM PCRs (the bucket's puts over the bucket's calls) and, with t0, the volume PCR
-    over [t0, tau)."""
+def pcr_from(rows: list[tuple[float, str, float]], atm: float, step: float, band: int,
+             volumes: list[float] | None = None) -> dict:
+    """PCRs over the strikes whose call AND put OI are both known (a side that is not subscribed is
+    unknown, not zero), so both sides always cover the same strikes: the OI PCR, the ITM / ATM / OTM
+    PCRs (the bucket's puts over the bucket's calls) and, with volumes, the volume PCR. rows:
+    (strike, "CE"/"PE", OI). The desktop's oi_engine_detail::paired_pcr is the same rule
+    (research/oi/fixtures/engine_formulas.json pins both)."""
     by: dict[float, dict] = {}
-    for s in snap.options:
-        if _fin(s.at("oi", tau)):
-            by.setdefault(s.strike, {})[s.right] = s
+    for i, (k, r, oi) in enumerate(rows):
+        if _fin(oi):
+            by.setdefault(k, {})[r] = (oi, volumes[i] if volumes is not None else math.nan)
     both = {k: v for k, v in by.items() if "CE" in v and "PE" in v}
-    oi = lambda s: s.at("oi", tau)  # noqa: E731
-    out = {"pcr": ratio(sum(oi(v["PE"]) for v in both.values()), sum(oi(v["CE"]) for v in both.values())),
+    out = {"pcr": ratio(sum(v["PE"][0] for v in both.values()), sum(v["CE"][0] for v in both.values())),
            "strikes": len(both)}
-    band = cfg["atm_band_steps"]
     for b in ("ITM", "ATM", "OTM"):
-        ce = sum(oi(v["CE"]) for k, v in both.items() if bucket(k, "CE", atm, snap.step, band) == b)
-        pe = sum(oi(v["PE"]) for k, v in both.items() if bucket(k, "PE", atm, snap.step, band) == b)
+        ce = sum(v["CE"][0] for k, v in both.items() if bucket(k, "CE", atm, step, band) == b)
+        pe = sum(v["PE"][0] for k, v in both.items() if bucket(k, "PE", atm, step, band) == b)
         out[f"pcr_{b.lower()}"] = ratio(pe, ce)
-    if t0 is not None:
-        vc = sum(v["CE"].vol_between(t0, tau) for v in both.values())
-        vp = sum(v["PE"].vol_between(t0, tau) for v in both.values())
-        out["volume_pcr"] = ratio(vp, vc)
+    if volumes is not None:
+        out["volume_pcr"] = ratio(sum(v["PE"][1] for v in both.values()), sum(v["CE"][1] for v in both.values()))
     return out
+
+
+def pcr_table(snap: Snap, tau, atm: float, cfg: dict, t0=None) -> dict:
+    """pcr_from on the snapshot at tau; with t0 the volume PCR over [t0, tau)."""
+    rows = [(s.strike, s.right, s.at("oi", tau)) for s in snap.options]
+    vols = [s.vol_between(t0, tau) for s in snap.options] if t0 is not None else None
+    return pcr_from(rows, atm, snap.step, cfg["atm_band_steps"], vols)
 
 
 def b76_gamma(f: float, k: float, years: float, vol: float, rate: float = RATE) -> float:
@@ -849,13 +875,20 @@ def _part(name, raw, s, weight, conf, as_of, why) -> dict:
 def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame | None = None,
             vol: pd.DataFrame | None = None, depth: pd.DataFrame | None = None, flow: pd.DataFrame | None = None,
             hist: dict | None = None, history: pd.DataFrame | None = None, wall: pd.Timestamp | None = None,
-            cfg: dict | None = None) -> dict | None:
-    """The engine's reading of one index at the latest snapshot in `m` (live.load_minutes output)."""
+            cfg: dict | None = None, open_oi: dict | None = None, open_day: str | None = None) -> dict | None:
+    """The engine's reading of one index at the latest snapshot in `m` (live.load_minutes output).
+    open_oi: {fyers symbol: (OI, close)} at the last close from the NSE end-of-day file (open_day),
+    used for a contract whose tape has no pre-open snapshot (else its "open" changes are unknown)."""
     cfg = cfg or load_config()
     hist = hist or {}
     snap = Snap(day, m, underlying)
     if snap.now is None:
         return None
+    for s in snap.options + [x for x in (snap.future,) if x is not None]:
+        if _fin(s.at("oi", snap.start)):
+            s.open_src = "tape"
+        elif open_oi and s.sym in open_oi and s.set_open(snap.start, *map(float, open_oi[s.sym])):
+            s.open_src = "NSE close"
     now, refs = snap.now, snap.refs()
     as_of = _hm(now)
     done = now if wall is None else min(now, pd.Timestamp(wall).floor("min"))   # bars ending by `done` are complete
@@ -907,6 +940,9 @@ def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame 
                  "feed_age_min": feed_age, "feed_stale": bool(_fin(feed_age) and feed_age > cfg["feed_stale_after_min"]),
                  "stale": sorted(stale, key=lambda x: -x["age_min"])[:20], "stale_n": len(stale),
                  "missing": missing, "options": len(snap.options),
+                 "open_from_nse": sum(1 for s in snap.options if s.open_src == "NSE close"),
+                 "open_nse_day": open_day if any(s.open_src == "NSE close" for s in snap.options) else None,
+                 "open_unknown": [s.sym for s in snap.options if s.open_src is None],
                  "rule": "no update = stale (age shown), never 0 OI; changes are snapshot differences"}
     if unsync:
         integrity["why"] = f"index at {_hm(il)}, future at {_hm(fl)}"
@@ -916,7 +952,8 @@ def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame 
     for s in ([snap.future] if snap.future is not None else []) + snap.options:
         row = {"sym": s.sym, "kind": s.kind, "strike": s.strike or None, "right": s.right or None,
                "bucket": bucket(s.strike, s.right, atm, step, cfg["atm_band_steps"]) if s.right else None,
-               "last": _hm(s.last_t(now) + MIN) if s.last_t(now) is not None else None, "w": {}}
+               "last": _hm(lt + MIN) if (lt := s.last_t(now)) is not None and lt >= snap.start else None,
+               "open_src": s.open_src, "w": {}}
         for name, t0 in refs.items():
             ch = change(s, t0, now)
             z, nh = doi_z(s, ch["doi"], t0, now, snap.start, cfg["oi"]["min_history"])
@@ -932,6 +969,11 @@ def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame 
         contracts.append(row)
     near = [c for c in contracts if c["right"] and _fin(atm) and _fin(step)
             and abs(c["strike"] - atm) <= cfg["near_atm_steps"] * step + 1e-9]
+    # Every option's OI at each snapshot and its premium now: the desktop moves the buckets and the
+    # PCR from here tick by tick (the same rules: oi_engine_detail in desktop/oi_engine_view.hpp).
+    chain_rows = [{"sym": s.sym, "strike": s.strike, "right": s.right, "px": s.px_at(now), "open_src": s.open_src,
+                   "oi": {"now": s.at("oi", now), **{name: s.at("oi", t0) for name, t0 in refs.items()}}}
+                  for s in snap.options]
 
     # -- accumulation (15m, near ATM). State: one direction holds >= accumulation_share of the
     # confident OI change (|dOI| x confidence) over at least accumulation_min_contracts contracts.
@@ -1344,5 +1386,5 @@ def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame 
                 "trend": tr.get("reading"), "flow": fl.get("state")}
     return {"as_of": as_of, "integrity": integrity, "overview": overview, "trend": tr, "levels": lv,
             "oi": {"contracts": [c for c in contracts if not c["right"]] + near, "accumulation": acc_share,
-                   "buckets": buckets, "shift": shift},
+                   "buckets": buckets, "shift": shift, "chain": chain_rows, "band": cfg["atm_band_steps"]},
             "dwoi": dwoi, "gamma": gamma, "pcr": pc, "parity": par, "flow": fl, "score": score}

@@ -169,6 +169,24 @@ class Classes(unittest.TestCase):
         self.assertIn("missing", miss["why"])
 
 
+class SharedFixture(unittest.TestCase):
+    """research/oi/fixtures/engine_formulas.json: the desktop's C++ port reads the same file."""
+
+    def test_python_side(self):
+        fx = json.loads((ROOT / "research" / "oi" / "fixtures" / "engine_formulas.json").read_text())
+        f = lambda x: math.nan if x is None else float(x)  # noqa: E731
+        rows = [(k, r, f(o)) for k, r, o in fx["rows"]]
+        self.assertEqual([en.bucket(k, r, fx["atm"], fx["step"], fx["band"]) for k, r, _ in rows], fx["buckets"])
+        p = en.pcr_from(rows, fx["atm"], fx["step"], fx["band"])
+        for k, v in fx["pcr"].items():
+            if v is None:
+                self.assertTrue(math.isnan(p[k]), k)
+            else:
+                self.assertAlmostEqual(p[k], v, places=9, msg=k)
+        for a, b, want in fx["quadrants"]:
+            self.assertEqual(pz.build_up(f(a), f(b)), want)
+
+
 class Chain(unittest.TestCase):
     def test_buckets_by_right(self):
         b = lambda k, r: en.bucket(k, r, 25600, 50, 1)  # noqa: E731
@@ -357,6 +375,52 @@ class Reading(unittest.TestCase):
                 want = (q + " " if q else "") + ("bullish" if v > 0 else "bearish")
                 break
         self.assertEqual(s["band"], want)
+
+    def test_open_from_the_nse_close_when_the_tape_has_no_pre_open_row(self):
+        tp = session(30)
+        tp.bars = [b for b in tp.bars if not (b["fyers"] == opt(25600, "CE") and b["time"] < stamp(ts(9, 15)))]
+        m, chain = tp.frames()
+        r = en.reading(DAY, "NIFTY", m, chain, cfg=CFG)
+        c = next(x for x in r["oi"]["chain"] if x["sym"] == opt(25600, "CE"))
+        self.assertTrue(math.isnan(c["oi"]["open"]) and c["open_src"] is None)       # unknown, not 0
+        self.assertIn(opt(25600, "CE"), r["integrity"]["open_unknown"])
+        r2 = en.reading(DAY, "NIFTY", m, chain, cfg=CFG, open_oi={opt(25600, "CE"): (90_000.0, 55.0)},
+                        open_day="2026-12-18")
+        c2 = next(x for x in r2["oi"]["chain"] if x["sym"] == opt(25600, "CE"))
+        self.assertEqual((c2["oi"]["open"], c2["open_src"]), (90_000.0, "NSE close"))
+        self.assertEqual((r2["integrity"]["open_from_nse"], r2["integrity"]["open_nse_day"]), (1, "2026-12-18"))
+        self.assertIsNone(r["integrity"]["open_nse_day"])
+        other = next(x for x in r2["oi"]["chain"] if x["sym"] == opt(25550, "CE"))
+        self.assertEqual(other["open_src"], "tape")                                  # the tape's own row wins
+        k = next(x for x in r2["oi"]["contracts"] if x["sym"] == opt(25600, "CE"))
+        self.assertEqual(k["w"]["open"]["doi"], c2["oi"]["now"] - 90_000.0)
+        self.assertEqual(r2["oi"]["chain"][0]["oi"]["now"], r["oi"]["chain"][0]["oi"]["now"])  # nothing else moves
+
+    def test_the_nse_open_fills_a_pre_open_row_without_oi_and_never_replaces_one_with_oi(self):
+        s = en.Series(pd.DataFrame({"t": pd.to_datetime(["2026-12-21 15:44", "2026-12-22 09:15", "2026-12-22 09:16"]),
+                                    "fyers": "X", "kind": "call", "underlying": "NIFTY", "expiry": "2026-12-29",
+                                    "strike": 25600.0, "oi": [np.nan, 1000.0, 1100.0], "close": [50.0, 51.0, 52.0],
+                                    "volume": [np.nan, 10.0, 20.0]}))
+        start = pd.Timestamp("2026-12-22 09:15")
+        self.assertTrue(math.isnan(s.at("oi", start)))
+        self.assertTrue(s.set_open(start, 900.0, 49.0))
+        self.assertEqual((s.at("oi", start), s.at("close", start)), (900.0, 49.0))
+        self.assertEqual(s.vol_between(start, start + 2 * en.MIN), 30.0)              # no volume added
+        self.assertEqual(s.at("oi", start + 2 * en.MIN), 1100.0)
+        self.assertFalse(s.set_open(start, 1.0, 1.0))                                 # already has one
+        self.assertEqual(s.at("oi", start), 900.0)
+
+    def test_chain_snapshots_match_the_contracts(self):
+        r = en.reading(DAY, "NIFTY", self.m, self.chain, cfg=CFG)
+        chain = {c["sym"]: c for c in r["oi"]["chain"]}
+        self.assertEqual(len(chain), 6)
+        for c in r["oi"]["contracts"]:
+            if not c["right"]:
+                continue
+            for w in ("prev", "5m", "15m", "open"):
+                x = c["w"][w]
+                if en._fin(x["doi"]):
+                    self.assertAlmostEqual(chain[c["sym"]]["oi"]["now"] - chain[c["sym"]]["oi"][w], x["doi"])
 
     def test_history_percentile(self):
         hist = pd.DataFrame({"day": [f"2026-11-{d:02d}" for d in range(1, 26)], "underlying": "NIFTY",
