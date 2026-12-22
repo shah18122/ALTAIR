@@ -160,6 +160,7 @@ def idea(day: dt.date, underlying: str, m: pd.DataFrame, eod_rows: pd.DataFrame 
     out.update(expiry=ev["expiry"], iv=ev["iv"], eod_day=eod_day.isoformat())
     d0 = pd.Timestamp(day) + pd.Timedelta(hours=9, minutes=15)
     now = now if now is not None else (m.t.max() + MIN if len(m) else pd.Timestamp(day))
+    now = min(now, pd.Timestamp(day) + pd.Timedelta(hours=23, minutes=59))   # a pass for a past day knows all of it
     so = index_open(m, underlying, day, now)
     if not math.isfinite(so):
         out.update(state="waiting", why="strikes are picked at the open")

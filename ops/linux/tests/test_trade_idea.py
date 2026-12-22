@@ -159,6 +159,9 @@ class Idea(unittest.TestCase):
         self.assertAlmostEqual(x["gross"], (91 - 10 + 35 - 70) * lot)
         self.assertAlmostEqual(x["costs"], (tf.charges(91, 10, lot, False) + tf.charges(35, 70, lot, False)) * lot)
         self.assertAlmostEqual(x["net"], x["gross"] - x["costs"])
+        # oi_live.py --day run after midnight: the day is over, whatever the clock says.
+        late = ti.idea(DAY, m.u, m.frame(), eod(m.u), EVE, STRADDLE, [], at("02:30") + pd.Timedelta(days=1))
+        self.assertEqual((late["state"], late.get("net")), ("done", x["net"]))
 
     def test_late_first_trade(self):
         m = self.day()
