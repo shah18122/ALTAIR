@@ -439,7 +439,7 @@ def report(rp: pd.DataFrame, t: pd.DataFrame, data: Path) -> str:
     days = r.groupby("set").day.nunique().to_dict()
     L = ["# Unified engine replay test: results", "",
          f"Pre-registration: HYPOTHESES_ENGINE.md (pushed before this run). Engine frozen at 2a0fc9c. "
-         f"Data: {data} (bars, chain_iv, vol, candles). Code: study_engine.py.", "",
+         "Data: altair-data bars/, chain_iv/, vol/, candles/. Code: study_engine.py.", "",
          f"Sessions: TEST {days.get('TEST', 0)}, DESIGN {days.get('DESIGN', 0)}, FORWARD {days.get('FORWARD', 0)}. "
          f"Readings: {len(r)} (every 15 minutes from 09:45, both indices). No order-flow files exist for these "
          "days, so the flow part is absent and the score renormalizes over the other parts.", ""]

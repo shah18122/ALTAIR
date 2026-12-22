@@ -1,6 +1,6 @@
 # Unified engine replay test: results
 
-Pre-registration: HYPOTHESES_ENGINE.md (pushed before this run). Engine frozen at 2a0fc9c. Data: /home/user/altair-data (bars, chain_iv, vol, candles). Code: study_engine.py.
+Pre-registration: HYPOTHESES_ENGINE.md (pushed before this run). Engine frozen at 2a0fc9c. Data: altair-data bars/, chain_iv/, vol/, candles/. Code: study_engine.py.
 
 Sessions: TEST 16, DESIGN 2, FORWARD 0. Readings: 740 (every 15 minutes from 09:45, both indices). No order-flow files exist for these days, so the flow part is absent and the score renormalizes over the other parts.
 
