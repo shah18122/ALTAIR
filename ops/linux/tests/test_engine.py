@@ -374,6 +374,22 @@ class Reading(unittest.TestCase):
         stale = {x["sym"]: x["age_min"] for x in r2["integrity"]["stale"]}
         self.assertEqual(stale.get(opt(25600, "CE")), 15.0)
 
+    def test_feed_age_after_the_close_is_frozen_and_never_negative(self):
+        def late(last: pd.Timestamp, extra: pd.Timestamp | None = None) -> pd.DataFrame:
+            tp = Tape()
+            for i in range(int((last - ts(15, 0)) / en.MIN) + 1):
+                tp.index(ts(15, 0) + i * en.MIN, 25550.0)
+                tp.future(ts(15, 0) + i * en.MIN, 25600.0, 1_000_000)
+            if extra is not None:
+                tp.index(extra, 25560.0)                             # the index's closing ticks after 15:30
+            return tp.frames()[0]
+        closed = en.reading(DAY, "NIFTY", late(ts(15, 29), ts(15, 44)), wall=ts(16, 24), cfg=CFG)["integrity"]
+        self.assertEqual(closed["feed_age_min"], 0.0)                # it read -14 before 2026-12-22
+        self.assertFalse(closed["feed_stale"])
+        dead = en.reading(DAY, "NIFTY", late(ts(15, 20)), wall=ts(16, 24), cfg=CFG)["integrity"]
+        self.assertEqual(dead["feed_age_min"], 10.0)                 # stopped at 15:20: 10 minutes old at the close
+        self.assertTrue(dead["feed_stale"])
+
     def test_put_writing_reads_as_bullish_accumulation(self):
         r = en.reading(DAY, "NIFTY", self.m, self.chain, cfg=CFG)
         pe = next(c for c in r["oi"]["contracts"] if c["sym"] == opt(25550, "PE"))
