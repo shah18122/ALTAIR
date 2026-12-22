@@ -65,6 +65,7 @@
 #include <analytics/inr_rate.hpp>
 #include <analytics/greeks.hpp>
 #include <analytics/iv.hpp>
+#include <analytics/parity_forward.hpp>
 #include <analytics/vix.hpp>
 #include <app/data_audit.hpp>
 #include <app/data_policy.hpp>
@@ -427,14 +428,17 @@ public:
             const auto x = b->second.find(m);
             return x == b->second.end() ? 0 : x->second.c;
         };
-        struct Px { double paise = 0.0; const char* from = ""; };
+        // spread: ask - bid of a mid; infinite for a last trade (never used for the forward while mids exist).
+        struct Px { double paise = 0.0; const char* from = ""; double spread = -1.0; };
         const auto price = [&](const std::string* sym, std::int64_t m) -> Px {
             if (sym == nullptr) return {};
             for (const std::int64_t at : {m, m - 60}) {
                 if (const auto t = tops_.find(*sym); t != tops_.end())
                     if (const auto x = t->second.find(at); x != t->second.end())
-                        return {0.5 * static_cast<double>(x->second.bid + x->second.ask), "mid"};
-                if (const std::int64_t c = close_at(*sym, at); c > 0) return {static_cast<double>(c), "last"};
+                        return {0.5 * static_cast<double>(x->second.bid + x->second.ask), "mid",
+                                static_cast<double>(x->second.ask - x->second.bid)};
+                if (const std::int64_t c = close_at(*sym, at); c > 0)
+                    return {static_cast<double>(c), "last", std::numeric_limits<double>::infinity()};
             }
             return {};
         };
@@ -518,8 +522,18 @@ public:
                             atm = i;
                     if (atm == q.size()) continue;
                     const double K = static_cast<double>(q[atm].strike.raw());
-                    const double F = K + (px[atm].first.paise - px[atm].second.paise) * std::exp(rate * T);
-                    if (!(F > 0.0)) continue;
+                    // The expiry's forward: median put-call parity over the strikes nearest the money
+                    // (analytics/parity_forward.hpp), mids with spreads within 2 % only; last trades or
+                    // wide quotes only when nothing better is there. Was K + (C - P) e^{rT} at ONE strike.
+                    std::vector<ForwardQuote> pq;
+                    for (std::size_t i = 0; i < q.size(); ++i)
+                        if (q[i].has_call && q[i].has_put)
+                            pq.push_back({static_cast<double>(q[i].strike.raw()), px[i].first.paise, px[i].second.paise,
+                                          px[i].first.spread, px[i].second.spread});
+                    ParityForward pf = parity_forward(pq, T, rate);
+                    if (!pf.ok()) pf = parity_forward(pq, T, rate, 5, 0.0);
+                    if (!pf.ok()) continue;
+                    const double F = pf.forward;
                     const auto iv_of = [&](bool call, double paise, double strike) {
                         const auto v = implied_vol_black76(call ? OptionRight::Call : OptionRight::Put, Price{std::llround(paise)},
                                                            Price{std::llround(F)}, Price{std::llround(strike)}, Years{T}, rate);

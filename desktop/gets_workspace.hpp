@@ -84,7 +84,7 @@ public:
         rate_->setSingleStep(0.25);
         rate_->setValue(6.50);
         rate_->setSuffix(QStringLiteral(" %"));
-        rate_->setToolTip(QStringLiteral("Risk-free rate for IV and Greeks (Black-Scholes on spot); same default as the option chain"));
+        rate_->setToolTip(QStringLiteral("Risk-free rate for IV and Greeks (Black-76 on the expiry's forward); same default as the option chain"));
         status_ = new QLabel(bar);
         status_->setObjectName(QStringLiteral("getsStatus"));
         status_->setTextFormat(Qt::PlainText);
@@ -372,8 +372,9 @@ private:
         watch_view_ = make_view(page, watch_model_, QStringLiteral("getsGreekWatch"));
         v->addWidget(watch_view_, 1);
         v->addWidget(note(page, QStringLiteral(
-            "Open F&O positions plus your watch list. IV is solved from LTP (Black-Scholes on spot, "
-            "rate above); a user IV overrides it for Greeks and theoretical price. Rows without a spot "
+            "Open F&O positions plus your watch list. IV is solved from LTP (Black-76 on the expiry's "
+            "forward: put-call parity, else the same-expiry future, else spot; rate above); a user IV "
+            "overrides it for Greeks and theoretical price. Rows without a spot "
             "quote, an expiry or a solvable IV say why in Status and show — rather than a guess.")));
         watch_model_->set_edit([this](const QString& key, int column, const QVariant& value) {
             if (column != GwUserIv) return false;

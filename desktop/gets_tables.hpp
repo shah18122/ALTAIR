@@ -237,7 +237,7 @@ inline const QColor kWarn{QStringLiteral("#2DD4BF")};
 enum GetsWatchColumn : int {
     GwSymbol, GwUserIv, GwDays, GwExpiry, GwStrike, GwType, GwUnits, GwTheo, GwIv, GwLtp,
     GwTradePrice, GwMtm, GwDelta, GwDVal, GwGamma, GwGVal, GwVega, GwVVal, GwTheta, GwTVal,
-    GwExchange, GwSegment, GwUnderlying, GwSpot, GwLot, GwTradeAmt, GwTimeValue, GwStatus,
+    GwExchange, GwSegment, GwUnderlying, GwSpot, GwForward, GwLot, GwTradeAmt, GwTimeValue, GwStatus,
     GwColumnCount
 };
 
@@ -250,7 +250,7 @@ enum GetsWatchColumn : int {
         {QStringLiteral("Strike"), true},
         {QStringLiteral("Type"), true},
         {QStringLiteral("Units"), true, QStringLiteral("Signed net units (not lots). 0 for a watch-only row.")},
-        {QStringLiteral("Theoretical"), true, QStringLiteral("Black-Scholes on spot at the IV in use")},
+        {QStringLiteral("Theoretical"), true, QStringLiteral("Black-76 on the expiry's forward at the IV in use")},
         {QStringLiteral("IV %"), true, QStringLiteral("Implied volatility solved from LTP")},
         {QStringLiteral("LTP"), false},
         {QStringLiteral("Trade price"), true, QStringLiteral("Net average of the open units (broker value)")},
@@ -266,7 +266,8 @@ enum GetsWatchColumn : int {
         {QStringLiteral("Exchange"), false},
         {QStringLiteral("Mkt seg"), false},
         {QStringLiteral("Underlying"), false},
-        {QStringLiteral("Spot"), false, QStringLiteral("Underlying LTP the Greeks use")},
+        {QStringLiteral("Spot"), false, QStringLiteral("Underlying LTP (intrinsic, time value, what-if)")},
+        {QStringLiteral("Forward"), false, QStringLiteral("The expiry's forward the IV and Greeks use: put-call parity, else the same-expiry future, else spot (Black-Scholes)")},
         {QStringLiteral("Lot size"), false, QStringLiteral("From the instrument master")},
         {QStringLiteral("Trade amt"), false, QStringLiteral("Trade price x units")},
         {QStringLiteral("Time value"), false, QStringLiteral("LTP - intrinsic at spot")},
@@ -312,6 +313,10 @@ enum GetsWatchColumn : int {
         r[GwUnderlying] = text(inst.parsed ? QString::fromLatin1(inst.parsed->underlying.data()) : QString());
         const auto& spot = b.spots[leg.underlying];
         r[GwSpot] = spot ? money(spot->raw()) : blank(QStringLiteral("no quote for %1").arg(b.underlyings[leg.underlying]));
+        const QString fsrc = i < b.forward_source.size() ? b.forward_source[i] : QString();
+        r[GwForward] = option && leg.forward ? money(leg.forward->raw())
+                     : option ? blank(fsrc.isEmpty() ? QStringLiteral("no forward") : fsrc) : blank();
+        if (option && leg.forward) r[GwForward].tip = fsrc;
         r[GwLot] = leg.lot ? integer(leg.lot->raw()) : blank(QStringLiteral("instrument master not loaded"));
         const auto amount = notional_of(leg.average, leg.units);
         r[GwTradeAmt] = leg.units.raw() != 0 && amount ? money(amount->raw()) : blank();

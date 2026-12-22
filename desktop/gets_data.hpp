@@ -27,6 +27,7 @@
 #include "position_table.hpp"
 
 #include <broker/account_snapshot.hpp>
+#include <analytics/parity_forward.hpp>
 #include <instruments/fyers_symbol.hpp>
 #include <risk/option_book.hpp>
 
@@ -44,6 +45,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <vector>
 
@@ -517,6 +519,7 @@ struct GetsBook {
     std::vector<QString> underlyings;            ///< index == BookLeg::underlying (spot ticker)
     std::vector<std::optional<Price>> spots;     ///< per underlying
     std::vector<bool> watch_only;                ///< per leg: from the watch list, no position
+    std::vector<QString> forward_source;         ///< per leg: where its forward came from (options)
     BookParams params;
 };
 
@@ -525,6 +528,17 @@ struct GetsBook {
     if (it == q.by_symbol.constEnd() || !it->ok || !it->ltp || *it->ltp <= 0) return std::nullopt;
     return Price{*it->ltp};
 }
+
+/// The other right at the same strike and expiry ("...CE" <-> "...PE"); empty for any other
+/// ticker. Call it on option tickers only.
+[[nodiscard]] inline QString gets_parity_partner(const QString& symbol) {
+    if (symbol.endsWith(QStringLiteral("CE"))) return symbol.chopped(2) + QStringLiteral("PE");
+    if (symbol.endsWith(QStringLiteral("PE"))) return symbol.chopped(2) + QStringLiteral("CE");
+    return {};
+}
+
+/// A CE/PE pair whose last trades are further apart than this is not a parity quote.
+inline constexpr qint64 kGetsParityMaxGapSec = 120;
 
 /// Open positions (net != 0) and watch-list tickers, as book legs.
 /// `user_iv` maps ticker -> user IV in percent. Rows that cannot be resolved
@@ -579,6 +593,54 @@ struct GetsBook {
         for (const auto& inst : b.instruments) held = held || inst.symbol == w;
         if (!held && !w.trimmed().isEmpty()) add(w.trimmed(), 0, std::nullopt, std::nullopt, true);
     }
+    // The forward each option is priced on (risk/option_book.hpp): the median put-call parity
+    // forward over its expiry's CE/PE pairs in the quotes (gets_quote_symbols asks for every
+    // option's partner), else a future of the same expiry, else none (Black-Scholes on spot).
+    b.forward_source.assign(b.legs.size(), QString());
+    for (std::size_t i = 0; i < b.legs.size(); ++i) {
+        BookLeg& leg = b.legs[i];
+        if (leg.kind != BookLegKind::Option || !leg.expiry_known) continue;
+        const double years = static_cast<double>(leg.expiry.ns_since_epoch() - params.now.ns_since_epoch())
+                           / (365.0 * 86'400.0 * 1e9);
+        if (!(years > 0.0)) continue;
+        std::vector<ForwardQuote> pairs;
+        QStringList seen;
+        for (std::size_t j = 0; j < b.legs.size(); ++j) {
+            const BookLeg& o = b.legs[j];
+            if (o.kind != BookLegKind::Option || o.underlying != leg.underlying || !o.expiry_known
+                || o.expiry != leg.expiry)
+                continue;
+            const QString& sym = b.instruments[j].symbol;
+            const QString ce = o.right == OptionRight::Call ? sym : gets_parity_partner(sym);
+            const QString pe = gets_parity_partner(ce);
+            if (ce.isEmpty() || pe.isEmpty() || seen.contains(ce)) continue;
+            seen << ce;
+            const auto c = gets_quote_ltp(quotes, ce);
+            const auto p = gets_quote_ltp(quotes, pe);
+            if (!c || !p) continue;
+            const qint64 tc = quotes.by_symbol.value(ce).time;
+            const qint64 tp = quotes.by_symbol.value(pe).time;
+            if (tc > 0 && tp > 0 && std::llabs(tc - tp) > kGetsParityMaxGapSec) continue;
+            pairs.push_back(ForwardQuote{static_cast<double>(o.strike.raw()), static_cast<double>(c->raw()),
+                                         static_cast<double>(p->raw())});
+        }
+        const ParityForward pf = parity_forward(pairs, years, params.rate, 5, 0.0);
+        if (pf.ok()) {
+            leg.forward = Price{std::llround(pf.forward)};
+            b.forward_source[i] = QStringLiteral("put-call parity, %1 strike%2 (last trades)")
+                                      .arg(pf.strikes_used).arg(pf.strikes_used == 1 ? "" : "s");
+            continue;
+        }
+        for (const BookLeg& o : b.legs) {
+            if (o.kind == BookLegKind::Future && o.underlying == leg.underlying && o.expiry_known
+                && o.expiry == leg.expiry && o.mark && o.mark->raw() > 0) {
+                leg.forward = *o.mark;
+                b.forward_source[i] = QStringLiteral("future of the same expiry (LTP)");
+                break;
+            }
+        }
+        if (!leg.forward) b.forward_source[i] = QStringLiteral("no forward: Black-Scholes on spot, no dividend");
+    }
     for (const auto& leg : b.legs) {
         const auto& spot = b.spots[leg.underlying];
         std::optional<Price> s = spot;
@@ -589,20 +651,21 @@ struct GetsBook {
 }
 
 /// The tickers a quotes refresh must include for this account: every open
-/// position, its underlying, and the watch list.
+/// position, its underlying, the watch list, and each option's parity partner.
 [[nodiscard]] inline QStringList gets_quote_symbols(const GetsAccount& account, const QStringList& watch,
                                                     int reference_year) {
     QStringList out;
     const auto push = [&out](const QString& s) { if (!s.isEmpty() && !out.contains(s)) out << s; };
-    for (const auto& p : account.positions) {
-        if (p.net_qty == 0) continue;
-        push(p.symbol);
-        push(resolve_gets_instrument(p.symbol, nullptr, reference_year).spot_symbol);
-    }
-    for (const QString& w : watch) {
-        push(w.trimmed());
-        push(resolve_gets_instrument(w.trimmed(), nullptr, reference_year).spot_symbol);
-    }
+    // An option's partner (same strike, other right) gives its expiry's put-call parity forward.
+    const auto push_with_partner = [&](const QString& symbol) {
+        push(symbol);
+        const GetsInstrument g = resolve_gets_instrument(symbol, nullptr, reference_year);
+        push(g.spot_symbol);
+        if (g.parsed && g.parsed->kind == instruments::FyersSymbolKind::Option) push(gets_parity_partner(symbol));
+    };
+    for (const auto& p : account.positions)
+        if (p.net_qty != 0) push_with_partner(p.symbol);
+    for (const QString& w : watch) push_with_partner(w.trimmed());
     return out;
 }
 

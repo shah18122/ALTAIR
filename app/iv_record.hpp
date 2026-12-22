@@ -9,7 +9,8 @@
 // WHAT IT WRITES. At the end of each minute, for each index: among the
 // nearest expiry's strikes with both a call and a put priced in the last 60
 // seconds, the one where they are closest (at the money); the forward from
-// put-call parity there, F = K + (C - P) e^(rT) -- the options' own forward,
+// put-call parity, F = K + (C - P) e^(rT), the median over the five strikes
+// nearest the money (analytics/parity_forward.hpp) -- the options' own forward,
 // so a weekly expiry does not borrow the monthly future's carry; and the
 // Black-76 implied vol of the call and of the put, averaged. A price is the
 // mid of the best bid and ask when both stand, else the last trade. A minute
@@ -23,6 +24,7 @@
 
 #include <analytics/inr_rate.hpp>
 #include <analytics/iv.hpp>
+#include <analytics/parity_forward.hpp>
 #include <live/universe.hpp>
 
 #include <cmath>
@@ -101,14 +103,15 @@ private:
             auto& cp = pair[leg.strike];
             (leg.call ? cp.first : cp.second) = p->second.v;
         }
-        double best = std::numeric_limits<double>::infinity(), K = 0.0, c = 0.0, p = 0.0;
-        for (const auto& [k, cp] : pair) {
-            if (!(cp.first > 0.0) || !(cp.second > 0.0)) { continue; }
-            if (std::fabs(cp.first - cp.second) < best) { best = std::fabs(cp.first - cp.second); K = k; c = cp.first; p = cp.second; }
-        }
-        if (!(K > 0.0)) { return; }
-        const double F = K + (c - p) * std::exp(rate_ * T);
-        if (!(F > 0.0)) { return; }
+        // The forward: median put-call parity over the five strikes nearest the money with both legs
+        // (analytics/parity_forward.hpp); the ATM IV is read at the strike where C and P are closest.
+        std::vector<altair::ForwardQuote> fq;
+        for (const auto& [k, cp] : pair)
+            if (cp.first > 0.0 && cp.second > 0.0) { fq.push_back({k, cp.first, cp.second}); }
+        const auto pf = altair::parity_forward(fq, T, rate_);
+        if (!pf.ok()) { return; }
+        const double K = pf.anchor, F = pf.forward;
+        const double c = pair[K].first, p = pair[K].second;
         double sum = 0.0;
         int n = 0;
         for (const bool call : {true, false}) {

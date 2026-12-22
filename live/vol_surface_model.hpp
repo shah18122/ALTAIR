@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <analytics/parity_forward.hpp>
 #include <analytics/vol_surface.hpp>
 #include <live/engine.hpp>
 #include <live/models.hpp>
@@ -149,13 +150,16 @@ private:
         for (const auto& [ex, q] : by_exp) {
             const double years = d::years_to(ns, ex);
             const double sessions = d::sessions_to(today, m, ex, holidays_);
-            // Forward from put-call parity at the strike nearest spot with both mids.
-            double fwd = 0.0, best = 1e300;
+            // Forward from put-call parity: the median over the five strikes nearest the money with both
+            // mids (analytics/parity_forward.hpp); quotes wider than 2 % of the mid only if nothing else.
+            std::vector<::altair::ForwardQuote> fq;
             for (const auto& x : q)
-                if (x.call_bid > 0 && x.call_ask > x.call_bid && x.put_bid > 0 && x.put_ask > x.put_bid && std::fabs(x.strike - spot) < best) {
-                    best = std::fabs(x.strike - spot);
-                    fwd = x.strike + (0.5 * (x.call_bid + x.call_ask) - 0.5 * (x.put_bid + x.put_ask)) * std::exp(d::kRate * years);
-                }
+                if (x.call_bid > 0 && x.call_ask > x.call_bid && x.put_bid > 0 && x.put_ask > x.put_bid)
+                    fq.push_back({x.strike, 0.5 * (x.call_bid + x.call_ask), 0.5 * (x.put_bid + x.put_ask),
+                                  x.call_ask - x.call_bid, x.put_ask - x.put_bid});
+            auto pf = ::altair::parity_forward(fq, years, d::kRate);
+            if (!pf.ok()) pf = ::altair::parity_forward(fq, years, d::kRate, 5, 0.0);
+            const double fwd = pf.ok() ? pf.forward : 0.0;
             if (!(fwd > 0.0)) continue;
             const double scale = std::sqrt(years * 252.0 / sessions);
             auto smile = altair::vs::build_smile(q, fwd, years, d::kRate, scale);

@@ -7,10 +7,18 @@
 // history) mapped their columns onto Altair's types. This header is the
 // engine half; desktop/gets_* only formats what it returns.
 //
-// MODEL. Black-Scholes on SPOT (analytics/greeks.hpp), IV solved from the
-// last traded price (analytics/iv.hpp), the same basis the option chain page
-// uses. A user IV, when set, replaces the solved IV for Greeks and theoretical
-// price only; the solved IV is still reported beside it.
+// MODEL. Black-76 on the FORWARD of the leg's expiry (analytics/greeks.hpp),
+// IV solved from the last traded price (analytics/iv.hpp): NIFTY and BANKNIFTY
+// options are European and cash-settled at their own expiry, and the chain
+// page, the decoder and the live models price them the same way
+// (research/pricing/RESULTS.md, 2026-12-22). The caller supplies the forward
+// (BookLeg::forward: put-call parity, else the same-expiry future). Without
+// one the leg falls back to Black-Scholes on SPOT with BookParams'
+// dividend_yield, which is Black-76 on S x e^((r-q)T); `unit->basis` says
+// which was used (Forward or Spot). Delta is then per rupee of the forward,
+// i.e. in futures units, which is what the hedge column trades. A user IV,
+// when set, replaces the solved IV for Greeks and theoretical price only; the
+// solved IV is still reported beside it.
 //
 // UNITS. Per-unit Greeks are returned as analytics/greeks.hpp defines them
 // (paise, per year, per 1.0 of vol). Position Greeks are converted ONCE, here,
@@ -61,6 +69,9 @@ struct BookLeg {
     std::optional<Price> mark{};     ///< last traded price
     std::optional<Vol> user_vol{};   ///< user IV override (fraction, 0.15 = 15%)
     std::optional<LotSize> lot{};
+    /// Forward of this option's expiry, same units as strike. Set: Black-76 on it.
+    /// Absent: Black-Scholes on spot (Black-76 on spot x e^((r-q)T)).
+    std::optional<Price> forward{};
 };
 
 struct BookParams {
@@ -153,10 +164,13 @@ inline void position_greeks(const Greeks& g, std::int64_t units, BookLegView& v)
     if (!spot || spot->raw() <= 0) { v.issue = BookLegIssue::NoSpot; return v; }
 
     v.intrinsic = intrinsic(leg.right, *spot, leg.strike);
+    const bool on_forward = leg.forward && leg.forward->raw() > 0;
     if (leg.mark) {
         v.time_value = Price{leg.mark->raw() - v.intrinsic->raw()};
-        const auto iv = implied_vol_black_scholes(leg.right, *leg.mark, *spot, leg.strike,
-                                                  Years{v.years}, p.rate, p.dividend_yield);
+        const auto iv = on_forward
+            ? implied_vol_black76(leg.right, *leg.mark, *leg.forward, leg.strike, Years{v.years}, p.rate)
+            : implied_vol_black_scholes(leg.right, *leg.mark, *spot, leg.strike,
+                                        Years{v.years}, p.rate, p.dividend_yield);
         if (iv) v.implied = iv->vol;
     }
     v.used = leg.user_vol ? leg.user_vol : v.implied;
@@ -164,8 +178,9 @@ inline void position_greeks(const Greeks& g, std::int64_t units, BookLegView& v)
         v.issue = leg.mark ? BookLegIssue::IvUnsolved : BookLegIssue::NoMark;
         return v;
     }
-    const auto g = black_scholes(leg.right, *spot, leg.strike, Years{v.years}, *v.used,
-                                 p.rate, p.dividend_yield);
+    const auto g = on_forward
+        ? black76(leg.right, *leg.forward, leg.strike, Years{v.years}, *v.used, p.rate)
+        : black_scholes(leg.right, *spot, leg.strike, Years{v.years}, *v.used, p.rate, p.dividend_yield);
     if (!g) { v.issue = BookLegIssue::GreeksFailed; return v; }
     v.unit = *g;
     d::position_greeks(*g, leg.units.raw(), v);
@@ -287,6 +302,7 @@ summarise_book(std::span<const BookLeg> legs, std::span<const BookLegView> views
 }
 
 /// One what-if move: spot by a percentage, IV by vol points, time by days.
+/// A leg priced on a forward has its forward moved by the same percentage.
 struct BookShift {
     double spot_pct{};
     double vol_points{};
@@ -353,8 +369,13 @@ simulate_book(std::span<const BookLeg> legs, std::span<const BookLegView> views,
                 continue;
             }
             if (!(vol1 > 0.0)) { row.complete = false; continue; }
-            const auto g = black_scholes(leg.right, row.spot, leg.strike, Years{t1},
-                                         Vol{vol1}, p.rate, p.dividend_yield);
+            const bool on_forward = leg.forward && leg.forward->raw() > 0;
+            const double f1 = on_forward ? static_cast<double>(leg.forward->raw()) * s1 / s0 : 0.0;
+            const auto g = on_forward
+                ? black76(leg.right, Price{static_cast<std::int64_t>(f1 + 0.5)}, leg.strike,
+                          Years{t1}, Vol{vol1}, p.rate)
+                : black_scholes(leg.right, row.spot, leg.strike, Years{t1},
+                                Vol{vol1}, p.rate, p.dividend_yield);
             if (!g) { row.complete = false; continue; }
             pnl += units * (g->price - mark);
             BookLegView tmp{};

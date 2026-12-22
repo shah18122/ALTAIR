@@ -202,6 +202,40 @@ void test_book(const MasterIndex& master) {
           "the quote request covers open legs and their underlyings, not closed ones");
 }
 
+void test_forward_source(const MasterIndex& master) {
+    const GetsAccount a = parse_gets_account(account_json());
+    // The weekly 25000 CE trades at 180; add its PE at 150: parity F = 25000 + 30 e^(rT).
+    QByteArray raw = quotes_json();
+    raw.replace(QByteArrayLiteral(R"({"n":"NSE:NIFTY26OCTFUT")"),
+                QByteArrayLiteral(R"({"n":"NSE:NIFTY2692925000PE","s":"ok","v":{"lp":150.0}},
+      {"n":"NSE:NIFTY26OCTFUT")"));
+    const GetsQuotes q = parse_gets_quotes(raw);
+    check(q.by_symbol.contains(QStringLiteral("NSE:NIFTY2692925000PE")), "fixture: the partner PE is quoted");
+    BookParams p{};
+    p.now = kNow;
+    const GetsBook b = build_gets_book(a, q, {}, &master, {}, p, 2026);
+    const double years = static_cast<double>(b.legs[0].expiry.ns_since_epoch() - kNow.ns_since_epoch())
+                       / (365.0 * 86'400.0 * 1e9);
+    const double want = 2'500'000.0 + 3'000.0 * std::exp(p.rate * years);
+    check(b.legs[0].forward && std::fabs(static_cast<double>(b.legs[0].forward->raw()) - want) <= 1.0
+              && b.forward_source[0].startsWith(QStringLiteral("put-call parity, 1 strike")),
+          "the weekly call is priced on its parity forward (25000 + 30 e^(rT))");
+    check(b.views[0].unit && b.views[0].unit->basis == GreekBasis::Forward, "and its Greeks are Black-76");
+    check(b.legs[1].forward == std::optional<Price>{Price{2'515'000}}
+              && b.forward_source[1] == QStringLiteral("future of the same expiry (LTP)"),
+          "the monthly put has no partner quote: its forward is the held October future");
+    const GetsBook none = build_gets_book(a, parse_gets_quotes(quotes_json()), {}, &master, {}, p, 2026);
+    check(!none.legs[0].forward && none.views[0].unit && none.views[0].unit->basis == GreekBasis::Spot
+              && none.forward_source[0].startsWith(QStringLiteral("no forward")),
+          "without a partner or a future the weekly call falls back to spot and says so");
+    const QStringList need = gets_quote_symbols(a, {}, 2026);
+    check(need.contains(QStringLiteral("NSE:NIFTY2692925000PE")) && need.contains(QStringLiteral("NSE:NIFTY26OCT25500CE")),
+          "the quote request asks for each option's partner");
+    check(gets_parity_partner(QStringLiteral("NSE:NIFTY26OCT25500PE")) == QStringLiteral("NSE:NIFTY26OCT25500CE")
+              && gets_parity_partner(QStringLiteral("NSE:SBIN-EQ")).isEmpty(),
+          "partner ticker: CE <-> PE only");
+}
+
 void test_typed_snapshot(const MasterIndex& master) {
     const GetsAccount a = parse_gets_account(account_json());
     const GetsTypedAccount t = gets_typed_account(a, &master, 2026);
@@ -353,6 +387,7 @@ int main(int argc, char** argv) {
     test_quotes();
     test_instruments(master);
     test_book(master);
+    test_forward_source(master);
     test_typed_snapshot(master);
     test_workspace(master);
     std::printf("GETS: %d failure(s)\n", failures);

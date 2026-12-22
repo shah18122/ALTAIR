@@ -3,8 +3,8 @@
 // the forecast of the vol the index will realise.
 //
 // WHAT IT READS, ON EVERY QUOTE OF ITS INDEX OR ITS CHAIN (09:15 to 15:10):
-//   * IMPLIED VOL: the forward from put-call parity at the strike nearest the
-//     index (F = K + C - P, mids), the strike nearest that forward, and the
+//   * IMPLIED VOL: the forward from put-call parity (F = K + (C - P) e^{rT}, mids; the median over
+//     the five quoted strikes nearest the money), the strike nearest that forward, and the
 //     straddle's Black-76 vol twice -- at the mid (the reading) and at the
 //     bids (what a sale gets, and what the rule uses);
 //   * REALISED VOL SO FAR: squared one-minute returns of the index since the
@@ -84,6 +84,7 @@
 
 #include <analytics/inr_rate.hpp>
 #include <analytics/option_math.hpp>
+#include <analytics/parity_forward.hpp>
 #include <analytics/vol_cone.hpp>
 #include <analytics/vol_surface.hpp>
 #include <live/engine.hpp>
@@ -467,10 +468,19 @@ public:
         };
         Leg at;
         if (!nearest(r.spot, at)) { r.why = "no strike near " + live_fmt::num(r.spot, 0) + " with both legs quoted within 5 %"; return r; }
-        // Put-call parity at that strike gives the expiry's forward; the ATM strike is the one nearest it.
-        const double k0 = at.c->strike;
+        // Put-call parity gives the expiry's forward: the median over the five quoted strikes nearest the
+        // money (analytics/parity_forward.hpp), so one stale leg cannot move it. The ATM strike is the one
+        // nearest that forward. (Was K + (C - P) e^{rT} at the one strike nearest the index.)
         const double years_cal = d::years_to(ns, at.c->expiry_day);
-        r.forward = k0 + (0.5 * (at.ca + at.cb) - 0.5 * (at.pa + at.pb)) * std::exp(d::kRate * years_cal);
+        std::vector<::altair::ForwardQuote> fq;
+        for (const auto* c : calls) {
+            Leg l;
+            if (pair_at(c->strike, l))
+                fq.push_back({c->strike, 0.5 * (l.ca + l.cb), 0.5 * (l.pa + l.pb), l.ca - l.cb, l.pa - l.pb});
+        }
+        const auto pf = ::altair::parity_forward(fq, years_cal, d::kRate, 5, 0.0);   // pair_at already capped spreads
+        r.forward = pf.ok() ? pf.forward
+                            : at.c->strike + (0.5 * (at.ca + at.cb) - 0.5 * (at.pa + at.pb)) * std::exp(d::kRate * years_cal);
         if (in_.rules.max_forward_gap > 0.0 && std::fabs(r.forward / r.spot - 1.0) > in_.rules.max_forward_gap) {
             r.why = "the chain's forward " + live_fmt::num(r.forward, 1) + " is more than " + live_fmt::num(100 * in_.rules.max_forward_gap, 1)
                   + " % from the index " + live_fmt::num(r.spot, 1) + ": one of the two prices is wrong, no sale";
