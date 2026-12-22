@@ -1,0 +1,9 @@
+# Paper models the engine leaves out of the session (live/models_off.hpp).
+# One name per line, as the scoreboard shows it. Remove a line, or put '#' in
+# front, to switch that model back on; it takes effect at the next engine start.
+# Never list a hub ("OBI engine", "Diffusion engine"): the traders that read it
+# would go quiet.
+
+# 2026-12-22 audit: FAILED on the scoreboard (forward paper test: net per trade
+# <= 0, t < 2), Rs -31.6k after brokerage over 268 trades, 12 sessions.
+Diffusion option-sell NIFTY
