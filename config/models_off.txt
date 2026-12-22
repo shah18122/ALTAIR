@@ -7,3 +7,8 @@
 # 2026-12-22 audit: FAILED on the scoreboard (forward paper test: net per trade
 # <= 0, t < 2), Rs -31.6k after brokerage over 268 trades, 12 sessions.
 Diffusion option-sell NIFTY
+
+# 2026-12-23 OBI gross review: loses BEFORE costs (Rs -4.4k gross, -28.5k net,
+# 399 paper trades 11-05..12-18): fills move against it within 1 s, 10% target
+# vs ~25% stop needs >60% hits (got 59%), half the trades end on the time stop.
+OBI quoter NIFTY
