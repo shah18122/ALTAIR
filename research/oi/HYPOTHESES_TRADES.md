@@ -92,7 +92,7 @@ day's suggestion and its result (data/research/oi/live/trade_ideas.csv, pushed t
 Changing a rule, the stop level, the split or the pick after seeing results; picking on the holdout;
 dropping years. The full table is published whatever it shows.
 
-## Addendum, 2026-12-22 21:45 IST: more days from FYERS (written before its numbers)
+## Addendum, 2026-12-22 evening: more days from FYERS (written before its numbers)
 Smit: "no we need banknifty also, and how about we check fyers data also for checking more than these
 17 days".
 
@@ -124,7 +124,7 @@ whole option chain, saved every day before the contracts expire.
 4. The FYERS days' own result (net, days won, both stop fills) is reported beside the daily files' result
    for the same days. Two months of days cannot pass or fail anything.
 
-### What the first pass measured, and addendum 2 (2026-12-22 22:05 IST, written before any re-pick is run)
+### What the first pass measured, and addendum 2 (2026-12-22 evening, written before any re-pick is run)
 Measured on the FYERS days as defined above: NIFTY 20 days with both legs, entry slip 1.95%, stop slip 8.95%
 (8 stops; one of them, on an expiry day, 45%), spread within the costs; BANKNIFTY 26 days, entry slip 0.89%,
 stop slip 1.00% (4 stops), spread 0.24% over the costs. Both picks made money on those days with either stop fill. By the table of
