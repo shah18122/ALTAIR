@@ -178,6 +178,7 @@ public:
     DeskTraderModel(DeskTraderCall call, DeskVolReading vol) : call_(std::move(call)), vol_(std::move(vol)) {}
 
     static constexpr int kDecideMinute = 10 * 60 + 30;
+    static constexpr int kLateMinutes = 5;   ///< a start later than 10:35 makes no call
     /// An outside call counts for a session at most this many calendar days after it was made.
     static constexpr std::int64_t kFreshDays = 4;
 
@@ -189,6 +190,12 @@ public:
         if (decided_ || m < kDecideMinute || m > kLastEntryMinute) return;
         decided_ = true;
         if (!e.book().flat(name())) { note_ = "Holding the position resumed from earlier today to the square-off."; e.note_decision(name(), note_); return; }
+        if (m > kDecideMinute + kLateMinutes) {
+            // A restart (or a late start): the 10:30 call was the earlier run's, or was missed. Never a second call.
+            note_ = "Started at " + live_fmt::hhmm(m) + ", after 10:35: the 10:30 call is not made again; no trade.";
+            e.note_decision(name(), note_);
+            return;
+        }
         LiveDecisionScope log(e, name(), [this] {
             std::string t = note_;
             for (const auto& s : sources_) if (s.vote != 0) t += " | " + s.name + (s.vote > 0 ? " UP" : " DOWN");

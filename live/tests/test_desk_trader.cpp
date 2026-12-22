@@ -60,7 +60,7 @@ void write(const fs::path& p, const std::string& text) { std::ofstream(p) << tex
 
 /// One session to 10:35 with the given stubs; returns the engine's Desk trader position side (0 if flat).
 int session(const std::vector<std::pair<std::string, int>>& fut_votes, bool option_holder, const DeskTraderCall& call,
-            std::string* note = nullptr, bool pairs_leg = false) {
+            std::string* note = nullptr, bool pairs_leg = false, int start_k = 0) {
     const std::vector<LiveInstrument> u{inst(kLiveNiftyToken, "NIFTY", LiveKind::Index), inst(2, "NIFTY26OCTFUT", LiveKind::Future),
                                         inst(3, "NIFTY26OCT25000CE", LiveKind::Call)};
     LiveExecPolicy instant;
@@ -75,7 +75,8 @@ int session(const std::vector<std::pair<std::string, int>>& fut_votes, bool opti
     const std::int64_t day = parse_day("2026-10-05");
     const std::int64_t open_ns = (day * 86400 + 9 * 3600 + 15 * 60 - 19800) * kSec;
     // A print a minute and quotes every 5 s, so a quote is fresh at every minute's decisions.
-    for (int k = 0; k <= 80 * 12; ++k) {
+    // `start_k`: an engine (re)started then (5 s steps from 09:15) sees nothing before it.
+    for (int k = start_k; k <= 95 * 12; ++k) {
         const std::int64_t at = open_ns + k * 5 * kSec + 500'000'000;
         for (const std::uint32_t tok : {kLiveNiftyToken, 2u, 3u}) {
             const std::int64_t px = tok == 3u ? 15000 : 2500000;
@@ -145,6 +146,10 @@ int main() {
     DeskTraderCall small = call;
     small.expected_bp = -2.0;
     check(session({}, false, small) == 0, "a call that does not beat its cost is not counted");
+
+    // 12-21: restarted at 10:45, the desk made its 10:30 call again (and sold). A start after 10:35 makes none.
+    check(session({}, false, fresh, &note, false, 90 * 12) == 0 && note.find("not made again") != std::string::npos,
+          "started at 10:45: the 10:30 call is not made again");
 
     std::printf("Desk trader: %d problem(s)\n", failures);
     return failures == 0 ? 0 : 1;

@@ -116,6 +116,18 @@ int main() {
     for (const auto& t : e.book().trades()) if (t.symbol == "BANKNIFTY26OCTFUT") gross = t.gross;
     check(gross > 0.0, "and the trail locked the profit in");
 
+    {
+        // 12-21: an engine restarted at 10:45 ran the 09:15 check then and sold NIFTY
+        // on a move made 90 minutes before. A start after 09:20 reads, never enters.
+        LiveEngine late(u, nullptr, instant);
+        late.add_model(std::make_unique<LiveOhlModel>());
+        Feed g{late};
+        const std::int64_t at = open_ns + 90 * 60 * kSec;   // 10:45
+        g.trade(1, 2398000, at);
+        g.quote(1, 2398000, 2398100, at + 100'000'000, 2400000, 2400000, 2398000);
+        late.advance(at + 61 * kSec);
+        check(late.book().flat("OHL"), "started at 10:45: open = high is read, nothing is entered");
+    }
     std::printf("%s\n", failures == 0 ? "all OHL checks passed" : "OHL checks did not pass");
     return failures == 0 ? 0 : 1;
 }

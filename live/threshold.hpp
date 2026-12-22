@@ -70,8 +70,9 @@ public:
         note_.clear();
     }
     void on_minute(LiveEngine& e, int m) override {
-        // A late start (after the first second) still checks: the exchange's
-        // high and low say what the open did, whenever they are read.
+        // A late start still checks (the exchange's high and low say what the
+        // open did) but enters only up to kLateMinutes after 09:15: later the
+        // move is already made and a restart would trade it twice over.
         if (!checked_ && m >= kLiveOpenMinute) check(e, e.clock_ns());
     }
     void on_quote(LiveEngine& e, std::uint32_t token) override {
@@ -134,10 +135,12 @@ private:
         t.high = std::max(t.high, s->ltp);
         t.low = t.low == 0 ? s->ltp : std::min(t.low, s->ltp);
     }
+    static constexpr int kLateMinutes = 5;
     void check(LiveEngine& e, std::int64_t ns) {
         checked_ = true;
         LiveDecisionScope log(e, name(), [this] { return note_; });
         int entered = 0, signals = 0;
+        const bool late = live_minute_of_day(live_ist_minute_index(ns)) > kLiveOpenMinute + kLateMinutes;
         for (const LiveInstrument* f : futures(e)) {
             const LiveState* s = e.state(f->token);
             LiveOhlLeg l;
@@ -154,6 +157,17 @@ private:
             }
             if (l.open == l.high && l.low < l.open) l.signal = -1;
             else if (l.open == l.low && l.high > l.open) l.signal = 1;
+            if (const LivePosition* held = e.book().position(name(), f->token); held != nullptr) {
+                // A restart: the position this rule opened earlier today. The stop
+                // and the trail watch it again; nothing is opened.
+                l.signal = held->side;
+                l.stop = l.signal < 0 ? static_cast<double>(l.high) / 100.0 * (1.0 + r_.stop_pct / 100.0)
+                                      : static_cast<double>(l.low) / 100.0 * (1.0 - r_.stop_pct / 100.0);
+                l.entered = true;
+                l.note = "resumed";
+                legs_[f->token] = l;
+                continue;
+            }
             if (l.signal == 0) { legs_[f->token] = l; continue; }
             ++signals;
             l.stop = l.signal < 0 ? static_cast<double>(l.high) / 100.0 * (1.0 + r_.stop_pct / 100.0)
@@ -161,6 +175,7 @@ private:
             std::string why;
             const std::string reason = std::string(l.signal < 0 ? "open = high " : "open = low ")
                                      + live_fmt::num(static_cast<double>(l.open) / 100.0) + ", stop " + live_fmt::num(l.stop);
+            if (late) { l.note = "after 09:20: not entered"; legs_[f->token] = l; continue; }
             if (e.stale()) { l.note = "feed stale: not entered"; legs_[f->token] = l; continue; }
             if (e.book().open(name(), *f, l.signal, r_.lots, ns, reason, false, &why)) {
                 l.entered = true;
@@ -171,7 +186,8 @@ private:
             legs_[f->token] = l;
         }
         note_ = "09:15 check at " + live_fmt::hhmm(live_minute_of_day(live_ist_minute_index(ns))) + ": " + std::to_string(signals)
-              + " signal(s) among " + std::to_string(legs_.size()) + " futures, " + std::to_string(entered) + " entered.";
+              + " signal(s) among " + std::to_string(legs_.size()) + " futures, " + std::to_string(entered) + " entered"
+              + (late ? " (past 09:20: the open's rule enters no later)." : ".");
     }
     /// The stop and the trail, on every quote of a held future.
     void manage(LiveEngine& e, std::uint32_t token, std::int64_t ns) {

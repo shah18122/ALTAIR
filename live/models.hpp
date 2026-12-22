@@ -60,6 +60,19 @@ namespace live_model_detail {
     return s;
 }
 
+/// Minutes of slack at the open for bars_cover_open().
+inline constexpr int kOpenCoverSlack = 5;
+
+/// Whether today's one-minute bars reach back to the open (09:20 at the
+/// latest). An engine restarted mid-session holds only the bars since it
+/// started, so the realised vol so far read from them is too low and an
+/// IV >= RV gate passes when it should not (12-21: a 10:45 restart read
+/// BANKNIFTY's intraday vol as 0.00 and every straddle sold at once).
+[[nodiscard]] inline bool bars_cover_open(const std::vector<LiveBar>& bars, int minute) {
+    if (minute <= kLiveOpenMinute + kOpenCoverSlack) return true;
+    return !bars.empty() && bars.front().start_of_day() <= kLiveOpenMinute + kOpenCoverSlack;
+}
+
 /// Remaining share of the session's variance after minute `m`, linear in time.
 [[nodiscard]] inline double remaining_fraction(int m) {
     const double left = static_cast<double>(kLiveCloseMinute - m) / static_cast<double>(kLiveCloseMinute - kLiveOpenMinute);
@@ -157,6 +170,11 @@ public:
                 traded_today_ = true;
                 note_ = "Resumed at " + live_fmt::hhmm(m) + ": holding " + (call_ ? call_->symbol : std::string()) + (call_ && put_ ? " and " : "")
                       + (put_ ? put_->symbol : std::string()) + " sold earlier today" + (stop_ > 0.0 ? "; the stop watches them." : ".");
+                e.note_decision(name(), note_);
+            } else if (const std::int64_t t = e.book().last_open_ns(name()); t > 0 && live_day_of(live_ist_minute_index(t)) == e.today()) {
+                // A restart after the legs were bought back (the stop): one sale a day.
+                traded_today_ = true;
+                note_ = "Resumed at " + live_fmt::hhmm(m) + ": the strangle sold earlier today is already bought back; no second sale.";
                 e.note_decision(name(), note_);
             } else if (m <= kLastEntryMinute) {
                 LiveDecisionScope log(e, name(), [this] { return note_; });
