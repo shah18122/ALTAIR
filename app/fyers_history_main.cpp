@@ -64,8 +64,8 @@ struct Session { std::string client; std::string access; };
 }
 
 [[nodiscard]] bool csv(const std::vector<altair::RawCandle>& candles,
-                       std::string& output) {
-    output = "time,open,high,low,close,volume\n";
+                       std::string& output, bool oi = false) {
+    output = oi ? "time,open,high,low,close,volume,oi\n" : "time,open,high,low,close,volume\n";
     for (const auto& candle : candles) {
         output += altair::format_ist(candle.ts_ns);
         for (const double price : {candle.open, candle.high, candle.low, candle.close}) {
@@ -78,6 +78,14 @@ struct Session { std::string client; std::string access; };
             static_cast<std::uint64_t>(candle.volume));
         if (encoded.ec != std::errc{}) return false;
         output.append(volume, encoded.ptr);
+        if (oi) {   // blank = FYERS sent none for this candle
+            output.push_back(',');
+            if (candle.oi_known) {
+                const auto o = std::to_chars(volume, volume + sizeof(volume), static_cast<std::uint64_t>(candle.oi));
+                if (o.ec != std::errc{}) return false;
+                output.append(volume, o.ptr);
+            }
+        }
         output.push_back('\n');
     }
     return true;
@@ -87,7 +95,7 @@ void usage(const char* executable) {
     std::printf(
         "FYERS read-only OHLCV audit fetch (dry-run by default).\n\n"
         "  %s --symbol NSE:NIFTY50-INDEX --resolution 1 --from YYYY-MM-DD\n"
-        "     --to YYYY-MM-DD --out PATH [--continuous] [--force] [--go]\n\n"
+        "     --to YYYY-MM-DD --out PATH [--continuous] [--oi] [--force] [--go]\n\n"
         "  %s --symbol NSE:SBIN-EQ --from YYYY-MM-DD --to YYYY-MM-DD\n"
         "     --out-1m PATH --out-5m PATH [--go]\n\n"
         "The first form fetches one documented FYERS resolution. The audit form\n"
@@ -95,6 +103,8 @@ void usage(const char* executable) {
         "chunks are sent 350 ms apart (FYERS allows 200 requests a minute).\n"
         "--continuous sets cont_flag=1: a futures symbol returns the stitched\n"
         "near-month series instead of that one contract.\n"
+        "--oi sets oi_flag=1 and writes FYERS's open interest as a last column (blank\n"
+        "where it sends none): futures and options.\n"
         "Existing files are never overwritten unless --force is explicit.\n",
         executable, executable);
 }
@@ -102,7 +112,7 @@ void usage(const char* executable) {
 
 int main(int argc, char** argv) {
     std::string symbol, from, to, out1, out5, resolution, out_path;
-    bool go = false, force = false, continuous = false;
+    bool go = false, force = false, continuous = false, oi = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
         auto value = [&](std::string& target) {
@@ -119,6 +129,7 @@ int main(int argc, char** argv) {
         else if (arg == "--out") { if (!value(out_path)) return 2; }
         else if (arg == "--force") force = true;
         else if (arg == "--continuous") continuous = true;
+        else if (arg == "--oi") oi = true;
         else if (arg == "--go") go = true;
         else if (arg == "--help" || arg == "-h") { usage(argv[0]); return 0; }
         else { usage(argv[0]); return 2; }
@@ -127,7 +138,7 @@ int main(int argc, char** argv) {
     const bool audit = !out1.empty() || !out5.empty();
     if (symbol.empty() || from.empty() || to.empty() || single == audit
         || (single && (resolution.empty() || out_path.empty()))
-        || (audit && (out1.empty() || out5.empty() || out1 == out5))) {
+        || (audit && (out1.empty() || out5.empty() || out1 == out5 || oi))) {
         usage(argv[0]); return 2;
     }
     const auto print_requests = [&](std::string_view iv) -> bool {
@@ -135,7 +146,7 @@ int main(int argc, char** argv) {
         if (!chunks) return false;
         for (const auto& chunk : *chunks) {
             const auto request = altair::fyers_history::uri(
-                symbol, iv, chunk.from, chunk.to, continuous);
+                symbol, iv, chunk.from, chunk.to, continuous, oi);
             if (!request) return false;
             std::printf("GET https://api-t1.fyers.in%s\n", request->c_str());
         }
@@ -176,7 +187,7 @@ int main(int argc, char** argv) {
             if (!first_chunk) std::this_thread::sleep_for(std::chrono::milliseconds{350});
             first_chunk = false;
             const auto request = altair::fyers_history::uri(
-                symbol, iv, chunk.from, chunk.to, continuous);
+                symbol, iv, chunk.from, chunk.to, continuous, oi);
             if (!request) return std::nullopt;
             const auto response = altair::https_get_auth("api-t1.fyers.in", *request,
                 *authorization, std::chrono::seconds{30});
@@ -227,10 +238,13 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::string output;
-        if (!csv(*bars, output)
+        if (!csv(*bars, output, oi)
             || !altair::dataset::replace_file_checked(out_path, output)) return 1;
+        std::size_t with_oi = 0;
+        for (const auto& b : *bars) with_oi += b.oi_known && b.oi > 0;
         std::printf("wrote %zu FYERS bars at resolution %s\n",
                     bars->size(), resolution.c_str());
+        if (oi) std::printf("%zu of them carry open interest\n", with_oi);
         return 0;
     }
     const auto bars1 = fetch("1");

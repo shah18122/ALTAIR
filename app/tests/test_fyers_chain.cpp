@@ -106,6 +106,13 @@ void test_day_close() {
     const std::vector<fc::Bar> early{{ist(d, 9, 15), 0, 0, 0, 100.0, 1}, {ist(d, 13, 0), 0, 0, 0, 90.0, 1}};
     check(!fc::day_close(early), "a contract last traded at 13:00 has no close");
     check(fc::ist_day(ist(d, 0, 10)) == d && fc::ist_day(ist(d, 23, 50)) == d, "IST day boundaries, not UTC");
+    check(fc::minutes_header() == "ticker,time,open,high,low,close,volume,oi\n"
+              && fc::minute_row("NSE:NIFTY26OCT25100CE", {ist(d, 9, 15), 1, 3, 0.5, 2.05, 650, 1300})
+                     == "NSE:NIFTY26OCT25100CE,2026-10-27T09:15:00+05:30,1.00,3.00,0.50,2.05,650,1300\n",
+          "a minute row carries FYERS's open interest last");
+    check(fc::minute_row("NSE:NIFTY50-INDEX", {ist(d, 9, 15), 1, 3, 0.5, 2.05, 0})
+              == "NSE:NIFTY50-INDEX,2026-10-27T09:15:00+05:30,1.00,3.00,0.50,2.05,0,\n",
+          "no open interest is blank, not 0");
 }
 
 void test_load() {

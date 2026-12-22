@@ -55,9 +55,11 @@ chunk_requests(std::string_view resolution, std::string_view from,
 }
 
 /// FYERS date_format=1 uses YYYY-MM-DD and returns epoch-second candles.
+/// `oi` sets oi_flag=1: open interest as a seventh field of each candle, for
+/// futures and options (without it FYERS sends none).
 [[nodiscard]] inline std::expected<std::string, Error>
 uri(std::string_view symbol, std::string_view resolution,
-    std::string_view from, std::string_view to, bool continuous = false) {
+    std::string_view from, std::string_view to, bool continuous = false, bool oi = false) {
     std::int64_t from_day = 0, to_day = 0;
     if (!valid_symbol(symbol)) return std::unexpected(Error::InvalidSymbol);
     if (!valid_resolution(resolution)) return std::unexpected(Error::InvalidResolution);
@@ -73,6 +75,7 @@ uri(std::string_view symbol, std::string_view resolution,
     result.append(to);
     result += "&cont_flag=";
     result += continuous ? '1' : '0';
+    if (oi) result += "&oi_flag=1";
     return result;
 }
 
@@ -103,7 +106,8 @@ inline bool number(std::string_view text, std::size_t& at, double& value) {
 }
 } // namespace detail
 
-/// Parse {"s":"ok","candles":[[epoch_s,o,h,l,c,v], ...]}.
+/// Parse {"s":"ok","candles":[[epoch_s,o,h,l,c,v], ...]}, and the seventh
+/// field oi_flag=1 adds (open interest; null or absent = not known).
 ///
 /// Strict by default: one impossible candle (high below open or close, low
 /// above them, a price <= 0, a fractional volume) or a stamp out of order
@@ -147,6 +151,16 @@ parse(std::string_view body, std::size_t* dropped = nullptr) {
             }
         }
         detail::ws(body, at);
+        double oi = 0.0;
+        bool oi_known = false;
+        if (at < body.size() && body[at] == ',') {
+            ++at;
+            detail::ws(body, at);
+            if (body.substr(at, 4) == "null") at += 4;
+            else if (detail::number(body, at, oi)) oi_known = oi >= 0;
+            else return std::unexpected(Error::BadField);
+            detail::ws(body, at);
+        }
         if (at >= body.size() || body[at++] != ']')
             return std::unexpected(Error::Malformed);
         if (field[0] <= 0 || std::floor(field[0]) != field[0]
@@ -168,6 +182,8 @@ parse(std::string_view body, std::size_t* dropped = nullptr) {
         candle.ts_ns = static_cast<std::int64_t>(field[0]) * 1'000'000'000LL;
         candle.open = field[1]; candle.high = field[2]; candle.low = field[3];
         candle.close = field[4]; candle.volume = field[5];
+        candle.oi = oi_known ? oi : 0.0;
+        candle.oi_known = oi_known;
         output.push_back(candle);
     }
     detail::ws(body, at);
