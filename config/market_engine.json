@@ -1,0 +1,114 @@
+{
+  "_about": "Thresholds and weights of the market intelligence engine (research/oi/engine.py). Every number the OI live tab's reading uses lives here. The score is descriptive until it passes the acceptance rule in research/oi/README.md; weights are fit only on dev data, walk-forward.",
+  "stale_after_min": 5,
+  "feed_stale_after_min": 2,
+  "sync_tolerance_min": 1,
+  "atm_band_steps": 1,
+  "near_atm_steps": 5,
+  "oi": {
+    "z_min": 2.0,
+    "min_history": 10,
+    "accumulation_share": 0.6,
+    "agree_bonus": 0.2,
+    "disagree_penalty": 0.1,
+    "base_confidence": 0.4,
+    "weak_confidence": 0.15,
+    "shift_pp": 2.0,
+    "aggressor_min": 0.1,
+    "iv_min": 0.0005,
+    "accumulation_min_contracts": 2
+  },
+  "near_expiry_days": 2,
+  "near_expiry_oi_weight": 0.5,
+  "flow": {
+    "aggressor_share": 0.6,
+    "volume_median_bars": 20,
+    "absorption_obi": 0.2,
+    "churn_volume_x": 2.0,
+    "churn_move_atr": 0.1
+  },
+  "parity": {
+    "extra_rs": 0.5,
+    "persist_min": 3,
+    "wide_spread_pct": 2.0,
+    "tick_rs": 0.05,
+    "fallback_spread_pct": 0.25
+  },
+  "sr": {
+    "fractal_k": 2,
+    "zone_atr_mult": 0.25,
+    "touch_atr_mult": 0.1,
+    "break_atr_mult": 0.1,
+    "break_bars": 2,
+    "max_per_side": 3,
+    "half_life_min": 120,
+    "new_min": 15,
+    "wall_strikes": 2,
+    "recent_break_min": 30
+  },
+  "trend": {
+    "timeframes": [
+      1,
+      3,
+      5,
+      15,
+      30,
+      60
+    ],
+    "daily": true,
+    "w_pos": 0.4,
+    "w_ema": 0.3,
+    "w_struct": 0.3,
+    "strong": 0.6,
+    "call": 0.2,
+    "ema_fast": 9,
+    "ema_slow": 21,
+    "atr": 14,
+    "fractal_k": 2,
+    "structure_tf": 60,
+    "score_tfs": [
+      5,
+      15,
+      60
+    ],
+    "warmup_sessions": 5,
+    "daily_sessions": 60
+  },
+  "pcr": {
+    "percentile_sessions": 60,
+    "min_sessions": 20,
+    "change_scale": 0.1,
+    "extreme_pct": 90
+  },
+  "score": {
+    "weights": {
+      "structure": 20,
+      "oi": 20,
+      "flow": 20,
+      "delta": 15,
+      "volume_premium": 10,
+      "sr": 10,
+      "pcr": 5
+    },
+    "oi_pcr_cap": 25,
+    "bands": [
+      [
+        0.6,
+        "strong"
+      ],
+      [
+        0.35,
+        ""
+      ],
+      [
+        0.15,
+        "mildly"
+      ]
+    ],
+    "conflict": 0.3,
+    "rv_top_pct": 90,
+    "min_rv_sessions": 10,
+    "rr_delta": 0.25,
+    "rr_scale": 0.01
+  }
+}

@@ -316,6 +316,10 @@ class Runner(unittest.TestCase):
                 self.assertEqual(saved["indices"][0]["symbol"], "NIFTY")
                 self.assertIsNone(saved["as_of"])     # a replay has no live feed to follow
                 self.assertEqual(out["indices"][0]["forecast"]["live"]["today"]["n"], 0)
+                eng = saved["indices"][0]["engine"]             # the unified engine rides along
+                self.assertEqual(eng["as_of"], out["indices"][0]["engine"]["as_of"])
+                self.assertIn("parts", eng["score"])
+                self.assertIsNone(eng["integrity"]["feed_age_min"])   # no wall clock in a replay
                 json.dumps(out)      # plain JSON: no numpy values left
 
 
