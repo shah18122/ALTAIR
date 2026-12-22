@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""ops/linux/oi_live.py -- the OI monitor, live: every minute in market hours, marked to market.
+"""ops/linux/oi_live.py -- LIVE OI, the only OI system: every minute in market hours, marked to market.
 
 Each minute: `altair_store decode` of today's recorder tape into a scratch folder (it only reads
 the tape; nice 19, idle I/O; a second early in the day, about a minute for the ~2 GB tape of the
 last hour, when the passes run back to back), then research/oi/live.py on the 1-minute bars and
-chain IV, with yesterday's book from the NSE end-of-day cache (ops/linux/oi_monitor.py) for the
+chain IV, with yesterday's book from the NSE end-of-day cache (ops/linux/nse_eod.py) for the
 entry price of the OI open before today. Who is writing, buying, rolling straddles, hedging,
 trading intraday or trapped, each group's Rs mark to market, and the pre-registered direction
 forecast with its tested and live hit rates (research/oi/HYPOTHESES_LIVE.md, RESULTS_LIVE.md).
@@ -45,7 +45,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from altair_ops import ROOT, IST, ist_now, log, tool  # noqa: E402
 
-import oi_monitor as om  # noqa: E402  (sets the NSE cache path and imports research/oi)
+import nse_eod as eod  # noqa: E402  (sets the NSE cache path and imports research/oi)
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
@@ -88,10 +88,10 @@ def decode(day: dt.date, root: Path) -> tuple[Path, Path] | None:
 
 
 def nse_book(day: dt.date) -> pz.TrappedBook | None:
-    """Entry prices of the OI open before `day`, from the NSE files (oi_monitor's cache)."""
+    """Entry prices of the OI open before `day`, from the NSE end-of-day cache (ops/linux/nse_eod.py)."""
     book, n = pz.TrappedBook(), 0
-    for d in om.weekdays_back(day - dt.timedelta(days=1), om.WARMUP):
-        rows = om.nse_rows(d)
+    for d in eod.weekdays_back(day - dt.timedelta(days=1), eod.WARMUP):
+        rows = eod.nse_rows(d)
         if rows is not None:
             book.update(rows)
             n += 1

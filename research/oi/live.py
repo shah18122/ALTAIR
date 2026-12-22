@@ -252,7 +252,7 @@ class LiveDay:
             c.prev_oi, c.prev_close = p.oi, p.last
         if not np.isfinite(c.prev_oi) and len(today):
             first = today.iloc[0]          # no snapshot and no NSE row: start from the first minute
-            c.prev_oi = _f(first.oi) if np.isfinite(_f(first.oi)) else 0.0
+            c.prev_oi = _f(first.oi) if np.isfinite(_f(first.oi)) else math.nan   # unknown, never 0
             c.prev_close = _f(first.open) if np.isfinite(_f(first.open)) else _f(first.close)
         if not np.isfinite(c.prev_close) and p is not None:
             c.prev_close = p.last
@@ -445,17 +445,28 @@ class LiveDay:
             return {}
 
         def table(attr: str) -> pd.DataFrame:
+            """Strike x (oi_ce, oi_pe); a side not subscribed or not yet seen stays NaN, never 0."""
             d = pd.DataFrame([{"strike": c.strike, "right": c.right, "oi": getattr(c, attr)} for c in opts])
-            t = d.pivot_table(index="strike", columns="right", values="oi", aggfunc="sum").fillna(0.0)
+            d = d[np.isfinite(d.oi.astype(float))]
+            t = d.pivot_table(index="strike", columns="right", values="oi", aggfunc="sum") if len(d) else pd.DataFrame()
             t = t.rename(columns={"CE": "oi_ce", "PE": "oi_pe"})
             for k in ("oi_ce", "oi_pe"):
                 if k not in t:
-                    t[k] = 0.0
+                    t[k] = np.nan
             return t
+
+        def paired(t: pd.DataFrame) -> pd.DataFrame:
+            """Only strikes with BOTH sides known: a strike whose put is not subscribed must not count as
+            zero put OI in the PCR or in max pain."""
+            return t.dropna(subset=["oi_ce", "oi_pe"])
+
         t, t0 = table("oi"), table("prev_oi")
-        pw, cw = pz.walls(t)
-        return {"pcr": pz.pcr(t), "pcr_open": pz.pcr(t0), "max_pain": pz.max_pain(t), "put_wall": pw, "call_wall": cw,
-                "strikes_from": float(t.index.min()), "strikes_to": float(t.index.max())}
+        both, both0 = paired(t), paired(t0)
+        pw, cw = pz.walls(t.fillna(0.0))           # a wall is a strike that IS there: NaN only drops out
+        return {"pcr": pz.pcr(both), "pcr_open": pz.pcr(both0), "max_pain": pz.max_pain(both), "put_wall": pw, "call_wall": cw,
+                "pcr_strikes": int(len(both)),
+                "strikes_from": float(t.index.min()) if len(t) else math.nan,
+                "strikes_to": float(t.index.max()) if len(t) else math.nan}
 
     def _future_view(self, futs: list[Contract], end) -> dict | None:
         if not futs:

@@ -179,14 +179,10 @@ def main() -> int:
     sb = s / "runs" / day / "scoreboard.csv"
     if sb.is_file():
         plain(sb, f"scoreboard/{day}.csv")
-    # OI positioning (ops/linux/oi_monitor.py): the daily findings table and every day's JSON
-    # (the NSE version of a day is written at 20:00, after that day's 15:47 push: send all).
+    # OI live (ops/linux/oi_live.py), the only OI system: every direction call, scored, and each
+    # day's last view. (The old nightly OI tab's findings.csv and daily JSON, research/oi/daily/ in
+    # altair-data, stay there as history; nothing writes them any more.)
     oi_dir = ROOT / "data" / "research" / "oi"
-    if (oi_dir / "findings.csv").is_file():
-        plain(oi_dir / "findings.csv", "research/oi/findings.csv")
-    for f in sorted(oi_dir.glob("[0-9][0-9][0-9][0-9]/*.json")):
-        plain(f, f"research/oi/daily/{f.parent.name}/{f.name}")
-    # OI live (ops/linux/oi_live.py): every direction call, scored, and each day's last view.
     lv = oi_dir / "live"
     if (lv / "forecasts.csv").is_file():
         plain(lv / "forecasts.csv", "research/oi/live/forecasts.csv")

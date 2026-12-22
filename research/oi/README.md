@@ -8,8 +8,7 @@ market may move.
 |---|---|
 | `positioning.py` | The maths, shared by the monitor and the study: participant views, build-up classes, PCR, max pain, OI walls, trapped book |
 | `fetch_nse.py` | NSE participant-wise OI and index F&O end-of-day files (allowed "if needed" since 2026-12-10), cached and tagged apart from FYERS |
-| `../../ops/linux/oi_monitor.py` | The daily monitor, run by the nightly at 15:47 (FYERS bars, near ATM) and 20:00 (NSE, full chain) |
-| `../../desktop/oi_positioning_panel.hpp` | Models > Vol Forecasts > **OI** tab (Ctrl+K: "Vol Forecasts") |
+| `../../ops/linux/nse_eod.py` | Keeps the NSE end-of-day cache filled (nightly step 6d). Fetch only: LIVE OI starts each day from the book built from it |
 | `HYPOTHESES.md` | The test, committed before it ran |
 | `HYPOTHESES_EVENTS.md`, `study_events.py` -> `RESULTS_EVENTS.md` | Event study: the move after each condition |
 | `HYPOTHESES_FLOWS.md`, `study_flows.py` -> `RESULTS_FLOWS.md` | Inferred participants and abnormality flags, and their test |
@@ -24,7 +23,16 @@ market may move.
 | `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
 | `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
 
-## What the monitor shows
+## LIVE OI is the only OI system (2026-12-22)
+
+The nightly OI monitor (`ops/linux/oi_monitor.py`) and its desktop "OI" tab were removed on
+2026-12-22: two OI pipelines gave two answers. LIVE OI (`live.py`, `ops/linux/oi_live.py`, the
+"OI live" tab) is the only OI view. What stays from the nightly side is research data only: the
+NSE cache (kept current by `ops/linux/nse_eod.py`), the studies below and their results, and
+the old daily JSON/findings already in altair-data (`research/oi/daily/`, history, not written
+any more). The sections below describe what the removed monitor showed and what was tested.
+
+## What the monitor showed (removed 2026-12-22)
 
 - **Participants**: index futures long/short, net and change; index options net
   (calls long - short - puts long + short) and change, per FII / DII / Pro / Client.

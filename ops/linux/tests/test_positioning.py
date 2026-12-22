@@ -1,4 +1,4 @@
-"""Tests for research/oi/positioning.py and ops/linux/oi_monitor.py on hand-made chains."""
+"""Tests for research/oi/positioning.py and ops/linux/nse_eod.py on hand-made chains."""
 from __future__ import annotations
 
 import csv
@@ -125,42 +125,77 @@ class Inferred(unittest.TestCase):
         self.assertGreater(pz.zscore(h, 10.0), 2)
 
 
-class Monitor(unittest.TestCase):
-    def test_end_to_end_from_cache(self):
-        with tempfile.TemporaryDirectory() as t:
-            cache = Path(t) / "nse_oi"
-            os.environ["ALTAIR_OI_CACHE"] = str(cache)
-            for mod in ("fetch_nse", "oi_monitor"):
-                sys.modules.pop(mod, None)
-            import oi_monitor as om
-            om.OUT = Path(t) / "out"
-            om.LIVE = Path(t) / "live"
-            days = ["2026-12-15", "2026-12-16"]
-            for i, d in enumerate(days):
-                f = cache / "fo" / "2026" / f"{d}.csv.gz"
-                f.parent.mkdir(parents=True, exist_ok=True)
-                df = day_rows(d, 100 - 2 * i, 1000 + 200 * i, {100: (5 - 2 * i, 100 + 200 * i)}, {100: (5 + 2 * i, 100)})
-                with gzip.open(f, "wt") as g:
-                    df[COLS].to_csv(g, index=False)
-                p = cache / "participant" / "2026" / f"fao_participant_oi_{d[8:]}{d[5:7]}{d[:4]}.csv"
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(PART.format(fs=90 + 10 * i))
-            om.fyers_spot = lambda day, sym: 98.0
-            self.assertEqual(om.run(pd.Timestamp("2026-12-16").date(), go=True, fetch=False), 0)
-            j = json.loads((om.LIVE / "latest.json").read_text())
-            self.assertEqual(j["source"], "nse")
-            fii = next(p for p in j["participants"] if p["type"] == "FII")
-            self.assertEqual(fii["fut_net_chg"], -10)
-            n = j["indices"][0]
-            self.assertEqual(n["symbol"], "NIFTY")
-            self.assertEqual(n["future"]["build"], pz.SHORT_BUILD)
-            self.assertIn("short build-up", n["reading"])
-            rows = list(csv.DictReader(io.StringIO((om.OUT / "findings.csv").read_text())))
-            self.assertEqual([(r["day"], r["symbol"], r["source"]) for r in rows], [("2026-12-16", "NIFTY", "nse")])
-            # a second run of the same day replaces its row
-            self.assertEqual(om.run(pd.Timestamp("2026-12-16").date(), go=True, fetch=False), 0)
-            self.assertEqual(len(list(csv.DictReader(io.StringIO((om.OUT / "findings.csv").read_text())))), 1)
-            self.assertFalse(any(isinstance(v, float) and math.isnan(v) for v in n.values()))
+class MissingIsNotZero(unittest.TestCase):
+    def test_strike_new_to_a_partial_window_is_not_build_up(self):
+        prev = pz.chain(day_rows("2026-12-15", 100, 1000, {100: (5, 100)}, {100: (5, 100)}), "2026-12-22")
+        today = pz.chain(day_rows("2026-12-16", 101, 1000, {100: (6, 120), 150: (2, 5000)}, {100: (4, 90)}), "2026-12-22")
+        sc = pz.strike_changes(today, prev)
+        self.assertTrue(math.isnan(sc.loc[150, "doi_ce"]))          # came into view: unknown, not +5000
+        self.assertEqual(sc.loc[150, "build_ce"], pz.FLAT)
+        self.assertEqual(sc.loc[100, "doi_ce"], 20)
+        self.assertEqual(sc.loc[100, "build_ce"], pz.LONG_BUILD)
+        full = pz.strike_changes(today, prev, new_is_zero=True)      # NSE full chain: not listed = 0 OI
+        self.assertEqual(full.loc[150, "doi_ce"], 5000)
+
+    def test_option_classes_point_the_right_way(self):
+        self.assertEqual(pz.market_direction(pz.LONG_BUILD, "XX"), 1)
+        self.assertEqual(pz.market_direction(pz.LONG_BUILD, "CE"), 1)
+        self.assertEqual(pz.market_direction(pz.LONG_BUILD, "PE"), -1)      # puts bought: bearish
+        self.assertEqual(pz.market_direction(pz.SHORT_BUILD, "PE"), 1)      # puts written: bullish
+        self.assertEqual(pz.market_direction(pz.SHORT_COVER, "CE"), 1)
+        self.assertEqual(pz.market_direction(pz.LONG_UNWIND, "PE"), 1)
+        self.assertEqual(pz.market_direction(pz.FLAT, "PE"), 0)
+
+
+class NseEod(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["ALTAIR_OI_CACHE"] = str(Path(self.tmp.name) / "nse_oi")
+        for mod in ("fetch_nse", "nse_eod"):
+            sys.modules.pop(mod, None)
+        import nse_eod
+        self.eod = nse_eod
+
+    def tearDown(self):
+        os.environ.pop("ALTAIR_OI_CACHE", None)
+        for mod in ("fetch_nse", "nse_eod"):
+            sys.modules.pop(mod, None)
+        self.tmp.cleanup()
+
+    def test_weekdays_and_cached_rows(self):
+        import datetime as dt
+        days = self.eod.weekdays_back(dt.date(2026, 12, 21), 3)          # Monday
+        self.assertEqual(days, [dt.date(2026, 12, 17), dt.date(2026, 12, 18), dt.date(2026, 12, 21)])
+        self.assertIsNone(self.eod.nse_rows(dt.date(2026, 12, 18)))
+        f = self.eod.CACHE / "fo" / "2026" / "2026-12-18.csv.gz"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(f, "wt") as g:
+            day_rows("2026-12-18", 100, 1000, {100: (5, 100)}, {100: (5, 100)})[COLS].to_csv(g, index=False)
+        rows = self.eod.nse_rows(dt.date(2026, 12, 18))
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(isinstance(x, str) for x in rows.expiry))       # expiry compared as text downstream
+
+    def test_fetch_skips_today_before_nse_publishes_and_never_marks_it_missing(self):
+        import datetime as dt
+        from unittest import mock
+        asked = []
+
+        def fake(d, missing):
+            asked.append(d)
+            if d == dt.date(2026, 12, 18):
+                missing.add(d.isoformat())                                # a holiday answers 404
+        self.eod.WARMUP = 3
+        day = dt.date(2026, 12, 21)
+        with mock.patch.object(self.eod.fetch_nse, "fetch_day", side_effect=fake):
+            r = self.eod.fetch(day, now=dt.datetime(2026, 12, 21, 15, 47, tzinfo=self.eod.ist_now().tzinfo))
+            self.assertTrue(r["skipped_today"])
+            self.assertEqual(asked, [dt.date(2026, 12, 17), dt.date(2026, 12, 18)])
+            asked.clear()
+            r = self.eod.fetch(day, now=dt.datetime(2026, 12, 21, 20, 0, tzinfo=self.eod.ist_now().tzinfo))
+            self.assertFalse(r["skipped_today"])
+            self.assertIn(day, asked)
+        missing = (self.eod.CACHE / "missing.txt").read_text().split()
+        self.assertEqual(missing, ["2026-12-18"])
 
 
 if __name__ == "__main__":

@@ -37,7 +37,6 @@
 #include "backtests_page.hpp"
 #include "trade_log_tabs.hpp"
 #include "bank_pairs_panel.hpp"
-#include "oi_positioning_panel.hpp"
 #include "oi_live_panel.hpp"
 #include "vol_surface_panel.hpp"
 #include "daily_findings_page.hpp"
@@ -1499,7 +1498,6 @@ private:
             auto* vol_tabs = new QTabWidget(this);
             vol_tabs->setObjectName(QStringLiteral("volatilityTabs"));
             vol_tabs->addTab(new VolSurfacePanel(source_root()), QStringLiteral("Surface"));
-            vol_tabs->addTab(new OiPositioningPanel(source_root()), QStringLiteral("OI"));
             auto* oi_live = new OiLivePanel(source_root());
             oi_live->set_stream(terminal_ != nullptr ? terminal_->stream() : nullptr);   // tick by tick between passes
             vol_tabs->addTab(oi_live, QStringLiteral("OI live"));

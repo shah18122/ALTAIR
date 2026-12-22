@@ -1,4 +1,4 @@
-// desktop/oi_live_panel.hpp -- Models > Vol Forecasts, "OI live" tab: the OI monitor during
+// desktop/oi_live_panel.hpp -- Models > Vol Forecasts, "OI live" tab, the only OI view: the OI monitor during
 // market hours, marked to market. Reads data/live/oi_monitor/live.json (ops/linux/oi_live.py,
 // every minute 09:15-15:31 IST from the recorder's tape): who is writing, buying, rolling
 // straddles, hedging, trading intraday or trapped, each group's Rs mark to market and what it
@@ -14,14 +14,31 @@
 // the passes. Reads a file and the stream; places nothing.
 #pragma once
 
-#include "oi_positioning_panel.hpp"
+#include "live_market.hpp"
+#include "oi_common.hpp"
 
+#include <QComboBox>
 #include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
+#include <QHBoxLayout>
 #include <QHash>
+#include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLocale>
 #include <QSet>
+#include <QSplitter>
+#include <QTableWidget>
 #include <QTimeZone>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <tuple>
@@ -368,8 +385,9 @@ private:
                 const QString k = QLatin1String(sd);
                 const QString b15 = r.value(QStringLiteral("build15_") + k).toString();
                 const QString bd = r.value(QStringLiteral("build_") + k).toString();
-                live_set(strikes_, i, c15, b15 == QLatin1String("flat") ? QString() : b15, build_tone(b15));
-                live_set(strikes_, i, cday, bd == QLatin1String("flat") ? QString() : bd, build_tone(bd));
+                const bool put = k == QLatin1String("pe");          // put classes lean the other way for the index
+                live_set(strikes_, i, c15, b15 == QLatin1String("flat") ? QString() : b15, build_tone(b15, put));
+                live_set(strikes_, i, cday, bd == QLatin1String("flat") ? QString() : bd, build_tone(bd, put));
                 const QJsonValue fr = r.value(QStringLiteral("fresh15_") + k), sq = r.value(QStringLiteral("squared15_") + k);
                 live_set(strikes_, i, cfs, fr.isDouble() || sq.isDouble() ? QString(units(fr) + QLatin1Char('/') + units(sq)) : QString(),
                          tone(fr.toDouble(0) - sq.toDouble(0)));
