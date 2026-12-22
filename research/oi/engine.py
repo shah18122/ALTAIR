@@ -24,9 +24,10 @@ a contract and what it says about direction are inferred (every contract has a b
 writer); the reading says which is which.
 
 THE SCORE IS DESCRIPTIVE. No trend configuration beat always-up / always-down out of sample
-(research/mtf/RESULTS.md, 0 of 80) and this score has not passed the acceptance rule in
-research/oi/README.md. It is shown with its parts and never traded. Every threshold and weight is
-in config/market_engine.json.
+(research/mtf/RESULTS.md, 0 of 80) and the score's own replay test (HYPOTHESES_ENGINE.md,
+study_engine.py -> RESULTS_ENGINE.md) found no edge; the reading's status quotes that test's
+results/engine_tests.csv. It is shown with its parts and never traded. Every threshold and weight
+is in config/market_engine.json.
 
 INTEGRITY RULES. A value that did not update is stale (its age is shown), never 0. A change is the
 current snapshot minus the reference snapshot, never a sum of deltas, so a minute read twice or a
@@ -55,6 +56,8 @@ MIN = pd.Timedelta(minutes=1)
 OPEN, CLOSE = dt.time(9, 15), dt.time(15, 30)
 DESCRIPTIVE = ("descriptive, not tested: no trend configuration beat always-up/down out of sample "
                "(research/mtf/RESULTS.md); not traded")
+TESTED = ROOT / "research" / "oi" / "results" / "engine_tests.csv"
+_tested: dict = {}
 GEX_NOTE = "assumes dealers are short every option: not observable"
 
 
@@ -836,6 +839,41 @@ def history_row(day: dt.date, underlying: str, m: pd.DataFrame, vol: pd.DataFram
     return row
 
 
+def tested(path: Path = TESTED) -> dict[str, dict]:
+    """The score's replay test (study_engine.py, primary tests on the TEST sessions) per index:
+    {"passes": bool, "sessions": n, "tests": [{"h", "n", "hit", "base", "verdict"}]}; {} without the file."""
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return {}
+    if _tested.get("key") != (str(path), mtime):
+        try:
+            t = pd.read_csv(path)
+            t = t[(t.family == "primary") & (t.set == "TEST")]
+            out = {}
+            for u, g in t.groupby("index"):
+                g = g.sort_values("h")
+                out[str(u)] = {"passes": bool(g.passes.astype(str).str.lower().eq("true").any()),
+                               "sessions": int(pd.to_numeric(g.get("sessions"), errors="coerce").max())
+                               if "sessions" in g and pd.to_numeric(g.sessions, errors="coerce").notna().any() else None,
+                               "tests": [{"h": int(r.h), "n": int(r.n), "hit": float(r.hit), "base": float(r.B),
+                                          "verdict": str(r.verdict)} for r in g.itertuples()]}
+        except (OSError, ValueError, KeyError, AttributeError, pd.errors.ParserError):
+            out = {}
+        _tested.update(key=(str(path), mtime), out=out)
+    return _tested["out"]
+
+
+def status_text(t: dict | None) -> str:
+    """What the tab says under the score: its replay result, or that it is untested."""
+    if not t or not t.get("tests"):
+        return DESCRIPTIVE
+    days = f" ({t['sessions']} sessions)" if t.get("sessions") else ""
+    each = ", ".join(f"{r['h']}m {100 * r['hit']:.0f}% vs {100 * r['base']:.0f}%" for r in t["tests"] if _fin(r["hit"]))
+    head = "replay" if t["passes"] else "no edge in replay"
+    return f"{head}{days}: hit vs always up/down {each}; descriptive, not traded"
+
+
 def percentile_of(x: float, past: np.ndarray) -> float:
     past = past[np.isfinite(past)]
     if not _fin(x) or not len(past):
@@ -1376,7 +1414,8 @@ def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame 
              "label": ("high volatility: uncertain" if uncertain else "conflicting" if conflicting else band),
              "parts": parts, "missing": [p["name"] for p in parts if not _fin(p["score"])],
              "supporting": [p["name"] for p in supporting], "against": [p["name"] for p in against],
-             "status": DESCRIPTIVE, "near_expiry": bool(near_exp), "weights": w}
+             "status": status_text(tested().get(underlying)), "tested": tested().get(underlying),
+             "near_expiry": bool(near_exp), "weights": w}
 
     overview = {"spot": spot, "future": fut.at("close", now) if fut is not None else math.nan, "basis": basis,
                 "forward": fwd, "forward_source": fsrc, "carry": math.log(fwd / spot) / years if _fin(fwd) and _fin(spot) and spot > 0 and _fin(years) and years > 0 else math.nan,

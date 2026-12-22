@@ -187,6 +187,41 @@ class SharedFixture(unittest.TestCase):
             self.assertEqual(pz.build_up(f(a), f(b)), want)
 
 
+class Golden(unittest.TestCase):
+    """The score on one fixed session, and the config it came from. A failure means the engine's
+    output changed, so its replay test (research/oi/HYPOTHESES_ENGINE.md, RESULTS_ENGINE.md) no
+    longer describes it: pre-register again, re-run research/oi/study_engine.py on sessions the
+    change has not seen, then rewrite the file with ALTAIR_WRITE_GOLDEN=1."""
+
+    PATH = ROOT / "research" / "oi" / "fixtures" / "engine_golden.json"
+
+    def current(self) -> dict:
+        import hashlib
+        m, chain = session(40).frames()
+        sc = en.reading(DAY, "NIFTY", m, chain, cfg=CFG)["score"]
+        clean = lambda x: None if x is None or not np.isfinite(x) else round(float(x), 9)  # noqa: E731
+        return {"config_sha256": hashlib.sha256(en.CONFIG.read_bytes()).hexdigest(),
+                "value": clean(sc["value"]), "label": sc["label"],
+                "parts": {p["name"]: clean(p["score"]) for p in sc["parts"]}}
+
+    def test_score_and_config_unchanged(self):
+        import os
+        got = self.current()
+        if os.environ.get("ALTAIR_WRITE_GOLDEN") == "1":
+            self.PATH.write_text(json.dumps(got, indent=1) + "\n")
+        want = json.loads(self.PATH.read_text())
+        self.assertEqual(got["config_sha256"], want["config_sha256"],
+                         "config/market_engine.json changed: the replay test no longer covers it (see the class note)")
+        self.assertEqual(got["label"], want["label"])
+        for k in ["value"] + list(want["parts"]):
+            a = got["value"] if k == "value" else got["parts"].get(k)
+            b = want["value"] if k == "value" else want["parts"][k]
+            if b is None:
+                self.assertIsNone(a, k)
+            else:
+                self.assertAlmostEqual(a, b, places=7, msg=f"{k}: the engine's output changed (see the class note)")
+
+
 class Chain(unittest.TestCase):
     def test_buckets_by_right(self):
         b = lambda k, r: en.bucket(k, r, 25600, 50, 1)  # noqa: E731
@@ -409,6 +444,30 @@ class Reading(unittest.TestCase):
         self.assertEqual(s.at("oi", start + 2 * en.MIN), 1100.0)
         self.assertFalse(s.set_open(start, 1.0, 1.0))                                 # already has one
         self.assertEqual(s.at("oi", start), 900.0)
+
+    def test_status_quotes_the_replay_test(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "engine_tests.csv"
+            pd.DataFrame([
+                {"family": "primary", "set": "TEST", "index": "NIFTY", "h": 30, "n": 96, "hit": 0.469, "B": 0.615,
+                 "passes": False, "verdict": "fails (and under 200 calls)", "sessions": 16},
+                {"family": "primary", "set": "TEST", "index": "NIFTY", "h": 15, "n": 208, "hit": 0.519, "B": 0.534,
+                 "passes": False, "verdict": "fails", "sessions": 16},
+                {"family": "primary", "set": "DESIGN", "index": "NIFTY", "h": 15, "n": 20, "hit": 0.9, "B": 0.5,
+                 "passes": True, "verdict": "", "sessions": 2},
+                {"family": "E1", "set": "TEST", "index": "NIFTY", "h": 15, "n": 9, "hit": 0.9, "B": 0.5,
+                 "passes": True, "verdict": "", "sessions": 16}]).to_csv(f, index=False)
+            t = en.tested(f)
+            self.assertEqual([x["h"] for x in t["NIFTY"]["tests"]], [15, 30])           # TEST primary only, by h
+            self.assertFalse(t["NIFTY"]["passes"])
+            self.assertEqual(en.status_text(t["NIFTY"]), "no edge in replay (16 sessions): hit vs always up/down "
+                                                          "15m 52% vs 53%, 30m 47% vs 62%; descriptive, not traded")
+            self.assertEqual(en.tested(Path(d) / "none.csv"), {})
+        self.assertEqual(en.status_text(None), en.DESCRIPTIVE)
+        m, chain = session(30).frames()
+        r = en.reading(DAY, "NIFTY", m, chain, cfg=CFG)
+        self.assertEqual(r["score"]["status"], en.status_text(en.tested().get("NIFTY")))
 
     def test_chain_snapshots_match_the_contracts(self):
         r = en.reading(DAY, "NIFTY", self.m, self.chain, cfg=CFG)

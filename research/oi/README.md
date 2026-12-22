@@ -20,6 +20,7 @@ market may move.
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
 | `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab (tick by tick between the monitor's passes) |
 | `engine.py`, `../../config/market_engine.json` | The unified market engine inside each live pass: integrity, trend per timeframe, dynamic levels, OI classes with evidence and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, parity check, order flow, weighted score (descriptive) |
+| `HYPOTHESES_ENGINE.md`, `study_engine.py` -> `RESULTS_ENGINE.md`, `results/engine_replay.csv`, `results/engine_tests.csv` | The engine's score as a direction call, replayed every 15 minutes on the recorded sessions with no look-ahead (re-run to add new sessions) |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
 | `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
 | `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
@@ -56,8 +57,12 @@ one test per formula.
 | Score | sum of weight x part score / sum of weights of the parts that have data: structure 20, OI 20, flow 20, delta 15, premium behaviour (25-delta risk reversal change) 10, levels 10, PCR 5; OI + PCR <= 25; OI, delta and PCR halved within 2 days of expiry; "high volatility: uncertain" when RV(15m) >= the 60-session mean p90; "conflicting" when both sides add > 0.3 |
 
 The score is DESCRIPTIVE: no trend configuration beat always-up/down out of sample
-(research/mtf/RESULTS.md) and the score has not passed the acceptance rule below. It is shown
-with its parts and never traded.
+(research/mtf/RESULTS.md), and the score's own pre-registered replay (HYPOTHESES_ENGINE.md,
+RESULTS_ENGINE.md, 2026-12-22) found no edge: on 16 recorded sessions its calls were right
+52 % at 15 minutes for both indices against 53 % for the better of always-up/down, and below
+it at 30 and 60 minutes. The tab quotes that result under the score (`results/engine_tests.csv`).
+It is shown with its parts and never traded. To add new sessions, re-run
+`study_engine.py --data /srv/altair-data` (same code, same frozen config).
 
 ## What the monitor showed (removed 2026-12-22)
 
