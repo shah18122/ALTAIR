@@ -90,13 +90,17 @@
 #include <live/engine.hpp>
 #include <live/models.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <functional>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <iterator>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -436,13 +440,17 @@ public:
             r.why = roll ? "no " + in_.vol.under + " chain beyond an expiry that ends today" : "no " + in_.vol.under + " option chain";
             return r;
         }
-        // The pair at strike k, with both legs quoted sanely now.
+        // The pair at strike k, with both legs quoted sanely now. chain() sorts by strike, so a binary
+        // search finds the last instrument at exactly k (what a scan from the front would end on), and
+        // reading the forward off every strike stays O(n log n) a tick, not O(n^2).
         struct Leg { const LiveInstrument* c = nullptr; const LiveInstrument* p = nullptr; double cb = 0, ca = 0, pb = 0, pa = 0; };
+        const auto at_strike = [](const std::vector<const LiveInstrument*>& v, double k) -> const LiveInstrument* {
+            const auto it = std::upper_bound(v.begin(), v.end(), k, [](double x, const LiveInstrument* i) { return x < i->strike; });
+            return it != v.begin() && (*std::prev(it))->strike == k ? *std::prev(it) : nullptr;
+        };
         const auto pair_at = [&](double k, Leg& out) {
-            const LiveInstrument* c = nullptr;
-            const LiveInstrument* p = nullptr;
-            for (const auto* i : calls) if (i->strike == k) c = i;
-            for (const auto* i : puts) if (i->strike == k) p = i;
+            const LiveInstrument* c = at_strike(calls, k);
+            const LiveInstrument* p = at_strike(puts, k);
             if (c == nullptr || p == nullptr) return false;
             const LiveTop tc = e.top(c->token), tp = e.top(p->token);
             if (!e.book().fresh(tc.quote_ns, ns) || !e.book().fresh(tp.quote_ns, ns)) return false;
@@ -470,15 +478,33 @@ public:
         if (!nearest(r.spot, at)) { r.why = "no strike near " + live_fmt::num(r.spot, 0) + " with both legs quoted within 5 %"; return r; }
         // Put-call parity gives the expiry's forward: the median over the five quoted strikes nearest the
         // money (analytics/parity_forward.hpp), so one stale leg cannot move it. The ATM strike is the one
-        // nearest that forward. (Was K + (C - P) e^{rT} at the one strike nearest the index.)
+        // nearest that forward. (Was K + (C - P) e^{rT} at the one strike nearest the index.) This runs on
+        // every quote, so it reads only the kForwardPairs quoted pairs nearest S e^{rT}, not the whole chain:
+        // the forward sits within a few strikes of that guess (dividends move it by tens of points), so the
+        // smallest |C - P| and the five strikes around it are among them. Sorted by strike as the chain is.
         const double years_cal = d::years_to(ns, at.c->expiry_day);
-        std::vector<::altair::ForwardQuote> fq;
-        for (const auto* c : calls) {
-            Leg l;
-            if (pair_at(c->strike, l))
-                fq.push_back({c->strike, 0.5 * (l.ca + l.cb), 0.5 * (l.pa + l.pb), l.ca - l.cb, l.pa - l.pb});
+        constexpr std::size_t kForwardPairs = 15;
+        std::array<::altair::ForwardQuote, kForwardPairs> fq{};   // no allocation on the quote path
+        std::size_t nfq = 0;
+        {
+            const double guess = r.spot * std::exp(d::kRate * years_cal);
+            const auto first_up = std::lower_bound(calls.begin(), calls.end(), guess,
+                                                   [](const LiveInstrument* i, double k) { return i->strike < k; });
+            auto up = first_up;
+            auto down = first_up;                 // the next strike below is std::prev(down)
+            while (nfq < kForwardPairs && (down != calls.begin() || up != calls.end())) {
+                const bool take_up = down == calls.begin()
+                                     || (up != calls.end() && (*up)->strike - guess <= guess - (*std::prev(down))->strike);
+                const LiveInstrument* c = take_up ? *up++ : *--down;
+                Leg l;
+                if (pair_at(c->strike, l))
+                    fq[nfq++] = {c->strike, 0.5 * (l.ca + l.cb), 0.5 * (l.pa + l.pb), l.ca - l.cb, l.pa - l.pb};
+            }
+            std::sort(fq.begin(), fq.begin() + static_cast<std::ptrdiff_t>(nfq),
+                      [](const ::altair::ForwardQuote& x, const ::altair::ForwardQuote& y) { return x.strike < y.strike; });
         }
-        const auto pf = ::altair::parity_forward(fq, years_cal, d::kRate, 5, 0.0);   // pair_at already capped spreads
+        const auto pf = ::altair::parity_forward(std::span<const ::altair::ForwardQuote>(fq.data(), nfq), years_cal, d::kRate, 5,
+                                                 0.0);   // pair_at already capped spreads
         r.forward = pf.ok() ? pf.forward
                             : at.c->strike + (0.5 * (at.ca + at.cb) - 0.5 * (at.pa + at.pb)) * std::exp(d::kRate * years_cal);
         if (in_.rules.max_forward_gap > 0.0 && std::fabs(r.forward / r.spot - 1.0) > in_.rules.max_forward_gap) {
