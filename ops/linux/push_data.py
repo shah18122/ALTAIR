@@ -14,7 +14,9 @@ iv/<INDEX>/<day>.csv, vol/<yyyy>/<day>.csv.gz, chain_iv/<yyyy>/<day>.csv.gz,
 depth/<yyyy>/<day>.csv.gz (five-level book per minute), flow/<yyyy>/<day>.csv.gz (aggressor
 buy/sell volume per minute),
 chain_snap/<day>/<HHMM>.csv.gz, fyers_chain/<day>/<name>.csv.gz (altair_fyers_chain's
-FYERS option-chain history), reports/<day>/ (decode, snapshot manifest, conflicts,
+FYERS option-chain history, open interest per minute from 2026-12-23), fyers_oi/ (FYERS history with
+open interest fetched on 2026-12-22, each file once), the OI live tab's logs (research/oi/live/:
+direction calls, trade ideas, each day's last view), reports/<day>/ (decode, snapshot manifest, conflicts,
 run.json, forecast_curriculum.txt, leak_check.csv, vol_forecast.txt, train_all/), logs/altair-<day>.log,
 recorded_days.csv (session_check.py: is each recorded day complete), the day's rows of the
 paper ledger (paper/<yyyy>/<day>_trades.csv, _decisions.csv, _fills.csv; every trade with
@@ -76,6 +78,16 @@ def fyers_chain_files(store: Path, day: str) -> list[tuple[Path, str]]:
     return [(f, f"fyers_chain/{day}/{f.name}.gz") for f in sorted(d.glob("*.csv"))] if d.is_dir() else []
 
 
+def fyers_oi_files(store: Path, repo: Path) -> list[tuple[Path, str]]:
+    """data/store/fyers_oi/ (a year of index futures and every option listed on 2026-12-22, one-minute bars
+    with open interest) -> fyers_oi/<same path>.gz, the files the data repo does not have yet."""
+    d = store / "fyers_oi"
+    if not d.is_dir():
+        return []
+    out = [(f, f"fyers_oi/{f.relative_to(d).as_posix()}.gz") for f in sorted(d.rglob("*.csv"))]
+    return [(f, rel) for f, rel in out if not (repo / rel).is_file()]
+
+
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
 
@@ -130,7 +142,7 @@ def main() -> int:
     if snapdir.is_dir():
         for f in sorted(snapdir.glob("*.csv")):
             gz(f, f"chain_snap/{day}/{f.name}.gz")
-    for f, rel in fyers_chain_files(s, day):
+    for f, rel in fyers_chain_files(s, day) + fyers_oi_files(s, repo):
         gz(f, rel)
     if (ticks / "_decode.json").is_file():
         plain(ticks / "_decode.json", f"reports/{day}/decode.json")
@@ -182,15 +194,15 @@ def main() -> int:
     sb = s / "runs" / day / "scoreboard.csv"
     if sb.is_file():
         plain(sb, f"scoreboard/{day}.csv")
-    # OI live (ops/linux/oi_live.py), the only OI system: every direction call, scored, and each
-    # day's last view. (The old nightly OI tab's findings.csv and daily JSON, research/oi/daily/ in
-    # altair-data, stay there as history; nothing writes them any more.)
+    # OI live (ops/linux/oi_live.py), the only OI system: every direction call, scored, each day's
+    # trade ideas with their result, and each day's last view. (The old nightly OI tab's findings.csv
+    # and daily JSON, research/oi/daily/ in altair-data, stay there as history; nothing writes them
+    # any more.)
     oi_dir = ROOT / "data" / "research" / "oi"
     lv = oi_dir / "live"
-    if (lv / "forecasts.csv").is_file():
-        plain(lv / "forecasts.csv", "research/oi/live/forecasts.csv")
-    if (lv / "engine_history.csv").is_file():
-        plain(lv / "engine_history.csv", "research/oi/live/engine_history.csv")
+    for name in ("forecasts.csv", "trade_ideas.csv", "engine_history.csv"):
+        if (lv / name).is_file():
+            plain(lv / name, f"research/oi/live/{name}")
     for f in sorted(lv.glob("[0-9][0-9][0-9][0-9]/*.json")):
         plain(f, f"research/oi/live/daily/{f.parent.name}/{f.name}")
     lg = ROOT / "data" / "logs" / f"altair-{day}.log"

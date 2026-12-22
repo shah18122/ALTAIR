@@ -1,0 +1,277 @@
+"""Tests for research/oi/trades.py, research/oi/trade_idea.py and the trade idea in ops/linux/oi_live.py,
+on a hand-made NSE file and hand-made minutes."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(ROOT / "research" / "oi"))
+
+try:
+    import numpy as np
+    import pandas as pd
+
+    import trade_idea as ti  # needs scipy
+except ImportError:           # pragma: no cover
+    raise unittest.SkipTest("needs pandas, numpy and scipy")
+import timeframes as tf  # noqa: E402
+import trades as tr  # noqa: E402
+
+DAY, EVE = dt.date(2026, 12, 22), dt.date(2026, 12, 21)      # a Tuesday, NIFTY's weekly expiry
+NEXT = "2026-12-29"                                          # the next weekly, and BANKNIFTY's monthly
+STRADDLE = {"suggest": True, "structure": "straddle", "stop": "2x", "hold": "1", "rule": "r"}
+STRANGLE = STRADDLE | {"structure": "strangle"}
+
+
+def eod(underlying="NIFTY", mid=25600.0, step=50.0, expiries=(DAY.isoformat(), NEXT), fut=NEXT) -> pd.DataFrame:
+    """One session's NSE rows: a chain of 41 strikes per expiry with the closes of a 1.2% straddle, and the future."""
+    rows = [dict(instrument="FUTIDX", symbol=underlying, expiry=fut, strike=0, right="XX", close=mid, contracts=9, oi=9)]
+    for e in expiries:
+        for i in range(-20, 21):
+            k = mid + i * step
+            tv = 0.006 * mid * math.exp(-abs(i) / 8)
+            for right, itm in (("CE", max(mid - k, 0)), ("PE", max(k - mid, 0))):
+                rows.append(dict(instrument="OPTIDX", symbol=underlying, expiry=e, strike=k, right=right, close=itm + tv,
+                                 contracts=100, oi=1000 + i))
+    return pd.DataFrame(rows)
+
+
+class Minutes:
+    """live.load_minutes' frame, by hand: bars at their START."""
+
+    def __init__(self, underlying="NIFTY", expiry=DAY.isoformat()):
+        self.u, self.e, self.rows = underlying, expiry, []
+
+    def add(self, sym, kind, strike, hm, o, h=None, lo=None, c=None, vol=10.0, day=DAY):
+        c = o if c is None else c
+        self.rows.append(dict(fyers=sym, kind=kind, underlying=self.u, expiry="" if kind == "index" else self.e, strike=strike,
+                              t=pd.Timestamp(f"{day} {hm}"), open=o, high=max(o, c) if h is None else h,
+                              low=min(o, c) if lo is None else lo, close=c, volume=vol))
+        return self
+
+    def index(self, hm, o, c=None):
+        return self.add(ti.live.INDEX_OF[self.u], "index", np.nan, hm, o, c=c)
+
+    def opt(self, k, right, hm, o, **kw):
+        return self.add(f"{self.u}{k:g}{right}", "call" if right == "CE" else "put", float(k), hm, o, **kw)
+
+    def frame(self):
+        return pd.DataFrame(self.rows)
+
+
+def at(hm: str) -> pd.Timestamp:
+    return pd.Timestamp(f"{DAY} {hm}")
+
+
+def idea(m: Minutes, now: str, pick=STRADDLE, fetch=None, rows=None, hol=()):
+    return ti.idea(DAY, m.u, m.frame(), eod(m.u) if rows is None else rows, EVE, pick, list(hol), at(now), fetch)
+
+
+class Rules(unittest.TestCase):
+    def test_sell_legs_and_stop(self):
+        k = np.arange(25000, 26001, 50.0)
+        self.assertEqual(tr.legs("straddle", 25571.0, k, 0.01, {}, {}, math.nan, math.nan, math.nan),
+                         [("CE", 25550.0), ("PE", 25550.0)])
+        self.assertEqual(tr.legs("strangle", 25571.0, k, 0.01, {}, {}, math.nan, math.nan, math.nan),
+                         [("CE", 25850.0), ("PE", 25300.0)])
+        self.assertIsNone(tr.legs("strangle", 25571.0, k, math.nan, {}, {}, math.nan, math.nan, math.nan))
+        self.assertIsNone(tr.stop_fill(100, 90, 99.9, False))
+        self.assertEqual(tr.stop_fill(100, 90, 101, False), 100)
+        self.assertEqual(tr.stop_fill(100, 120, 130, False), 120)     # gapped above: that open
+        self.assertEqual(tr.stop_fill(100, 120, 130, True), 100)      # its own entry bar
+
+    def test_shipped_picks(self):
+        p = ti.picks()["picks"]
+        self.assertEqual(set(p), {"NIFTY", "BANKNIFTY"})
+        for x in p.values():
+            if x["suggest"]:
+                self.assertIn(x["structure"], tr.STRUCTURES)
+                self.assertNotEqual(x["structure"], "ema")            # the EMA did not earn its place
+                self.assertIn(x["stop"], tr.STOPS)
+                self.assertEqual(x["hold"], "1")                      # idea() is out the same day
+                self.assertGreater(x["net_measured"], 0)
+                self.assertEqual(x["thin"], x["net_double"] <= 0)
+
+
+class Evening(unittest.TestCase):
+    def test_contract_vol_and_sessions(self):
+        e = ti.evening(eod(), EVE, DAY, "NIFTY", [])
+        self.assertEqual((e["expiry"], e["sessions"]), (DAY.isoformat(), 1))
+        self.assertAlmostEqual(e["mv"], e["iv"] * math.sqrt(1 / 252))
+        self.assertAlmostEqual(e["mv"], 0.012 * math.sqrt(math.pi / 2), delta=0.0001)   # straddle = 0.8 F sd
+        hol = [np.datetime64("2026-12-25")]
+        b = ti.evening(eod("BANKNIFTY", 62900.0, 100.0, (DAY.isoformat(), NEXT)), EVE, DAY, "BANKNIFTY", hol)
+        self.assertEqual((b["expiry"], b["sessions"]), (NEXT, 5))      # the future's month, 25 Dec shut
+        self.assertIsNone(ti.evening(eod(expiries=("2026-12-15",)), EVE, DAY, "NIFTY", []))
+
+
+class Open(unittest.TestCase):
+    def test_last_pre_open_price(self):
+        m = Minutes().index("09:07", 25580.0).index("09:09", 25572.0, 25570.9)
+        f = lambda now: ti.index_open(m.frame(), "NIFTY", DAY, at(now))  # noqa: E731
+        self.assertTrue(math.isnan(f("09:09:30")))                     # the auction may still move it
+        self.assertEqual(f("09:14"), 25570.9)
+        m.index("09:15", 25579.1, 25600.0)
+        self.assertEqual(f("10:00"), 25570.9)
+        late = Minutes().index("09:15", 25579.1, 25600.0)              # the recorder started after the auction
+        self.assertEqual(ti.index_open(late.frame(), "NIFTY", DAY, at("09:16")), 25579.1)
+
+
+class Idea(unittest.TestCase):
+    def day(self) -> Minutes:
+        m = Minutes().index("09:09", 25570.9).index("09:15", 25579.1)
+        return m.opt(25550, "CE", "09:15", 95.0, c=91.0).opt(25550, "PE", "09:15", 40.0, c=35.0)
+
+    def test_planned_before_the_sale(self):
+        m = Minutes().index("09:09", 25570.9).opt(25550, "CE", "15:29", 100.0, day=EVE)
+        x = idea(m, "09:14:05")
+        self.assertEqual((x["state"], x["expiry"], x["spot_open"]), ("planned", DAY.isoformat(), 25570.9))
+        self.assertEqual([(g["right"], g["strike"], g["feed"]) for g in x["legs"]], [("CE", 25550.0, True), ("PE", 25550.0, False)])
+        self.assertNotIn("net", x)
+        self.assertEqual(idea(Minutes().index("09:05", 25600.0), "09:06")["state"], "waiting")
+
+    def test_sells_at_the_0916_price_once_that_minute_is_over(self):
+        self.assertEqual(idea(self.day(), "09:15:40")["state"], "planned")
+        x = idea(self.day(), "09:16:05")
+        self.assertEqual(x["state"], "open")
+        self.assertEqual([(g["entry"], g["entry_t"], g["stop"]) for g in x["legs"]], [(91.0, "09:16", 182.0), (35.0, "09:16", 70.0)])
+
+    def test_stop_close_and_net(self):
+        m = self.day()
+        m.opt(25550, "CE", "09:17", 90.0).opt(25550, "PE", "09:17", 60.0, h=70.0, c=65.0)
+        m.opt(25550, "CE", "15:24", 11.0, c=10.0).opt(25550, "CE", "15:26", 5.0).opt(25550, "PE", "15:24", 1.0)
+        x = idea(m, "10:00")
+        self.assertEqual(x["state"], "open")
+        self.assertEqual((x["legs"][1]["exit"], x["legs"][1]["exit_t"], x["legs"][1]["how"]), (70.0, "09:17", "stop"))
+        x = idea(m, "15:27")
+        self.assertEqual(x["state"], "done")
+        self.assertEqual((x["legs"][0]["exit"], x["legs"][0]["exit_t"], x["legs"][0]["how"]), (10.0, "15:25", "close"))
+        lot = tf.LOT["NIFTY"]
+        self.assertAlmostEqual(x["gross"], (91 - 10 + 35 - 70) * lot)
+        self.assertAlmostEqual(x["costs"], (tf.charges(91, 10, lot, False) + tf.charges(35, 70, lot, False)) * lot)
+        self.assertAlmostEqual(x["net"], x["gross"] - x["costs"])
+
+    def test_late_first_trade(self):
+        m = self.day()
+        m.rows = [r for r in m.rows if r["fyers"] != "NIFTY25550PE"]
+        m.opt(25550, "PE", "15:29", 40.0, day=EVE)
+        self.assertEqual(idea(m, "09:18")["state"], "planned")
+        m.opt(25550, "PE", "09:21", 33.0)
+        self.assertEqual(idea(m, "09:30")["state"], "none")
+
+    def test_leg_outside_the_feed(self):
+        asked = []
+
+        def fetch(u, expiry, right, strike):
+            asked.append((u, expiry, right, strike))
+            return f"NSE:{right}", Minutes(u, expiry).opt(strike, right, "09:15", 150.0).opt(strike, right, "09:20", 140.0).frame()
+
+        m = Minutes("BANKNIFTY", NEXT).index("09:09", 62877.5).index("09:15", 62898.0)
+        rows = eod("BANKNIFTY", 62900.0, 100.0)
+        x = idea(m, "09:15:30", STRANGLE, fetch, rows)
+        self.assertEqual((x["state"], asked), ("planned", []))          # FYERS is not asked before the sale
+        x = idea(m, "09:21:05", STRANGLE, fetch, rows)
+        self.assertEqual((x["state"], len(asked)), ("open", 2))
+        self.assertEqual([g["sym"] for g in x["legs"]], ["NSE:CE", "NSE:PE"])
+        self.assertAlmostEqual(x["gross"], 2 * 10 * tf.LOT["BANKNIFTY"])
+        ce, pe = (g["strike"] for g in x["legs"])
+        self.assertTrue(ce > 62877.5 > pe)
+        x = idea(m, "09:21:05", STRANGLE, None, rows)
+        self.assertEqual(x["state"], "no price")
+        self.assertIn(f"{ce:g} CE", x["why"])
+
+    def test_nothing_to_suggest(self):
+        self.assertEqual(idea(self.day(), "10:00", {"suggest": False})["state"], "none")
+        self.assertEqual(idea(self.day(), "10:00", None)["legs"], [])
+        x = ti.idea(DAY, "NIFTY", self.day().frame(), None, None, STRADDLE, [], at("10:00"))
+        self.assertEqual(x["state"], "no data")
+
+
+class Log(unittest.TestCase):
+    def test_one_row_a_day_and_the_record_before_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "t.csv"
+            leg = {"right": "CE", "strike": 25550.0, "entry": 91.0, "exit": 10.0, "exit_t": "15:25", "how": "close"}
+            x = {"state": "done", "rule": "r", "expiry": "e", "legs": [leg], "gross": 1.0, "costs": 0.5, "net": 0.5, "spot_open": 1.0,
+                 "iv": 0.1, "eod_day": "d"}
+            ti.log_done(p, EVE, "NIFTY", x | {"net": -5.0}, "m")
+            ti.log_done(p, EVE, "NIFTY", x | {"net": 20.0}, "m2")
+            ti.log_done(p, DAY, "NIFTY", x | {"net": 7.0}, "m")
+            ti.log_done(p, DAY, "BANKNIFTY", x | {"state": "open"}, "m")
+            self.assertEqual([(r["day"], r["net"]) for r in ti.read_log(p)], [("2026-12-21", "20.00"), ("2026-12-22", "7.00")])
+            self.assertEqual(ti.record(p, "NIFTY", DAY), {"days": 1, "net": 20.0, "won": 1, "since": "2026-12-21"})
+            self.assertEqual(ti.record(p, "BANKNIFTY", DAY)["days"], 0)
+
+
+class Monitor(unittest.TestCase):
+    """The idea inside ops/linux/oi_live.py."""
+
+    def setUp(self):
+        import oi_live
+        self.ol = oi_live
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        for name, value in (("LIVE_JSON", self.dir / "live.json"), ("TRADE_LOG", self.dir / "t.csv"),
+                            ("last_eod", lambda day: (pd.concat([eod(), eod("BANKNIFTY", 62900.0, 100.0)]), EVE)),
+                            ("log", lambda *a, **k: self.said.append(a[-1]))):
+            p = mock.patch.object(oi_live, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.said = []
+
+    def test_before_the_open_the_strikes_are_on_screen(self):
+        bars = self.dir / "bars_1m.csv"
+        pd.DataFrame([dict(time=f"{DAY}T09:09:00+05:30", fyers=s, kind="index", underlying=u, expiry="", strike="", open=x, high=x,
+                           low=x, close=x, volume="", oi="") for u, s, x in
+                      (("NIFTY", "NSE:NIFTY50-INDEX", 25570.9), ("BANKNIFTY", "NSE:NIFTYBANK-INDEX", 62877.5))]).to_csv(bars, index=False)
+        now = dt.datetime(2026, 12, 22, 9, 14, 5, tzinfo=self.ol.IST)
+        with mock.patch.object(self.ol, "decode", lambda day, root: (bars, None)), mock.patch.object(self.ol, "ist_now", lambda: now):
+            self.ol.pre_open(DAY)
+        d = json.loads((self.dir / "live.json").read_text())
+        self.assertTrue(d["pre_open"])
+        for v in d["indices"]:
+            self.assertEqual(v["trade"]["state"], "planned", v["symbol"])
+            self.assertEqual(len(v["trade"]["legs"]), 2)
+        self.assertFalse((self.dir / "t.csv").exists())
+
+    def test_a_failing_idea_does_not_cost_the_pass(self):
+        views = [{"symbol": "NIFTY"}, {"symbol": "BANKNIFTY"}]
+        good = {"state": "none", "legs": []}
+        with mock.patch.object(ti, "idea", side_effect=[ValueError("x"), good]):
+            self.ol.trade_ideas(views, DAY, pd.DataFrame(), at("10:00"), "m", True)
+        self.assertIsNone(views[0]["trade"])
+        self.assertEqual(views[1]["trade"]["state"], "none")
+        self.assertIn("trade idea NIFTY", self.said[0])
+
+    def test_option_symbol_and_its_minutes(self):
+        master = self.dir / "NSE_FO.csv"
+        e = int(dt.datetime(2026, 12, 29, 15, 30, tzinfo=self.ol.IST).timestamp())
+        row = [""] * 21
+        row[8], row[9], row[13], row[15], row[16] = str(e), "NSE:BANKNIFTY26DEC64400CE", "BANKNIFTY", "64400.0", "CE"
+        master.write_text(",".join(row) + "\n")
+        exe = self.dir / "altair_fyers_history"
+        exe.write_text("")
+
+        def run(cmd, **kw):
+            Path(cmd[cmd.index("--out") + 1]).write_text("time,open,high,low,close,volume\n2026-12-22T09:15:00+05:30,1,2,1,2,5\n")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(self.ol, "MASTER", master), mock.patch.object(self.ol, "_master_cache", {}), \
+                mock.patch.object(self.ol, "tool", lambda n: exe), mock.patch.object(self.ol, "scratch", lambda: self.dir), \
+                mock.patch.object(self.ol.subprocess, "run", run):
+            sym, b = self.ol.fyers_minutes("BANKNIFTY", NEXT, "CE", 64400.0)
+            self.assertEqual((sym, b.t.iloc[0], b.close.iloc[0]), ("NSE:BANKNIFTY26DEC64400CE", at("09:15"), 2))
+            self.assertIsNone(self.ol.fyers_minutes("BANKNIFTY", NEXT, "CE", 99999.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
