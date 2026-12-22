@@ -127,9 +127,9 @@ using trade_reason_detail::stamp;
                 if (result == QLatin1String("RIGHT")) ++right;
             }
             net += cell(head, r, "net_bp").toDouble();
-            const QString colour = result == QLatin1String("RIGHT") ? QStringLiteral("#3FB950")
-                                   : result == QLatin1String("WRONG") ? QStringLiteral("#F85149")
-                                                                       : QStringLiteral("#8C9AB8");
+            const QString colour = result == QLatin1String("RIGHT") ? QStringLiteral("#2EBD85")
+                                   : result == QLatin1String("WRONG") ? QStringLiteral("#F6465D")
+                                                                       : QStringLiteral("#9198A6");
             body += QStringLiteral("<tr><td>%1</td><td>%2</td><td align='right'>%3</td><td align='right'>%4</td>"
                                    "<td align='right'>%5</td><td>%6</td><td>%7</td><td style='color:%8'><b>%9</b></td>"
                                    "<td align='right'>%10</td></tr>")
@@ -181,7 +181,7 @@ using trade_reason_detail::stamp;
                     .arg(cell(head, r, "model").toHtmlEscaped(), cell(head, r, "symbol").toHtmlEscaped(),
                          cell(head, r, "side").toHtmlEscaped(), cell(head, r, "qty").toHtmlEscaped(),
                          cell(head, r, "entry_time").mid(11, 5).toHtmlEscaped(), cell(head, r, "exit_time").mid(11, 5).toHtmlEscaped(),
-                         n >= 0.0 ? QStringLiteral("#3FB950") : QStringLiteral("#F85149"), QString::number(n, 'f', 2))
+                         n >= 0.0 ? QStringLiteral("#2EBD85") : QStringLiteral("#F6465D"), QString::number(n, 'f', 2))
                     .arg(cell(head, r, "why_in").toHtmlEscaped(), cell(head, r, "why_out").toHtmlEscaped());
     }
     const int k = static_cast<int>(rs.size()) - 1;

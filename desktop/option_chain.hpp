@@ -275,19 +275,19 @@ private:
 
         if (!chain_.loaded) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>NO CHAIN — %1</span>")
+                "<span style='color:#F0566A'>NO CHAIN — %1</span>")
                                .arg(chain_.error.toHtmlEscaped()));
             return;
         }
         if (expiry_->count() == 0) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>No unexpired contracts in the "
+                "<span style='color:#F0566A'>No unexpired contracts in the "
                 "master. Refresh data/instruments.csv.</span>"));
             return;
         }
         if (spot_paise_ <= 0.0 || vol_ <= 0.0) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>No spot or no volatility on disk "
+                "<span style='color:#F0566A'>No spot or no volatility on disk "
                 "for this underlying — nothing can be priced.</span>"));
             return;
         }
@@ -307,7 +307,7 @@ private:
             QDateTime::currentMSecsSinceEpoch() * 1'000'000LL;
         if (spot_live_ && spot_replay_ && spot_ts_ns_ <= 0) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>A REPLAYED price arrived with no "
+                "<span style='color:#F0566A'>A REPLAYED price arrived with no "
                 "timestamp, so its time to expiry is unknown. Not priced.</span>"));
             return;
         }
@@ -324,7 +324,7 @@ private:
             / (365.0 * 86'400.0 * 1e9);
         if (!(years > 0.0)) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>This expiry had settled by the "
+                "<span style='color:#F0566A'>This expiry had settled by the "
                 "price's timestamp. Nothing to value.</span>"));
             return;
         }
@@ -354,7 +354,7 @@ private:
         // and the check is what keeps it unreachable if the cap moves.
         if (hi - lo > kChainCap) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>%1 strikes requested; the chain "
+                "<span style='color:#F0566A'>%1 strikes requested; the chain "
                 "holds %2. Narrow the window.</span>").arg(hi - lo).arg(kChainCap));
             return;
         }
@@ -372,7 +372,7 @@ private:
         const auto priced = price_chain(soa_, in);
         if (!priced) {
             head_->setText(QStringLiteral(
-                "<span style='color:#E06C5B'>The chain could not be priced — "
+                "<span style='color:#F0566A'>The chain could not be priced — "
                 "bad input.</span>"));
             return;
         }
@@ -384,10 +384,10 @@ private:
         const QTimeZone ist(5 * 3600 + 30 * 60);
         const double dte = years * 365.0;
         head_->setText(QStringLiteral(
-            "<b>%1</b>&nbsp; spot <b>%2</b> <span style='color:#8A93A2'>(%3)</span>"
+            "<b>%1</b>&nbsp; spot <b>%2</b> <span style='color:#9198A6'>(%3)</span>"
             " &nbsp;·&nbsp; forward <b>%4</b> &nbsp;·&nbsp; vol <b>%5</b>"
             " &nbsp;·&nbsp; <b>%6</b> days to expiry"
-            " <span style='color:#8A93A2'>(valued %8)</span>"
+            " <span style='color:#9198A6'>(valued %8)</span>"
             " &nbsp;·&nbsp; rate %7%")
             .arg(under_->currentText())
             .arg(spot_paise_ / 100.0, 0, 'f', 2)
@@ -409,14 +409,14 @@ private:
                      : QStringLiteral("now")));
 
         badge_->setText(QStringLiteral(
-            "<span style='background:#6B4A12;color:#F4C95D;padding:2px 8px;"
+            "<span style='background:#6B4A12;color:#F5C451;padding:2px 8px;"
             "font-weight:bold'>&nbsp;MODEL — NOT MARKET QUOTES&nbsp;</span>"));
 
         const QColor itm(QStringLiteral("#1F2A1F"));
         const QColor otm(QStringLiteral("#15181D"));
         const QColor atm_bg(QStringLiteral("#3A3212"));
-        const QColor call_fg(QStringLiteral("#7FD17F"));
-        const QColor put_fg(QStringLiteral("#F07A6A"));
+        const QColor call_fg(QStringLiteral("#5FD4A0"));
+        const QColor put_fg(QStringLiteral("#FF7A85"));
         const QColor strike_fg(QStringLiteral("#FFFFFF"));
 
         grid_->setRowCount(static_cast<int>(soa_.n));
@@ -449,7 +449,7 @@ private:
             put(kC_Vega, QString::number(soa_.vega[i] * 0.01 / 100.0, 'f', 2), call_fg, cbg);
             put(kC_Gamma, QString::number(soa_.gamma[i] * 100.0, 'f', 5), call_fg, cbg);
             put(kC_Delta, QString::number(soa_.call_delta[i], 'f', 3), call_fg, cbg);
-            put(kC_Iv, QString::number(100.0 * vol_, 'f', 1), QColor("#8A93A2"), cbg);
+            put(kC_Iv, QString::number(100.0 * vol_, 'f', 1), QColor("#9198A6"), cbg);
             put(kC_Px, rows_[i].has_ce ? QString::number(soa_.call_px[i] / 100.0, 'f', 2)
                                        : QStringLiteral("—"),
                 call_fg, cbg, true);
@@ -467,7 +467,7 @@ private:
             put(kP_Px, rows_[i].has_pe ? QString::number(soa_.put_px[i] / 100.0, 'f', 2)
                                        : QStringLiteral("—"),
                 put_fg, pbg, true);
-            put(kP_Iv, QString::number(100.0 * vol_, 'f', 1), QColor("#8A93A2"), pbg);
+            put(kP_Iv, QString::number(100.0 * vol_, 'f', 1), QColor("#9198A6"), pbg);
             put(kP_Delta, QString::number(soa_.put_delta[i], 'f', 3), put_fg, pbg);
             put(kP_Gamma, QString::number(soa_.gamma[i] * 100.0, 'f', 5), put_fg, pbg);
             put(kP_Vega, QString::number(soa_.vega[i] * 0.01 / 100.0, 'f', 2), put_fg, pbg);

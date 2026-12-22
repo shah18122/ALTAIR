@@ -1283,7 +1283,7 @@ public:
         v->addWidget(status_);
         // Simple view: what to press, in one line (desktop/simple_mode.hpp).
         simple_hint_ = new QLabel(QStringLiteral(
-            "<span style='color:#8FA3AE'>Click a scrip: its depth and trades show on the right &nbsp;·&nbsp; "
+            "<span style='color:#9198A6'>Click a scrip: its depth and trades show on the right &nbsp;·&nbsp; "
             "<b>Insert</b> add a scrip &nbsp;·&nbsp; <b>Enter</b> option chain &nbsp;·&nbsp; <b>F1</b> buy, <b>F2</b> sell "
             "(paper unless LIVE is on) &nbsp;·&nbsp; <b>F11+F12</b> stop everything</span>"), this);
         simple_hint_->setObjectName(QStringLiteral("simpleHint"));
@@ -2075,7 +2075,7 @@ private:
         QString stream;
         if (client_ == nullptr || !client_->connected()) {
             stream = QStringLiteral("<span style='color:%1'>● NOT CONNECTED</span> <span style='color:%2'>%3</span>")
-                         .arg(QStringLiteral("#8A93A2"), muted,
+                         .arg(QStringLiteral("#9198A6"), muted,
                               feed_ != nullptr ? QStringLiteral("starting the feed…")
                                                : QStringLiteral("no feed · starts 09:00 IST weekdays"));
         } else {
@@ -2083,7 +2083,7 @@ private:
             const bool sim = n != nullptr && n->simulated, rep = n != nullptr && n->replay;
             const QString tag = sim ? QStringLiteral("SIM — simulated, not market data")
                               : rep ? QStringLiteral("REPLAY") : QStringLiteral("LIVE");
-            const QString col = sim || rep ? QStringLiteral("#F4C95D") : QStringLiteral("#7FD17F");
+            const QString col = sim || rep ? QStringLiteral("#F5C451") : QStringLiteral("#5FD4A0");
             stream = QStringLiteral("<span style='color:%1'>● %2</span> <span style='color:%3'>%4 instruments · "
                                     "%5 frames · %6 gaps · feed time %7 IST</span>")
                          .arg(col, tag, muted).arg(client_->instruments()).arg(client_->frames()).arg(client_->gaps())
@@ -2105,13 +2105,13 @@ private:
             if (age < 120 && subs > 0) {
                 const int priced = o.value(QStringLiteral("priced")).toInt();
                 feed += QStringLiteral(" &nbsp; <span style='color:%1'>prices %2/%3 · 50-level books %4</span>")
-                            .arg(priced < subs ? QStringLiteral("#E3B341") : muted)
+                            .arg(priced < subs ? QStringLiteral("#F0B429") : muted)
                             .arg(priced).arg(subs).arg(o.value(QStringLiteral("depth50")).toInt());
                 const QJsonArray none = o.value(QStringLiteral("no_price")).toArray();
                 if (!none.isEmpty()) {
                     QStringList names;
                     for (int i = 0; i < none.size() && i < 4; ++i) names << none.at(i).toString().toHtmlEscaped();
-                    feed += QStringLiteral(" <span style='color:#E3B341'>no price yet: %1%2 (data/live/price_service.log)</span>")
+                    feed += QStringLiteral(" <span style='color:#F0B429'>no price yet: %1%2 (data/live/price_service.log)</span>")
                                 .arg(names.join(QStringLiteral(", ")),
                                      subs - priced > 4 ? QStringLiteral(" +%1").arg(subs - priced - 4) : QString());
                 }
@@ -2122,7 +2122,7 @@ private:
                 QStringList names;
                 for (int i = 0; i < unknown.size() && i < 5; ++i) names << unknown.at(i).toString().toHtmlEscaped();
                 const int more = o.value(QStringLiteral("unknown_symbols")).toInt() - static_cast<int>(names.size());
-                feed += QStringLiteral(" &nbsp; <span style='color:#E3B341'>FYERS does not know %1%2 — no data for them</span>")
+                feed += QStringLiteral(" &nbsp; <span style='color:#F0B429'>FYERS does not know %1%2 — no data for them</span>")
                             .arg(names.join(QStringLiteral(", ")),
                                  more > 0 ? QStringLiteral(" (+%1)").arg(more) : QString());
             }
@@ -2130,7 +2130,7 @@ private:
         const QString uni = from_file_ ? QString()
             : QStringLiteral(" &nbsp; <span style='color:%1'>indices only</span>").arg(muted);
         const QString note = note_.isEmpty() ? QString()
-            : QStringLiteral(" &nbsp; <span style='color:#E3B341'>%1</span>").arg(note_);
+            : QStringLiteral(" &nbsp; <span style='color:#F0B429'>%1</span>").arg(note_);
         const QString list = QStringLiteral(" &nbsp; <span style='color:%1'>watchlist <b>%2</b> (Ctrl+S)</span>")
                                  .arg(muted, list_name_.toHtmlEscaped());
         status_->setText(stream + list + feed + uni + note);

@@ -48,36 +48,36 @@ public:
         : QWidget(parent), role_(role), on_changed_(std::move(on_changed)) {
         setObjectName(QStringLiteral("brokerControlCenter"));
         setStyleSheet(QStringLiteral(R"QSS(
-            QWidget#brokerControlCenter { background:#0B1220; color:#E8EEFA; }
-            QLabel#brokerEyebrow { color:#2DD4BF; font-size:10px; font-weight:700; letter-spacing:2px; }
-            QLabel#brokerTitle { color:#E8EEFA; font-size:25px; font-weight:700; }
-            QLabel#brokerSubtitle { color:#8C9AB8; font-size:12px; }
-            QLabel#brokerGuard { color:#8C9AB8; background:#121C30; border:1px solid #24324F;
+            QWidget#brokerControlCenter { background:#0C0D10; color:#ECEEF2; }
+            QLabel#brokerEyebrow { color:#8B8CF8; font-size:10px; font-weight:700; letter-spacing:2px; }
+            QLabel#brokerTitle { color:#ECEEF2; font-size:25px; font-weight:700; }
+            QLabel#brokerSubtitle { color:#9198A6; font-size:12px; }
+            QLabel#brokerGuard { color:#9198A6; background:#15171C; border:1px solid #282C35;
                 border-radius:4px; padding:6px 9px; font-size:10px; font-weight:700; }
-            QFrame#routeRail { background:#121C30; border:1px solid #24324F; border-radius:8px; }
-            QFrame#brokerPrimaryCard { background:#121C30; border:1px solid #B88845; border-radius:10px; }
-            QFrame#brokerSecondaryCard { background:#121C30; border:1px solid #24324F; border-radius:10px; }
-            QLabel#brokerMark { color:#0B1220; background:#2DD4BF; border-radius:5px;
+            QFrame#routeRail { background:#15171C; border:1px solid #282C35; border-radius:8px; }
+            QFrame#brokerPrimaryCard { background:#15171C; border:1px solid #B88845; border-radius:10px; }
+            QFrame#brokerSecondaryCard { background:#15171C; border:1px solid #282C35; border-radius:10px; }
+            QLabel#brokerMark { color:#0C0D10; background:#8B8CF8; border-radius:5px;
                 font-size:16px; font-weight:800; padding:7px; }
-            QLabel#brokerCardTitle { color:#E8EEFA; font-size:16px; font-weight:700; }
-            QLabel#brokerCardRole { color:#2DD4BF; font-size:9px; font-weight:700; letter-spacing:1px; }
-            QLabel#brokerCardDetail { color:#8C9AB8; font-size:11px; }
-            QLabel#brokerCardScope { color:#64739A; font-size:10px; }
-            QPushButton#brokerPrimaryAction { background:#2DD4BF; color:#0B1220; border:0;
+            QLabel#brokerCardTitle { color:#ECEEF2; font-size:16px; font-weight:700; }
+            QLabel#brokerCardRole { color:#8B8CF8; font-size:9px; font-weight:700; letter-spacing:1px; }
+            QLabel#brokerCardDetail { color:#9198A6; font-size:11px; }
+            QLabel#brokerCardScope { color:#646B7A; font-size:10px; }
+            QPushButton#brokerPrimaryAction { background:#8B8CF8; color:#0C0D10; border:0;
                 border-radius:5px; padding:7px 12px; font-weight:700; }
-            QPushButton#brokerPrimaryAction:hover { background:#5EEAD4; }
-            QPushButton#brokerSecondaryAction { background:#1A2742; color:#E8EEFA;
-                border:1px solid #24324F; border-radius:5px; padding:7px 12px; font-weight:600; }
-            QPushButton#brokerSecondaryAction:hover { background:#24324F; border-color:#8C9AB8; }
-            QLabel#brokerMetricLabel { color:#64739A; font-size:9px; font-weight:700; letter-spacing:1px; }
-            QLabel#brokerMetricValue { color:#E8EEFA; font-size:12px; font-weight:600; }
-            QLabel#brokerNotice { background:#0F1829; color:#8C9AB8; padding:10px;
-                border-left:3px solid #2DD4BF; border-radius:3px; }
-            QTabWidget::pane { border:1px solid #24324F; background:#0B1220; top:-1px; }
-            QTabBar::tab { background:#0B1220; color:#8C9AB8; border:0; border-bottom:2px solid transparent;
+            QPushButton#brokerPrimaryAction:hover { background:#AEB0FF; }
+            QPushButton#brokerSecondaryAction { background:#1E2128; color:#ECEEF2;
+                border:1px solid #282C35; border-radius:5px; padding:7px 12px; font-weight:600; }
+            QPushButton#brokerSecondaryAction:hover { background:#282C35; border-color:#9198A6; }
+            QLabel#brokerMetricLabel { color:#646B7A; font-size:9px; font-weight:700; letter-spacing:1px; }
+            QLabel#brokerMetricValue { color:#ECEEF2; font-size:12px; font-weight:600; }
+            QLabel#brokerNotice { background:#111317; color:#9198A6; padding:10px;
+                border-left:3px solid #8B8CF8; border-radius:3px; }
+            QTabWidget::pane { border:1px solid #282C35; background:#0C0D10; top:-1px; }
+            QTabBar::tab { background:#0C0D10; color:#9198A6; border:0; border-bottom:2px solid transparent;
                 padding:9px 14px; margin-right:2px; font-weight:600; }
-            QTabBar::tab:hover { color:#E8EEFA; background:#121C30; }
-            QTabBar::tab:selected { color:#5EEAD4; border-bottom:2px solid #2DD4BF; background:#121C30; }
+            QTabBar::tab:hover { color:#ECEEF2; background:#15171C; }
+            QTabBar::tab:selected { color:#AEB0FF; border-bottom:2px solid #8B8CF8; background:#15171C; }
         )QSS"));
 
         auto* root = new QVBoxLayout(this);
@@ -115,12 +115,12 @@ public:
         route_layout->addWidget(route_caption);
         route_label_ = new QLabel(route);
         route_label_->setStyleSheet(QStringLiteral(
-            "color:#5EEAD4;font-size:12px;font-weight:700;padding-left:8px;"));
+            "color:#AEB0FF;font-size:12px;font-weight:700;padding-left:8px;"));
         route_layout->addWidget(route_label_);
         route_hint_ = new QLabel(route);
         route_hint_->setWordWrap(true);
         route_hint_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        route_hint_->setStyleSheet(QStringLiteral("color:#8C9AB8;font-size:10px;"));
+        route_hint_->setStyleSheet(QStringLiteral("color:#9198A6;font-size:10px;"));
         route_layout->addWidget(route_hint_, 1);
         root->addWidget(route);
 
@@ -212,9 +212,9 @@ public:
 private:
     static void card_note(QLabel* note, LoginOutcomeKind kind, const QString& html) {
         if (note == nullptr) return;
-        note->setStyleSheet(kind == LoginOutcomeKind::Done ? QStringLiteral("color:#7EE787;font-size:11px;")
-                            : kind == LoginOutcomeKind::Problem ? QStringLiteral("color:#FF7B72;font-size:11px;")
-                                                                : QStringLiteral("color:#E3B341;font-size:11px;"));
+        note->setStyleSheet(kind == LoginOutcomeKind::Done ? QStringLiteral("color:#5FD4A0;font-size:11px;")
+                            : kind == LoginOutcomeKind::Problem ? QStringLiteral("color:#FF7A85;font-size:11px;")
+                                                                : QStringLiteral("color:#F0B429;font-size:11px;"));
         note->setText(html);
         note->show();
     }

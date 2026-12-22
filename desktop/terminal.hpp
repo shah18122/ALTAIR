@@ -244,39 +244,39 @@ private:
 /// being impressed. Scoped to this page by object name so it cannot leak into
 /// the analysis pages, which are documents and read better light.
 inline const char* kTerminalStyle = R"(
-QWidget#AltairTerminal { background:#0B1220; color:#E8EEFA; }
+QWidget#AltairTerminal { background:#0C0D10; color:#ECEEF2; }
 QWidget#AltairTerminal QTableWidget, QWidget#AltairTerminal QTableView {
-    background:#0B1220; alternate-background-color:#0F1829; color:#E8EEFA;
-    gridline-color:#16223A; selection-background-color:#134E4A;
-    selection-color:#FFFFFF; border:1px solid #1A2742; border-radius:6px;
+    background:#0C0D10; alternate-background-color:#111317; color:#ECEEF2;
+    gridline-color:#1A1D23; selection-background-color:#2C2D5A;
+    selection-color:#FFFFFF; border:1px solid #1E2128; border-radius:6px;
     font-family:"Cascadia Mono",Consolas,"JetBrains Mono",monospace;
 }
 QWidget#AltairTerminal QHeaderView::section {
-    background:#121C30; color:#8C9AB8; border:0; border-bottom:1px solid #24324F;
-    border-right:1px solid #1A2742; padding:4px 6px; font-weight:600;
+    background:#15171C; color:#9198A6; border:0; border-bottom:1px solid #282C35;
+    border-right:1px solid #1E2128; padding:4px 6px; font-weight:600;
 }
-QWidget#AltairTerminal QTabWidget::pane { border:1px solid #1A2742; border-radius:6px; }
+QWidget#AltairTerminal QTabWidget::pane { border:1px solid #1E2128; border-radius:6px; }
 QWidget#AltairTerminal QTabBar::tab {
-    background:transparent; color:#8C9AB8; padding:6px 14px; border:0;
+    background:transparent; color:#9198A6; padding:6px 14px; border:0;
     border-bottom:2px solid transparent;
 }
-QWidget#AltairTerminal QTabBar::tab:hover { color:#E8EEFA; }
+QWidget#AltairTerminal QTabBar::tab:hover { color:#ECEEF2; }
 QWidget#AltairTerminal QTabBar::tab:selected {
-    color:#5EEAD4; border-bottom:2px solid #2DD4BF;
+    color:#AEB0FF; border-bottom:2px solid #8B8CF8;
 }
 QWidget#AltairTerminal QComboBox, QWidget#AltairTerminal QSpinBox,
 QWidget#AltairTerminal QLineEdit, QWidget#AltairTerminal QPlainTextEdit {
     padding:3px 6px;
 }
-QWidget#AltairTerminal QSplitter::handle { background:#1A2742; }
-QWidget#AltairTerminal QSplitter::handle:hover { background:#2DD4BF; }
-QWidget#AltairTerminal QGroupBox { color:#8C9AB8; }
-QWidget#AltairTerminal QGroupBox::title { color:#2DD4BF; }
-QWidget#strip { background:#080E1A; border-bottom:1px solid #1A2742; }
+QWidget#AltairTerminal QSplitter::handle { background:#1E2128; }
+QWidget#AltairTerminal QSplitter::handle:hover { background:#8B8CF8; }
+QWidget#AltairTerminal QGroupBox { color:#9198A6; }
+QWidget#AltairTerminal QGroupBox::title { color:#8B8CF8; }
+QWidget#strip { background:#08090B; border-bottom:1px solid #1E2128; }
 QWidget#strip QPushButton { padding:5px 12px; }
-QWidget#accountSurface { background:#0B1220; }
-QLabel#sectionKicker { color:#2DD4BF;font-weight:700;letter-spacing:1px; }
-QLabel#accountCaveat { color:#8C9AB8; }
+QWidget#accountSurface { background:#0C0D10; }
+QLabel#sectionKicker { color:#8B8CF8;font-weight:700;letter-spacing:1px; }
+QLabel#accountCaveat { color:#9198A6; }
 )";
 
 class TerminalPage final : public QWidget {
@@ -347,7 +347,7 @@ public:
         movers_->setObjectName(QStringLiteral("moversStrip"));
         movers_->setTextFormat(Qt::RichText);
         movers_->setToolTip(QStringLiteral("Top gainers and losers of the streamed stocks, every 2 s. Click for the top ten."));
-        movers_->setText(QStringLiteral("<span style='color:#64739A'>movers: waiting for prices</span>"));
+        movers_->setText(QStringLiteral("<span style='color:#646B7A'>movers: waiting for prices</span>"));
         // Movers and the toast take what is left and are cut off first.
         movers_->setMinimumWidth(1);
         h->addWidget(movers_);
@@ -621,7 +621,7 @@ public:
                 auto_connect_ = true;
                 client_->start(QStringLiteral("127.0.0.1"), 7421);
                 stream_state_->setText(QStringLiteral(
-                    "<span style='color:#F4C95D'>● CONNECTING</span>"));
+                    "<span style='color:#F5C451'>● CONNECTING</span>"));
             }
         });
         // CONNECT BY ITSELF. A terminal that waits for a button before it
@@ -872,7 +872,7 @@ public:
         QString reason;
         if (live) {
             const QString text = QStringLiteral(
-                "<p style='color:#FF7B72;font-weight:700'>%1 &rarr; LIVE: it sends REAL orders to FYERS by itself.</p>"
+                "<p style='color:#FF7A85;font-weight:700'>%1 &rarr; LIVE: it sends REAL orders to FYERS by itself.</p>"
                 "<p>Caps: %2 lot(s) a leg, Rs %3 a leg, %4 entries a day, stops entering at a real loss of Rs %5 today "
                 "(change them in the LIVE dialog). Only while the Terminal's LIVE is on%6; option BUYS only ever close a short.</p>")
                 .arg(model.toHtmlEscaped()).arg(s->max_lots).arg(paper_ui::money(s->max_order_value)).arg(s->max_orders_per_day)
@@ -1265,17 +1265,17 @@ public:
     void refresh_movers() {
         const auto m = movers();
         if (m.empty()) {
-            movers_->setText(QStringLiteral("<span style='color:#6B7380'>movers: waiting for prices</span>"));
+            movers_->setText(QStringLiteral("<span style='color:#646B7A'>movers: waiting for prices</span>"));
             return;
         }
         QStringList up, down;
         for (std::size_t i = 0; i < m.size() && i < 3; ++i)
-            if (m[i].pct > 0) up << QStringLiteral("%1 <span style='color:#7FD17F'>+%2%</span>").arg(m[i].symbol).arg(m[i].pct, 0, 'f', 2);
+            if (m[i].pct > 0) up << QStringLiteral("%1 <span style='color:#5FD4A0'>+%2%</span>").arg(m[i].symbol).arg(m[i].pct, 0, 'f', 2);
         for (std::size_t i = 0; i < m.size() && i < 3; ++i) {
             const Mover& x = m[m.size() - 1 - i];
-            if (x.pct < 0) down << QStringLiteral("%1 <span style='color:#F07A6A'>%2%</span>").arg(x.symbol).arg(x.pct, 0, 'f', 2);
+            if (x.pct < 0) down << QStringLiteral("%1 <span style='color:#FF7A85'>%2%</span>").arg(x.symbol).arg(x.pct, 0, 'f', 2);
         }
-        movers_->setText(QStringLiteral("<span style='color:#7FD17F'>▲</span> %1 &nbsp; <span style='color:#F07A6A'>▼</span> %2")
+        movers_->setText(QStringLiteral("<span style='color:#5FD4A0'>▲</span> %1 &nbsp; <span style='color:#FF7A85'>▼</span> %2")
                              .arg(up.isEmpty() ? QStringLiteral("—") : up.join(QStringLiteral(" · ")),
                                   down.isEmpty() ? QStringLiteral("—") : down.join(QStringLiteral(" · "))));
     }
@@ -1302,8 +1302,8 @@ public:
         std::vector<Mover> gain, lose;
         for (std::size_t i = 0; i < m.size() && gain.size() < 10; ++i) if (m[i].pct > 0) gain.push_back(m[i]);
         for (std::size_t i = 0; i < m.size() && lose.size() < 10; ++i) if (m[m.size() - 1 - i].pct < 0) lose.push_back(m[m.size() - 1 - i]);
-        side(QStringLiteral("<b style='color:#7FD17F'>Top gainers</b>"), gain);
-        side(QStringLiteral("<b style='color:#F07A6A'>Top losers</b>"), lose);
+        side(QStringLiteral("<b style='color:#5FD4A0'>Top gainers</b>"), gain);
+        side(QStringLiteral("<b style='color:#FF7A85'>Top losers</b>"), lose);
         d.resize(640, 380);
         d.exec();
     }
@@ -1353,7 +1353,7 @@ private:
 
     void toast(const QString& text, bool good = true) {
         toast_->setText(QStringLiteral("<span style='color:%1'>%2</span>")
-                            .arg(good ? QStringLiteral("#7EE787") : QStringLiteral("#FF7B72"), text.toHtmlEscaped()));
+                            .arg(good ? QStringLiteral("#5FD4A0") : QStringLiteral("#FF7A85"), text.toHtmlEscaped()));
         toast_timer_.start(8000);
     }
 
@@ -1713,13 +1713,13 @@ private:
         // "+0.00 (0.00%)" -- what the first version printed -- is a claim
         // that the market did not move.
         // Short on the strip (percent only); the points are on hover.
-        QString move = QStringLiteral("<span style='color:#6B7380'>—</span>");
+        QString move = QStringLiteral("<span style='color:#646B7A'>—</span>");
         QString tip = QStringLiteral("No prior close, so no change is shown.");
         if (t.close > 0.0) {
             const double chg = price - t.close;
             const double pct = 100.0 * chg / t.close;
-            const QString col = chg > 0 ? QStringLiteral("#7FD17F")
-                              : chg < 0 ? QStringLiteral("#F07A6A")
+            const QString col = chg > 0 ? QStringLiteral("#5FD4A0")
+                              : chg < 0 ? QStringLiteral("#FF7A85")
                                         : QStringLiteral("#D0D6DE");
             const QString sign = chg >= 0 ? QStringLiteral("+") : QString();
             move = QStringLiteral("<span style='color:%1'>%2%3%</span>")
@@ -1731,14 +1731,14 @@ private:
             t.label->setToolTip(tip);
         const QString suffix =
             tag == TileTag::Close
-                ? QStringLiteral(" <span style='color:#6B7380'>close</span>")
+                ? QStringLiteral(" <span style='color:#646B7A'>close</span>")
             : tag == TileTag::Replay
-                ? QStringLiteral(" <span style='color:#F4C95D'>replay</span>")
+                ? QStringLiteral(" <span style='color:#F5C451'>replay</span>")
             : tag == TileTag::Sim
-                ? QStringLiteral(" <span style='color:#F4C95D'>SIM</span>")
+                ? QStringLiteral(" <span style='color:#F5C451'>SIM</span>")
                 : QString();
         const QString html = QStringLiteral(
-            "<span style='color:#8A93A2'>%1</span> "
+            "<span style='color:#9198A6'>%1</span> "
             "<b>%2</b> %3%4")
             .arg(t.name)
             .arg(price, 0, 'f', 2)
@@ -1825,7 +1825,7 @@ private:
     void refresh_stream() {
         if (!client_->connected()) {
             stream_state_->setText(QStringLiteral(
-                "<span style='color:#6B7380'>● STREAM OFF</span>"));
+                "<span style='color:#646B7A'>● STREAM OFF</span>"));
             stream_btn_->setText(QStringLiteral("Connect stream"));
             return;
         }
@@ -1837,7 +1837,7 @@ private:
         const bool sim = n != nullptr && n->simulated;
         // Short on the strip; the counts are in the status bar and the tooltip.
         stream_state_->setText(QStringLiteral("<span style='color:%1'>● %2</span>")
-            .arg(replay || sim ? QStringLiteral("#F4C95D") : QStringLiteral("#7FD17F"))
+            .arg(replay || sim ? QStringLiteral("#F5C451") : QStringLiteral("#5FD4A0"))
             .arg(sim ? QStringLiteral("SIM") : replay ? QStringLiteral("REPLAY") : QStringLiteral("LIVE")));
         stream_state_->setToolTip(QStringLiteral("%1 frames · %2 gaps").arg(client_->frames()).arg(client_->gaps()));
         stream_btn_->setText(QStringLiteral("Disconnect"));

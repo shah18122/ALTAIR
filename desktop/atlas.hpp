@@ -68,9 +68,9 @@ public:
             QStringLiteral(
                 "<b>MODEL ATLAS</b> — the ten families, and what this engine "
                 "actually has.<br>"
-                "<span style='color:#3FB950'>%1 built</span> · "
+                "<span style='color:#2EBD85'>%1 built</span> · "
                 "<span style='color:#B9770B'>%2 partial</span> · "
-                "<span style='color:#8C9AB8'>%3 absent</span> "
+                "<span style='color:#9198A6'>%3 absent</span> "
                 "&nbsp;of %4 entries. "
                 "The absences are listed on purpose: a catalogue that shows "
                 "only what exists teaches you that everything exists.<br>"
@@ -128,7 +128,7 @@ public:
                 "quietly describe a tree that has moved on."),
             this);
         note_->setWordWrap(true);
-        note_->setStyleSheet(QStringLiteral("color:#8C9AB8;padding:4px;"));
+        note_->setStyleSheet(QStringLiteral("color:#9198A6;padding:4px;"));
         v->addWidget(note_);
 
         connect(find_, &QLineEdit::textChanged, this,
@@ -223,21 +223,21 @@ private:
 
             switch (r.status) {
             case AtlasStatus::Implemented:
-                it->setForeground(1, QColor(QStringLiteral("#3FB950")));
+                it->setForeground(1, QColor(QStringLiteral("#2EBD85")));
                 break;
             case AtlasStatus::Partial:
                 it->setForeground(1, QColor(QStringLiteral("#B9770B")));
                 break;
             case AtlasStatus::Absent:
-                it->setForeground(1, QColor(QStringLiteral("#8C9AB8")));
-                it->setForeground(0, QColor(QStringLiteral("#8C9AB8")));
+                it->setForeground(1, QColor(QStringLiteral("#9198A6")));
+                it->setForeground(0, QColor(QStringLiteral("#9198A6")));
                 break;
             }
             switch (training) {
-            case AtlasTraining::Fitted: it->setForeground(2, QColor(QStringLiteral("#3FB950"))); break;
-            case AtlasTraining::Rule: it->setForeground(2, QColor(QStringLiteral("#79C0FF"))); break;
-            case AtlasTraining::NeedsData: it->setForeground(2, QColor(QStringLiteral("#D29922"))); break;
-            default: it->setForeground(2, QColor(QStringLiteral("#8C9AB8"))); break;
+            case AtlasTraining::Fitted: it->setForeground(2, QColor(QStringLiteral("#2EBD85"))); break;
+            case AtlasTraining::Rule: it->setForeground(2, QColor(QStringLiteral("#8CC4FF"))); break;
+            case AtlasTraining::NeedsData: it->setForeground(2, QColor(QStringLiteral("#F0B429"))); break;
+            default: it->setForeground(2, QColor(QStringLiteral("#9198A6"))); break;
             }
             it->setToolTip(0, QStringLiteral(
                 "Model ID: atlas.%1\nDouble-click to open this exact model detail state.")

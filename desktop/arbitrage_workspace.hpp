@@ -302,12 +302,12 @@ public:
         const bool fresh = QFileInfo(f).exists() && QFileInfo(f).lastModified().secsTo(QDateTime::currentDateTime()) < 30;
         if (arb.isEmpty()) {
             demo_state_->setText(QStringLiteral(
-                "<span style='color:#E3B341'>Demo trading is waiting: the models engine has not reported the cross-exchange "
+                "<span style='color:#F0B429'>Demo trading is waiting: the models engine has not reported the cross-exchange "
                 "arbitrage yet. It starts by itself once the live feed (or SIM) streams — Trade → Live Models.</span>"));
         } else {
             const QString src = st.value(QStringLiteral("source")).toString();
             demo_state_->setText(QStringLiteral("<b style='color:%1'>DEMO TRADING %2</b> · %3 · <b>%4</b> — %5<br>%6")
-                                     .arg(fresh ? QStringLiteral("#7EE787") : QStringLiteral("#E3B341"),
+                                     .arg(fresh ? QStringLiteral("#5FD4A0") : QStringLiteral("#F0B429"),
                                           fresh ? QStringLiteral("ON") : QStringLiteral("(engine not updating)"),
                                           src == QLatin1String("SIM") ? QStringLiteral("SIM prices") : QStringLiteral("live prices"),
                                           arb.value(QStringLiteral("state")).toString().toHtmlEscaped(),

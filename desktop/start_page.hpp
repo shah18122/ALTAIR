@@ -1,15 +1,12 @@
 // desktop/start_page.hpp -- Start here: ALTAIR in plain words.
 //
-// Three cards, no jargon:
-//   * Right now: is the feed running, is anything real switched on, what the
-//     models are doing -- read every few seconds from the files the feed,
-//     the engine and the LIVE switch write (data/live/feed_status.json,
-//     data/live/engine_state.json, data/live_trading.json, data/kill_request.json).
-//   * The Terminal: the five things on the screen and the keys that matter.
-//   * What the tests found: every strategy and model family in one line --
-//     what it does, what it made after costs, and whether to trust it. Each
-//     verdict names its source document and the date it was measured; the
-//     numbers are the documents', not recomputed here.
+// UI v5 (2026-12-22): a dashboard, no jargon:
+//   * Four tiles: Prices, Orders (PAPER / LIVE / HALTED), Models, Alerts --
+//     read every few seconds from the files the feed, the engine and the LIVE
+//     switch write (data/live/feed_status.json, data/live/engine_state.json,
+//     data/live_trading.json, data/kill_request.json, data/live/ops_alerts.json).
+//   * Go to: the ten main screens, one click each.
+//   * Right now: the same state in one line each.
 //
 // Reads files; places nothing.
 
@@ -17,6 +14,7 @@
 
 #include "kill_switch.hpp"
 #include "live_trading.hpp"
+#include "icons.hpp"
 #include "simple_mode.hpp"
 #include "theme.hpp"
 #include "verdicts.hpp"
@@ -24,6 +22,9 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QFrame>
+#include <QGridLayout>
+#include <QTimeZone>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -54,63 +55,91 @@ namespace start_detail {
 
 } // namespace start_detail
 
-/// "Right now", from the files (see the header). `now_unix`: the wall clock.
-[[nodiscard]] inline QString start_now_html(const QString& root, qint64 now_unix) {
+/// What the Today page shows, read once from the files (see the header).
+struct StartState {
+    int feed = 0;                 ///< 0 not running, 1 simulation, 2 live
+    QString feed_source, feed_state;
+    QStringList alerts;           ///< "KEY|since|text"
+    bool halted = false, armed = false;
+    QString armed_by;
+    bool models_running = false;
+    int models = 0, in_position = 0, sitting_out = 0;
+    QString entries_stopped;
+};
+
+/// `now_unix`: the wall clock.
+[[nodiscard]] inline StartState read_start_state(const QString& root, qint64 now_unix) {
     using namespace start_detail;
-    QStringList lines;
+    StartState st;
     qint64 feed_age = 0;
     const QJsonObject feed = read_json(root + QStringLiteral("/data/live/feed_status.json"), &feed_age);
-    if (feed.isEmpty() || feed_age > 120) {
-        lines << dot("#8A93A2", QStringLiteral("<b>Prices: not running</b>"));
-    } else {
-        const QString src = feed.value(QStringLiteral("source")).toString().toUpper();
-        lines << dot(src == QLatin1String("SIM") ? "#F4C95D" : "#7FD17F",
-                     src == QLatin1String("SIM") ? QStringLiteral("<b>Prices: SIMULATION</b> (not today's market)")
-                                                 : QStringLiteral("<b>Prices: live from %1</b> (%2)").arg(src.toHtmlEscaped(),
-                                                       feed.value(QStringLiteral("state")).toString().toHtmlEscaped()));
+    if (!feed.isEmpty() && feed_age <= 120) {
+        st.feed_source = feed.value(QStringLiteral("source")).toString().toUpper();
+        st.feed_state = feed.value(QStringLiteral("state")).toString();
+        st.feed = st.feed_source == QLatin1String("SIM") ? 1 : 2;
     }
-    // Same-day ops alerts (ops/linux/ops_alerts.py): a dead feed or a failed data push, in red
-    // at the top until the condition clears, so neither can go unnoticed for weeks again.
-    {
-        const QJsonObject alerts = read_json(root + QStringLiteral("/data/live/ops_alerts.json"))
-                                       .value(QStringLiteral("alerts")).toObject();
-        QStringList shown;
-        for (auto it = alerts.begin(); it != alerts.end(); ++it) {
-            const QJsonObject a = it.value().toObject();
-            shown << dot("#F07A6A", QStringLiteral("<b>ALERT %1</b> since %2: %3")
-                                        .arg(it.key().toUpper().toHtmlEscaped(),
-                                             a.value(QStringLiteral("since")).toString().toHtmlEscaped(),
-                                             a.value(QStringLiteral("text")).toString().toHtmlEscaped()));
-        }
-        lines = shown + lines;
+    // Same-day ops alerts (ops/linux/ops_alerts.py): a dead feed or a failed data push.
+    const QJsonObject alerts = read_json(root + QStringLiteral("/data/live/ops_alerts.json"))
+                                   .value(QStringLiteral("alerts")).toObject();
+    for (auto it = alerts.begin(); it != alerts.end(); ++it) {
+        const QJsonObject a = it.value().toObject();
+        st.alerts << it.key().toUpper() + QLatin1Char('|') + a.value(QStringLiteral("since")).toString()
+                         + QLatin1Char('|') + a.value(QStringLiteral("text")).toString();
     }
     const LiveTradingArm arm = read_live_arm(root + QStringLiteral("/data/live_trading.json"), now_unix);
     // Fail-safe, as everywhere: a halt file that cannot be read counts as a halt.
-    const bool halted = read_kill_request(root + QStringLiteral("/data/kill_request.json")).halted();
-    if (halted)
-        lines << dot("#F07A6A", QStringLiteral("<b>HALTED</b> · F11+F12 to resume"));
-    else if (arm.armed)
-        lines << dot("#F07A6A", QStringLiteral("<b>REAL ORDERS ARE ON</b> (armed by %1) · F11+F12 stops").arg(arm.by.toHtmlEscaped()));
-    else
-        lines << dot("#7FD17F", QStringLiteral("<b>Paper only</b>"));
+    st.halted = read_kill_request(root + QStringLiteral("/data/kill_request.json")).halted();
+    st.armed = arm.armed;
+    st.armed_by = arm.by;
     qint64 eng_age = 0;
     const QJsonObject eng = read_json(root + QStringLiteral("/data/live/engine_state.json"), &eng_age);
-    if (eng.isEmpty() || eng_age > 30) {
-        lines << dot("#8A93A2", QStringLiteral("<b>Models: not running</b>"));
-    } else {
-        int in_pos = 0, abstain = 0;
+    if (!eng.isEmpty() && eng_age <= 30) {
+        st.models_running = true;
         const QJsonArray ms = eng.value(QStringLiteral("models")).toArray();
+        st.models = static_cast<int>(ms.size());
         for (const auto& v : ms) {
             const QString s = v.toObject().value(QStringLiteral("state")).toString();
-            if (s == QLatin1String("in position")) ++in_pos;
-            if (s == QLatin1String("abstaining")) ++abstain;
+            if (s == QLatin1String("in position")) ++st.in_position;
+            if (s == QLatin1String("abstaining")) ++st.sitting_out;
         }
-        const QString halt = eng.value(QStringLiteral("halt")).toString();
-        lines << dot("#7FD17F", QStringLiteral("<b>Models: %1 running on paper</b> · %2 holding a position · %3 sitting out%4")
-                                    .arg(ms.size()).arg(in_pos).arg(abstain)
-                                    .arg(halt.isEmpty() ? QString() : QStringLiteral("; entries stopped: ") + halt.toHtmlEscaped()));
+        st.entries_stopped = eng.value(QStringLiteral("halt")).toString();
     }
+    return st;
+}
+
+/// "Right now" in words, one line each.
+[[nodiscard]] inline QString start_now_html(const StartState& st) {
+    using namespace start_detail;
+    QStringList lines;
+    for (const QString& a : st.alerts) {
+        const QStringList f = a.split(QLatin1Char('|'));
+        lines << dot("#FF7A85", QStringLiteral("<b>ALERT %1</b> since %2: %3")
+                                    .arg(f.value(0).toHtmlEscaped(), f.value(1).toHtmlEscaped(), f.value(2).toHtmlEscaped()));
+    }
+    if (st.feed == 0)
+        lines << dot("#9198A6", QStringLiteral("<b>Prices: not running</b>"));
+    else if (st.feed == 1)
+        lines << dot("#F5C451", QStringLiteral("<b>Prices: SIMULATION</b> (not today's market)"));
+    else
+        lines << dot("#5FD4A0", QStringLiteral("<b>Prices: live from %1</b> (%2)").arg(st.feed_source.toHtmlEscaped(),
+                                                                                     st.feed_state.toHtmlEscaped()));
+    if (st.halted)
+        lines << dot("#FF7A85", QStringLiteral("<b>HALTED</b> · F11+F12 to resume"));
+    else if (st.armed)
+        lines << dot("#FF7A85", QStringLiteral("<b>REAL ORDERS ARE ON</b> (armed by %1) · F11+F12 stops").arg(st.armed_by.toHtmlEscaped()));
+    else
+        lines << dot("#5FD4A0", QStringLiteral("<b>Paper only</b>"));
+    if (!st.models_running)
+        lines << dot("#9198A6", QStringLiteral("<b>Models: not running</b>"));
+    else
+        lines << dot("#5FD4A0", QStringLiteral("<b>Models: %1 running on paper</b> · %2 holding a position · %3 sitting out%4")
+                                    .arg(st.models).arg(st.in_position).arg(st.sitting_out)
+                                    .arg(st.entries_stopped.isEmpty() ? QString() : QStringLiteral("; entries stopped: ") + st.entries_stopped.toHtmlEscaped()));
     return lines.join(QStringLiteral("<br>"));
+}
+
+[[nodiscard]] inline QString start_now_html(const QString& root, qint64 now_unix) {
+    return start_now_html(read_start_state(root, now_unix));
 }
 
 [[nodiscard]] inline QString start_terminal_html() {
@@ -123,17 +152,64 @@ namespace start_detail {
         "<b>4. The option chain</b>: <b>Enter</b> on any scrip. <b>VV ±</b> says which strikes are dear (+) or cheap (−) "
         "against the smile; <b>Enter</b> on a strike opens it in Greek Watch.<br>"
         "<b>5. Orders</b>: <b>F1</b> buy, <b>F2</b> sell -- paper unless LIVE is on. <b>F11+F12</b> stops everything.<br>"
-        "<span style='color:#8FA3AE'>MCX and currency show prices and take paper orders only.</span>");
+        "<span style='color:#9198A6'>MCX and currency show prices and take paper orders only.</span>");
 }
+
+/// One number on the Today page: a label, a big value in its colour, a line under it.
+class StartTile final : public QFrame {
+public:
+    explicit StartTile(const QString& label, QWidget* parent = nullptr) : QFrame(parent) {
+        setObjectName(QStringLiteral("startTile"));
+        auto* v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 14, 18, 14);
+        v->setSpacing(4);
+        auto* l = new QLabel(label.toUpper(), this);
+        l->setObjectName(QStringLiteral("startTileLabel"));
+        value_ = new QLabel(this);
+        value_->setObjectName(QStringLiteral("startTileValue"));
+        sub_ = new QLabel(this);
+        sub_->setObjectName(QStringLiteral("startTileSub"));
+        sub_->setWordWrap(true);
+        v->addWidget(l);
+        v->addWidget(value_);
+        v->addWidget(sub_);
+    }
+    void set(const QString& value, const char* colour, const QString& sub) {
+        value_->setText(value);
+        set_style_sheet_if_changed(value_, QStringLiteral("color:%1;").arg(QString::fromLatin1(colour)));
+        sub_->setText(sub);
+    }
+    [[nodiscard]] QString value() const { return value_->text(); }
+
+private:
+    QLabel* value_ = nullptr;
+    QLabel* sub_ = nullptr;
+};
 
 class StartPage final : public QWidget {
 public:
+    /// Opens a page by its registry index (the Go to buttons). Set by the window.
+    std::function<void(int)> open_page;
+
     explicit StartPage(QString root, QWidget* parent = nullptr) : QWidget(parent), root_(std::move(root)) {
+        using namespace theme_token;
         setObjectName(QStringLiteral("startPage"));
         setAttribute(Qt::WA_StyledBackground, true);
-        setStyleSheet(QStringLiteral("#startPage{background:#0B1220;} #startPage QLabel{color:#E8EEFA;} "
-                                     "QLabel#sectionKicker{color:#2DD4BF;font-weight:700;letter-spacing:1px;} "
-                                     "QLabel#startCard{background:#121C30;border:1px solid #24324F;border-radius:10px;padding:16px;}"));
+        setStyleSheet(QStringLiteral(
+            "#startPage, #startBody{background:#0C0D10;} #startPage QLabel{color:#ECEEF2;}"
+            "QLabel#startHello{font-size:22px;font-weight:700;color:#F7F8FA;}"
+            "QLabel#startDate{color:#7D8493;font-size:13px;}"
+            "QLabel#sectionKicker{color:#7D8493;font-weight:700;font-size:11px;letter-spacing:1.2px;}"
+            "QFrame#startTile{background:#111317;border:1px solid #1E2128;border-radius:12px;}"
+            "QLabel#startTileLabel{color:#7D8493;font-size:11px;font-weight:700;letter-spacing:1px;}"
+            "QLabel#startTileValue{font-size:24px;font-weight:700;}"
+            "QLabel#startTileSub{color:#9198A6;font-size:12px;}"
+            "QLabel#startCard{background:#111317;border:1px solid #1E2128;border-radius:12px;padding:16px;}"
+            "QPushButton#startGo{background:#111317;border:1px solid #1E2128;border-radius:12px;"
+            "padding:14px 16px;text-align:left;color:#ECEEF2;font-weight:600;}"
+            "QPushButton#startGo:hover{background:#15171C;border-color:#3A3C7A;}"
+            "QLabel#startGoName{color:#ECEEF2;font-weight:600;background:transparent;}"
+            "QLabel#startGoLine{color:#7D8493;font-size:12px;background:transparent;}"));
         auto* outer = new QVBoxLayout(this);
         outer->setContentsMargins(0, 0, 0, 0);
         auto* scroll = new QScrollArea(this);
@@ -141,37 +217,135 @@ public:
         scroll->setFrameShape(QFrame::NoFrame);
         auto* body = new QWidget(scroll);
         body->setObjectName(QStringLiteral("startBody"));
-        body->setStyleSheet(QStringLiteral("#startBody{background:#0B1220;}"));
         auto* v = new QVBoxLayout(body);
         v->setContentsMargins(28, 22, 28, 22);
-        v->setSpacing(14);
-        const auto card = [&](const QString& title, QLabel*& label, const QString& html) {
-            auto* t = new QLabel(title, body);
-            t->setObjectName(QStringLiteral("sectionKicker"));
-            v->addWidget(t);
-            label = new QLabel(html, body);
-            label->setObjectName(QStringLiteral("startCard"));
-            label->setTextFormat(Qt::RichText);
-            label->setWordWrap(true);
-            label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            label->setMaximumWidth(1320);
-            v->addWidget(label);
+        v->setSpacing(12);
+        hello_ = new QLabel(body);
+        hello_->setObjectName(QStringLiteral("startHello"));
+        date_ = new QLabel(body);
+        date_->setObjectName(QStringLiteral("startDate"));
+        v->addWidget(hello_);
+        v->addWidget(date_);
+        v->addSpacing(8);
+        // Four numbers: is data arriving, can money move, are the models on, is anything broken.
+        auto* tiles = new QHBoxLayout;
+        tiles->setSpacing(12);
+        prices_ = new StartTile(QStringLiteral("Prices"), body);
+        orders_ = new StartTile(QStringLiteral("Orders"), body);
+        models_ = new StartTile(QStringLiteral("Models"), body);
+        alerts_ = new StartTile(QStringLiteral("Alerts"), body);
+        for (auto* t : {prices_, orders_, models_, alerts_}) {
+            t->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+            tiles->addWidget(t, 1);
+        }
+        v->addLayout(tiles);
+        v->addSpacing(10);
+        auto* go_kicker = new QLabel(QStringLiteral("GO TO"), body);
+        go_kicker->setObjectName(QStringLiteral("sectionKicker"));
+        v->addWidget(go_kicker);
+        auto* grid = new QGridLayout;
+        grid->setSpacing(12);
+        struct Go { int page; const char* label; const char* line; };
+        static const Go go[] = {
+            {2, "Terminal", "Watch, depth, orders"},
+            {45, "Option Chain", "Live chain and IV"},
+            {42, "Order Book", "OBI and the tape"},
+            {47, "Live Models", "What each model holds"},
+            {32, "Scoreboard", "Which models pass"},
+            {39, "Trades", "Every trade and why"},
+            {13, "Vol Forecasts", "IV vs RV"},
+            {15, "Risk", "Exposure and limits"},
+            {44, "Data & Recorder", "Feed, recorder, jobs"},
+            {34, "Broker", "FYERS session"},
         };
-        // The Simple/Advanced switch is in the app bar (main_window.hpp).
-        card(QStringLiteral("RIGHT NOW"), now_, start_now_html(root_, QDateTime::currentSecsSinceEpoch()));
+        int i = 0;
+        for (const Go& g : go) {
+            // A button holding an icon and two lines: the name, and what it is for, quieter.
+            auto* b = new QPushButton(body);
+            b->setObjectName(QStringLiteral("startGo"));
+            b->setProperty("variant", QStringLiteral("tile"));
+            b->setAccessibleName(QString::fromUtf8(g.label));
+            b->setCursor(Qt::PointingHandCursor);
+            b->setMinimumHeight(66);
+            auto* row = new QHBoxLayout(b);
+            row->setContentsMargins(16, 10, 12, 10);
+            row->setSpacing(12);
+            auto* icon = new QLabel(b);
+            icon->setPixmap(line_pixmap(nav_icon_name(g.page), QString::fromLatin1(kAccentHi), 22));
+            auto* names = new QVBoxLayout;
+            names->setSpacing(1);
+            auto* name = new QLabel(QString::fromUtf8(g.label), b);
+            name->setObjectName(QStringLiteral("startGoName"));
+            auto* line = new QLabel(QString::fromUtf8(g.line), b);
+            line->setObjectName(QStringLiteral("startGoLine"));
+            names->addWidget(name);
+            names->addWidget(line);
+            row->addWidget(icon);
+            row->addLayout(names, 1);
+            for (QWidget* w : {static_cast<QWidget*>(icon), static_cast<QWidget*>(name), static_cast<QWidget*>(line)})
+                w->setAttribute(Qt::WA_TransparentForMouseEvents);
+            const int page = g.page;
+            QObject::connect(b, &QPushButton::clicked, this, [this, page] { if (open_page) open_page(page); });
+            grid->addWidget(b, i / 5, i % 5);
+            ++i;
+        }
+        v->addLayout(grid);
+        v->addSpacing(10);
+        auto* now_kicker = new QLabel(QStringLiteral("RIGHT NOW"), body);
+        now_kicker->setObjectName(QStringLiteral("sectionKicker"));
+        v->addWidget(now_kicker);
+        now_ = new QLabel(body);
+        now_->setObjectName(QStringLiteral("startCard"));
+        now_->setTextFormat(Qt::RichText);
+        now_->setWordWrap(true);
+        now_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        v->addWidget(now_);
         v->addStretch();
         scroll->setWidget(body);
         outer->addWidget(scroll);
+        refresh();
         timer_.setInterval(3000);
-        QObject::connect(&timer_, &QTimer::timeout, this, [this] {
-            if (isVisible()) now_->setText(start_now_html(root_, QDateTime::currentSecsSinceEpoch()));
-        });
+        QObject::connect(&timer_, &QTimer::timeout, this, [this] { if (isVisible()) refresh(); });
         timer_.start();
     }
     [[nodiscard]] QLabel* now_label() const noexcept { return now_; }
+    [[nodiscard]] StartTile* orders_tile() const noexcept { return orders_; }
 
 private:
+    void refresh() {
+        using namespace theme_token;
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const StartState st = read_start_state(root_, now);
+        now_->setText(start_now_html(st));
+        const QDateTime ist = QDateTime::currentDateTimeUtc().toTimeZone(QTimeZone(QByteArrayLiteral("Asia/Kolkata")));
+        const int h = ist.time().hour();
+        hello_->setText(h < 12 ? QStringLiteral("Good morning") : h < 17 ? QStringLiteral("Good afternoon") : QStringLiteral("Good evening"));
+        const int dow = ist.date().dayOfWeek();
+        const int mins = h * 60 + ist.time().minute();
+        const bool open = dow <= 5 && mins >= 9 * 60 + 15 && mins < 15 * 60 + 30;
+        date_->setText(QStringLiteral("%1 · %2 IST · market %3").arg(ist.toString(QStringLiteral("ddd d MMM yyyy")),
+            ist.toString(QStringLiteral("HH:mm")), open ? QStringLiteral("open") : QStringLiteral("closed")));
+        if (st.feed == 2) prices_->set(QStringLiteral("Live"), kUp, QStringLiteral("%1 · %2").arg(st.feed_source, st.feed_state));
+        else if (st.feed == 1) prices_->set(QStringLiteral("Simulation"), kWarn, QStringLiteral("Not today's market"));
+        else prices_->set(QStringLiteral("Off"), kTextMuted, QStringLiteral("No feed in the last 2 min"));
+        if (st.halted) orders_->set(QStringLiteral("HALTED"), kDown, QStringLiteral("F11+F12 to resume"));
+        else if (st.armed) orders_->set(QStringLiteral("LIVE"), kDown, QStringLiteral("Real orders · armed by %1").arg(st.armed_by));
+        else orders_->set(QStringLiteral("Paper"), kUp, QStringLiteral("No real orders"));
+        if (st.models_running)
+            models_->set(QString::number(st.models), kText, QStringLiteral("%1 holding · %2 sitting out%3").arg(st.in_position).arg(st.sitting_out)
+                             .arg(st.entries_stopped.isEmpty() ? QString() : QStringLiteral(" · entries stopped")));
+        else models_->set(QStringLiteral("Off"), kTextMuted, QStringLiteral("Start with the feed"));
+        if (st.alerts.isEmpty()) alerts_->set(QStringLiteral("None"), kUp, QStringLiteral("Feed and data push OK"));
+        else alerts_->set(QString::number(st.alerts.size()), kDown, st.alerts.first().section(QLatin1Char('|'), 0, 0));
+    }
+
     QString root_;
+    QLabel* hello_ = nullptr;
+    QLabel* date_ = nullptr;
+    StartTile* prices_ = nullptr;
+    StartTile* orders_ = nullptr;
+    StartTile* models_ = nullptr;
+    StartTile* alerts_ = nullptr;
     QLabel* now_ = nullptr;
     QTimer timer_;
 };

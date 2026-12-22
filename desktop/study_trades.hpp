@@ -234,7 +234,7 @@ enum class Study { Momentum, MeanReversion, Overnight };
         worst = std::min(worst, t.net_bps);
     }
     const double n = static_cast<double>(trips.size());
-    const auto col = [](double v) { return v >= 0.0 ? QStringLiteral("#3FB950") : QStringLiteral("#F85149"); };
+    const auto col = [](double v) { return v >= 0.0 ? QStringLiteral("#2EBD85") : QStringLiteral("#F6465D"); };
     return QStringLiteral("<b>%1 round trips</b> (%2 to %3) · won %4% · gross %5 bps · costs %6 bps · "
                           "<b>net <span style='color:%7'>%8 bps</span></b> (mean %9 a trip) · net Rs %10 a unit · "
                           "best %11, worst %12 bps · profit factor %13")

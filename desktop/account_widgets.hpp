@@ -47,14 +47,14 @@ public:
              const QString& foot = QString(), QWidget* parent = nullptr)
         : QFrame(parent) {
         setFrameShape(QFrame::NoFrame);
-        QString bg = QStringLiteral("#121C30");
-        QString fg = QStringLiteral("#E8EEFA");
-        QString edge = QStringLiteral("#24324F");
+        QString bg = QStringLiteral("#15171C");
+        QString fg = QStringLiteral("#ECEEF2");
+        QString edge = QStringLiteral("#282C35");
         if (tone > 0 && tone != 2) {
-            fg = QStringLiteral("#3FB950");
+            fg = QStringLiteral("#2EBD85");
             edge = QStringLiteral("#1E6B3A");
         } else if (tone < 0) {
-            fg = QStringLiteral("#F85149");
+            fg = QStringLiteral("#F6465D");
             edge = QStringLiteral("#8C2F2F");
         } else if (tone == 2) {
             bg = QStringLiteral("#1F1B14");
@@ -70,7 +70,7 @@ public:
 
         auto* l = new QLabel(label.toUpper(), this);
         l->setStyleSheet(QStringLiteral(
-            "color:#8C9AB8;font-size:10px;letter-spacing:1px;border:none;"));
+            "color:#9198A6;font-size:10px;letter-spacing:1px;border:none;"));
         v->addWidget(l);
 
         auto* n = new QLabel(value, this);
@@ -85,7 +85,7 @@ public:
             auto* f = new QLabel(foot, this);
             f->setWordWrap(true);
             f->setStyleSheet(QStringLiteral(
-                "color:#64739A;font-size:10px;border:none;"));
+                "color:#646B7A;font-size:10px;border:none;"));
             v->addWidget(f);
         }
     }
@@ -140,14 +140,14 @@ private:
     t->horizontalHeader()->setStretchLastSection(true);
     t->setSortingEnabled(true);
     t->setStyleSheet(QStringLiteral(
-        "QTableWidget{background:#0B1220;alternate-background-color:#0F1829;"
-        "color:#E8EEFA;gridline-color:#1A2742;border:1px solid #24324F;border-radius:8px;"
+        "QTableWidget{background:#0C0D10;alternate-background-color:#111317;"
+        "color:#ECEEF2;gridline-color:#1E2128;border:1px solid #282C35;border-radius:8px;"
         "font-size:12px;}"
-        "QHeaderView::section{background:#121C30;color:#8C9AB8;"
-        "padding:6px;border:none;border-bottom:1px solid #24324F;border-right:1px solid #1A2742;"
+        "QHeaderView::section{background:#15171C;color:#9198A6;"
+        "padding:6px;border:none;border-bottom:1px solid #282C35;border-right:1px solid #1E2128;"
         "font-size:11px;font-weight:600;letter-spacing:1px;}"
         "QTableWidget::item{padding:4px 6px;}"
-        "QTableWidget::item:selected{background:#134E4A;color:#FFFFFF;}"));
+        "QTableWidget::item:selected{background:#2C2D5A;color:#FFFFFF;}"));
     return t;
 }
 
@@ -175,15 +175,15 @@ inline void account_cell(QTableWidget* t, int row, int col,
 [[nodiscard]] inline QString action_button_css(bool primary) {
     return primary
         ? QStringLiteral(
-              "QPushButton{background:#2DD4BF;color:#0B1220;border:1px solid #2DD4BF;"
+              "QPushButton{background:#8B8CF8;color:#0C0D10;border:1px solid #8B8CF8;"
               "padding:8px 16px;border-radius:6px;font-weight:600;}"
-              "QPushButton:hover{background:#5EEAD4;border-color:#5EEAD4;}"
-              "QPushButton:disabled{background:#1A2742;color:#64739A;border-color:#24324F;}")
+              "QPushButton:hover{background:#AEB0FF;border-color:#AEB0FF;}"
+              "QPushButton:disabled{background:#1E2128;color:#646B7A;border-color:#282C35;}")
         : QStringLiteral(
-              "QPushButton{background:#1A2742;color:#E8EEFA;"
-              "border:1px solid #2B3A5C;padding:8px 16px;border-radius:6px;}"
-              "QPushButton:hover{background:#22304F;border-color:#8C9AB8;}"
-              "QPushButton:disabled{color:#64739A;}");
+              "QPushButton{background:#1E2128;color:#ECEEF2;"
+              "border:1px solid #30343F;padding:8px 16px;border-radius:6px;}"
+              "QPushButton:hover{background:#252935;border-color:#9198A6;}"
+              "QPushButton:disabled{color:#646B7A;}");
 }
 
 } // namespace altair::ui

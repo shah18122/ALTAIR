@@ -41,8 +41,8 @@ namespace altair::ui {
 
 namespace paper_ui {
 
-inline constexpr const char* kBuyColour = "#1F6FEB";
-inline constexpr const char* kSellColour = "#DA3633";
+inline constexpr const char* kBuyColour = "#2F6FED";
+inline constexpr const char* kSellColour = "#E5384F";
 
 /// The market for `token` as the stream last showed it, with the feed times
 /// the paper book judges freshness by. The touch comes from the quote topic;
@@ -160,7 +160,7 @@ public:
         g->setHorizontalSpacing(10);
         const auto head = [this, g](int col, const char* text) {
             auto* l = new QLabel(QString::fromLatin1(text), this);
-            l->setStyleSheet(QStringLiteral("color:#8C9AB8;font-size:10px;font-weight:700;"));
+            l->setStyleSheet(QStringLiteral("color:#9198A6;font-size:10px;font-weight:700;"));
             g->addWidget(l, 0, col);
         };
         head(0, "EXCH"); head(1, "SYMBOL"); head(2, "PRODUCT"); head(3, "TYPE"); head(4, "LOTS");
@@ -200,7 +200,7 @@ public:
         note_ = new QLabel(QString::fromUtf8(kPaperNote), this);
         note_->setWordWrap(true);
         note_->setContentsMargins(12, 0, 12, 0);
-        note_->setStyleSheet(QStringLiteral("color:#8C9AB8;font-size:11px;"));
+        note_->setStyleSheet(QStringLiteral("color:#9198A6;font-size:11px;"));
         v->addWidget(note_);
 
         auto* buttons = new QHBoxLayout;
@@ -252,8 +252,8 @@ public:
         note_->setText(on ? QStringLiteral("LIVE ORDER · sent to FYERS with real money after you confirm it · the order router "
                                            "checks your limits and the last price first · F1/F2 switch side · Esc closes")
                           : QString::fromUtf8(kPaperNote));
-        note_->setStyleSheet(on ? QStringLiteral("color:#FF7B72;font-size:11px;font-weight:700;")
-                                : QStringLiteral("color:#8C9AB8;font-size:11px;"));
+        note_->setStyleSheet(on ? QStringLiteral("color:#FF7A85;font-size:11px;font-weight:700;")
+                                : QStringLiteral("color:#9198A6;font-size:11px;"));
         set_side(side_);
     }
     [[nodiscard]] bool live() const noexcept { return live_; }
@@ -291,7 +291,7 @@ private:
         header_->setText(QStringLiteral("%1 ORDER ENTRY &nbsp;·&nbsp; %3%2")
                              .arg(buy ? QStringLiteral("BUY") : QStringLiteral("SELL"))
                              .arg(modify_id_ > 0 ? QStringLiteral(" &nbsp;·&nbsp; MODIFY #%1").arg(modify_id_) : QString(),
-                                  live_ ? QStringLiteral("<span style='background:#FFFFFF;color:#DA3633;padding:0 6px'>LIVE · FYERS</span>")
+                                  live_ ? QStringLiteral("<span style='background:#FFFFFF;color:#E5384F;padding:0 6px'>LIVE · FYERS</span>")
                                         : QStringLiteral("PAPER")));
         submit_->setText(modify_id_ > 0 ? QStringLiteral("Modify (Enter)")
                                         : buy ? QStringLiteral("Buy (Enter)") : QStringLiteral("Sell (Enter)"));
@@ -312,10 +312,10 @@ private:
         const auto px = [](qint64 p) { return p > 0 ? live_detail::px(p) : QStringLiteral("—"); };
         market_->setText(QStringLiteral(
             "<span style='color:#7FB8F0'>Bid <b>%1</b></span> &nbsp; <span style='color:#F0A07F'>Ask <b>%2</b></span>"
-            " &nbsp; LTP <b>%3</b> &nbsp; <span style='color:#8C9AB8'>lot %4 · tick %5%6</span>")
+            " &nbsp; LTP <b>%3</b> &nbsp; <span style='color:#9198A6'>lot %4 · tick %5%6</span>")
             .arg(px(q.bid), px(q.ask), px(q.ltp)).arg(inst_.lot)
             .arg(static_cast<double>(inst_.tick_paise) / 100.0, 0, 'f', 2)
-            .arg(q.sim ? QStringLiteral(" · <span style='color:#F4C95D'>SIM</span>") : QString()));
+            .arg(q.sim ? QStringLiteral(" · <span style='color:#F5C451'>SIM</span>") : QString()));
     }
 
     PaperInstrument inst_;
@@ -506,7 +506,7 @@ public:
         auto* square = new QPushButton(QStringLiteral("Square off selected"), paper);
         auto* square_all = new QPushButton(QStringLiteral("Square off all"), paper);
         bar->addWidget(new QLabel(QStringLiteral(
-            "<span style='color:#8C9AB8'>Paper positions from the + / − orders. A long is marked at the bid, a short at "
+            "<span style='color:#9198A6'>Paper positions from the + / − orders. A long is marked at the bid, a short at "
             "the ask. Square off sends a paper market order for the net quantity.</span>"), paper), 1);
         bar->addWidget(square);
         bar->addWidget(square_all);
@@ -566,10 +566,10 @@ public:
         const bool net_known = !unpriced && !unmarked;
         totals_->setText(QStringLiteral(
             "<b>PAPER</b> &nbsp; realised <b>%1</b> &nbsp; unrealised <b>%2</b> &nbsp; expenses <b>%3</b>%4 &nbsp; "
-            "<span style='color:%5'>net <b>%6</b></span> &nbsp; <span style='color:#8C9AB8'>%7 open order(s)</span>")
+            "<span style='color:%5'>net <b>%6</b></span> &nbsp; <span style='color:#9198A6'>%7 open order(s)</span>")
             .arg(paper_ui::money(realised), paper_ui::money(unrealised), paper_ui::money(expenses))
             .arg(unpriced ? QStringLiteral(" (some fills unpriced)") : QString())
-            .arg(!net_known ? QStringLiteral("#8C9AB8") : net >= 0 ? QStringLiteral("#7EE787") : QStringLiteral("#FF7B72"))
+            .arg(!net_known ? QStringLiteral("#9198A6") : net >= 0 ? QStringLiteral("#5FD4A0") : QStringLiteral("#FF7A85"))
             .arg(net_known ? paper_ui::money(net)
                            : unpriced ? QStringLiteral("unavailable (unpriced expenses)") : QStringLiteral("unavailable (a position has no fresh quote)"))
             .arg(oms.open_orders()));
@@ -622,7 +622,7 @@ public:
         const auto px = [](qint64 v) { return v > 0 ? live_detail::px(v) : QStringLiteral("—"); };
         head_->setText(QStringLiteral(
             "<b>%1</b> &nbsp; LTP <b>%2</b> &nbsp; LTQ %3 &nbsp; ATP %4 &nbsp; O %5 H %6 L %7 &nbsp; prev %8<br>"
-            "<span style='color:#8C9AB8'>volume %9 · OI %10 · total buy %11 · total sell %12 · LTT %13</span>")
+            "<span style='color:#9198A6'>volume %9 · OI %10 · total buy %11 · total sell %12 · LTT %13</span>")
             .arg(row_.symbol.toHtmlEscaped(), px(p != nullptr ? p->last_paise : 0),
                  p != nullptr && p->last_qty > 0 ? live_detail::qty(p->last_qty) : QStringLiteral("—"),
                  px(q != nullptr && q->has(kQuoteHasAtp) ? q->avg_price : 0),
@@ -653,14 +653,14 @@ private:
                                             : QStringLiteral("—");
     return QStringLiteral(
         "<table cellspacing=6>"
-        "<tr><td style='color:#8C9AB8'>Symbol</td><td><b>%1</b></td></tr>"
-        "<tr><td style='color:#8C9AB8'>FYERS ticker</td><td>%2</td></tr>"
-        "<tr><td style='color:#8C9AB8'>Token</td><td>%3</td></tr>"
-        "<tr><td style='color:#8C9AB8'>Instrument</td><td>%4 · underlying %5</td></tr>"
-        "<tr><td style='color:#8C9AB8'>Expiry · strike</td><td>%6 · %7</td></tr>"
-        "<tr><td style='color:#8C9AB8'>Lot · tick</td><td>%8 · %9</td></tr>"
-        "<tr><td style='color:#8C9AB8'>Circuit</td><td>%10</td></tr>"
-        "<tr><td style='color:#8C9AB8'>Group</td><td>%11</td></tr></table>")
+        "<tr><td style='color:#9198A6'>Symbol</td><td><b>%1</b></td></tr>"
+        "<tr><td style='color:#9198A6'>FYERS ticker</td><td>%2</td></tr>"
+        "<tr><td style='color:#9198A6'>Token</td><td>%3</td></tr>"
+        "<tr><td style='color:#9198A6'>Instrument</td><td>%4 · underlying %5</td></tr>"
+        "<tr><td style='color:#9198A6'>Expiry · strike</td><td>%6 · %7</td></tr>"
+        "<tr><td style='color:#9198A6'>Lot · tick</td><td>%8 · %9</td></tr>"
+        "<tr><td style='color:#9198A6'>Circuit</td><td>%10</td></tr>"
+        "<tr><td style='color:#9198A6'>Group</td><td>%11</td></tr></table>")
         .arg(r.symbol.toHtmlEscaped(), r.fyers.toHtmlEscaped(), QString::number(r.token), r.kind, r.underlying, expiry,
              r.strike > 0 ? QString::number(r.strike, 'f', 2) : QStringLiteral("—"))
         .arg(r.lot)

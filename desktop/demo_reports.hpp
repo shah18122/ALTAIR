@@ -354,9 +354,9 @@ public:
             if (r.value(QStringLiteral("date")).startsWith(today)) realised += r.value(QStringLiteral("net")).toDouble();
         const double day = realised + mtm;
         const double used = max_loss_->value() > 0 && day < 0 ? -day / max_loss_->value() * 100.0 : 0.0;
-        const QString status = used >= 100.0 ? QStringLiteral("<b style='color:#F85149'>STOP — day loss limit reached</b>")
-                             : used >= warn_->value() ? QStringLiteral("<b style='color:#E3B341'>WARN</b>")
-                                                      : QStringLiteral("<b style='color:#7EE787'>OK</b>");
+        const QString status = used >= 100.0 ? QStringLiteral("<b style='color:#F6465D'>STOP — day loss limit reached</b>")
+                             : used >= warn_->value() ? QStringLiteral("<b style='color:#F0B429'>WARN</b>")
+                                                      : QStringLiteral("<b style='color:#5FD4A0'>OK</b>");
         state_->setText(QStringLiteral("%1 · realised today (net of expenses) Rs %2 · open MTM Rs %3 · day Rs %4 · %5 % of the limit used")
                             .arg(status, money(realised), money(mtm), money(day)).arg(used, 0, 'f', 1));
     }

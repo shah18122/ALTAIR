@@ -147,11 +147,11 @@ public:
         }
         if (role == Qt::ForegroundRole) {
             const QString& name = csv_.header[index.column()];
-            if (text == QLatin1String("UNVERIFIED")) return QColor(QStringLiteral("#F85149"));
+            if (text == QLatin1String("UNVERIFIED")) return QColor(QStringLiteral("#F6465D"));
             if (name.endsWith(QLatin1String("pnl")) || name == QLatin1String("net_per_trade")) {
                 bool ok = false;
                 const double v = text.toDouble(&ok);
-                if (ok && v != 0.0) return QColor(v > 0.0 ? QStringLiteral("#3FB950") : QStringLiteral("#F85149"));
+                if (ok && v != 0.0) return QColor(v > 0.0 ? QStringLiteral("#2EBD85") : QStringLiteral("#F6465D"));
             }
         }
         if (role == Qt::TextAlignmentRole) {
@@ -253,10 +253,10 @@ protected:
         };
         line([](const Point& q) { return q.gross; }, QColor(QString::fromLatin1(theme_token::kLink)));
         line([](const Point& q) { return q.net; },
-             net_verified_ ? QColor(QString::fromLatin1(theme_token::kAccent)) : QColor(QStringLiteral("#F85149")));
+             net_verified_ ? QColor(QString::fromLatin1(theme_token::kAccent)) : QColor(QStringLiteral("#F6465D")));
         p.setPen(QColor(QString::fromLatin1(theme_token::kLink)));
         p.drawText(QRectF(area.right() - 330.0, 8.0, 100.0, 18.0), Qt::AlignRight, QStringLiteral("— gross"));
-        p.setPen(net_verified_ ? QColor(QString::fromLatin1(theme_token::kAccent)) : QColor(QStringLiteral("#F85149")));
+        p.setPen(net_verified_ ? QColor(QString::fromLatin1(theme_token::kAccent)) : QColor(QStringLiteral("#F6465D")));
         p.drawText(QRectF(area.right() - 220.0, 8.0, 220.0, 18.0), Qt::AlignRight,
                    net_verified_ ? QStringLiteral("— net of expenses") : QStringLiteral("— net (UNVERIFIED expenses)"));
     }
@@ -641,7 +641,7 @@ private:
             banner_->setStyleSheet(QStringLiteral("color:%1;").arg(QString::fromLatin1(theme_token::kTextMuted)));
         } else {
             const QString costs = m[QStringLiteral("costs")];
-            const QString colour = costs_verified_ ? QStringLiteral("#3FB950") : QStringLiteral("#F85149");
+            const QString colour = costs_verified_ ? QStringLiteral("#2EBD85") : QStringLiteral("#F6465D");
             const QString text = m.count(QStringLiteral("rule_") + rule) ? m[QStringLiteral("rule_") + rule]
                                                                          : m[QStringLiteral("rule")];
             const QString clock = m.count(QStringLiteral("clock")) ? m[QStringLiteral("clock")]
@@ -724,7 +724,7 @@ private:
             totals_->setText(QStringLiteral("no option trades loaded"));
             return;
         }
-        const QString stamp = costs_verified_ ? QString{} : QStringLiteral(" <span style='color:#F85149'>UNVERIFIED</span>");
+        const QString stamp = costs_verified_ ? QString{} : QStringLiteral(" <span style='color:#F6465D'>UNVERIFIED</span>");
         totals_->setText(have_net
             ? QStringLiteral("<nobr>%1 trades</nobr> · <nobr>%2% won</nobr> · <nobr>gross %3</nobr> · "
                              "<nobr>expenses %4</nobr> · <nobr><b>net %5</b>%6</nobr>")
@@ -865,9 +865,9 @@ private:
             const double cap = c("cap").toDouble();
             const long above = c("days_above_cap").toLong();
             const QString verdict = cap > 0.0
-                ? (above > 0 ? QStringLiteral("<span style='color:#F85149'><b>REJECTED</b></span>: it closed above %1 on %2 day(s), %3 to %4.")
+                ? (above > 0 ? QStringLiteral("<span style='color:#F6465D'><b>REJECTED</b></span>: it closed above %1 on %2 day(s), %3 to %4.")
                                    .arg(c("cap"), QString::number(above), c("first_above"), c("last_above"))
-                             : QStringLiteral("<span style='color:#3FB950'><b>Held</b></span> on every day of the sample (that is not a guarantee)."))
+                             : QStringLiteral("<span style='color:#2EBD85'><b>Held</b></span> on every day of the sample (that is not a guarantee)."))
                 : QString{};
             html += QStringLiteral("<h3>%1 · %2</h3>"
                                    "<p>Hypothesis: the ratio never exceeds %3. %4</p>"

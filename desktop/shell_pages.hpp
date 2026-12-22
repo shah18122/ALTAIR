@@ -48,17 +48,17 @@ inline constexpr const char* kShellTitle = "ALTAIR : GAUTAM GLOBAL LLP : SMIT SH
 
 [[nodiscard]] inline QString about_html() {
     return QStringLiteral(
-        "<div style='color:#E8EEFA'>"
-        "<div style='font-size:30px;font-weight:800;letter-spacing:6px;color:#5EEAD4'>ALTAIR</div>"
-        "<div style='font-size:13px;color:#8FA3AE;letter-spacing:2px'>TRADING WORKSTATION</div><br>"
+        "<div style='color:#ECEEF2'>"
+        "<div style='font-size:30px;font-weight:800;letter-spacing:6px;color:#AEB0FF'>ALTAIR</div>"
+        "<div style='font-size:13px;color:#9198A6;letter-spacing:2px'>TRADING WORKSTATION</div><br>"
         "<table cellspacing='0' cellpadding='5'>"
-        "<tr><td style='color:#8FA3AE'>Licensed to</td><td><b>GAUTAM GLOBAL LLP</b></td></tr>"
-        "<tr><td style='color:#8FA3AE'>Licensee</td><td><b>SMIT SHAH</b></td></tr>"
-        "<tr><td style='color:#8FA3AE'>Licence</td><td><b style='color:#7EE787'>LIFETIME</b> &nbsp;·&nbsp; perpetual, "
+        "<tr><td style='color:#9198A6'>Licensed to</td><td><b>GAUTAM GLOBAL LLP</b></td></tr>"
+        "<tr><td style='color:#9198A6'>Licensee</td><td><b>SMIT SHAH</b></td></tr>"
+        "<tr><td style='color:#9198A6'>Licence</td><td><b style='color:#5FD4A0'>LIFETIME</b> &nbsp;·&nbsp; perpetual, "
         "no renewal, no expiry date</td></tr>"
-        "<tr><td style='color:#8FA3AE'>Seats</td><td>Unlimited installations for the licensee's own trading</td></tr>"
-        "<tr><td style='color:#8FA3AE'>Version</td><td>%1 &nbsp;·&nbsp; built %2</td></tr>"
-        "<tr><td style='color:#8FA3AE'>Broker</td><td>FYERS (market data, 50-level depth and orders)</td></tr>"
+        "<tr><td style='color:#9198A6'>Seats</td><td>Unlimited installations for the licensee's own trading</td></tr>"
+        "<tr><td style='color:#9198A6'>Version</td><td>%1 &nbsp;·&nbsp; built %2</td></tr>"
+        "<tr><td style='color:#9198A6'>Broker</td><td>FYERS (market data, 50-level depth and orders)</td></tr>"
         "</table><br>"
         "<b>What the licence covers.</b> Use of every part of ALTAIR — the Terminal, the models, the strategies, "
         "the order router and their updates — for as long as the licensee trades, with no subscription and no "
@@ -69,7 +69,7 @@ inline constexpr const char* kShellTitle = "ALTAIR : GAUTAM GLOBAL LLP : SMIT SH
         "<b>Third-party software</b> (each under its own licence):<br>"
         "&nbsp;&nbsp;Qt 6 — LGPL v3 &nbsp;·&nbsp; Boost (Asio, Beast) — Boost Software License 1.0 &nbsp;·&nbsp; "
         "OpenSSL — Apache 2.0 &nbsp;·&nbsp; toml++ — MIT<br><br>"
-        "<span style='color:#8FA3AE'>© GAUTAM GLOBAL LLP. All rights reserved.</span>"
+        "<span style='color:#9198A6'>© GAUTAM GLOBAL LLP. All rights reserved.</span>"
         "</div>")
         .arg(QStringLiteral(ALTAIR_VERSION_TEXT), QStringLiteral(__DATE__));
 }
@@ -79,7 +79,7 @@ public:
     explicit AboutPage(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("aboutPage"));
         setAttribute(Qt::WA_StyledBackground, true);
-        setStyleSheet(QStringLiteral("#aboutPage{background:#0B1220;} #aboutPage QLabel{color:#E8EEFA;}"));
+        setStyleSheet(QStringLiteral("#aboutPage{background:#0C0D10;} #aboutPage QLabel{color:#ECEEF2;}"));
         auto* v = new QVBoxLayout(this);
         v->setContentsMargins(28, 24, 28, 24);
         auto* text = new QLabel(about_html(), this);
@@ -292,7 +292,7 @@ public:
         setObjectName(QStringLiteral("haltResumeDialog"));
         auto* v = new QVBoxLayout(this);
         auto* head = new QLabel(QStringLiteral(
-            "<b style='color:#F85149;font-size:15px'>■ HALTED</b><br>%1<br><br>"
+            "<b style='color:#F6465D;font-size:15px'>■ HALTED</b><br>%1<br><br>"
             "Resume lets the models open new demo positions again and lets the order router send orders again. "
             "LIVE stays <b>off</b>: switch it on yourself if you want real orders.").arg(halted_text), this);
         head->setWordWrap(true);

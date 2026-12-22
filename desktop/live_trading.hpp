@@ -348,7 +348,7 @@ struct LiveTradingView {
                                                                               d.market ? QStringLiteral(" at the last price") : QString())
                                  : QStringLiteral("value unknown (no price yet)");
     return QStringLiteral(
-               "<p style='color:#FF7B72;font-weight:700'>REAL ORDER &middot; FYERS &middot; REAL MONEY</p>"
+               "<p style='color:#FF7A85;font-weight:700'>REAL ORDER &middot; FYERS &middot; REAL MONEY</p>"
                "<p><b>%1 %2 lot(s) = %3</b> of <b>%4</b> on %5<br>%6 &middot; %7 &middot; %8<br>%9</p>"
                "<p>The order router checks it against your limits and FYERS's last price, then sends it. "
                "Follow it in Live orders.</p>")
@@ -369,7 +369,7 @@ public:
         setMinimumWidth(560);
         auto* v = new QVBoxLayout(this);
         auto* warn = new QLabel(QStringLiteral(
-            "<p style='color:#FF7B72;font-weight:700;font-size:14px'>LIVE: orders go to FYERS with real money.</p>"
+            "<p style='color:#FF7A85;font-weight:700;font-size:14px'>LIVE: orders go to FYERS with real money.</p>"
             "<p>Until you switch LIVE off, or 15:30 today, Buy (F1) and Sell (F2) in this Terminal send real orders. "
             "Each one asks you to confirm first. A strategy switched on below sends its own orders <b>without "
             "asking</b>, inside its caps; its exits always go. The order router refuses anything outside these "
@@ -590,15 +590,15 @@ public:
     void refresh(const LiveTradingView& v) {
         QString s;
         if (!v.present) {
-            s = QStringLiteral("<span style='color:#8C9AB8'>The order router has not run yet. Switch LIVE on in the Terminal to start it.</span>");
+            s = QStringLiteral("<span style='color:#9198A6'>The order router has not run yet. Switch LIVE on in the Terminal to start it.</span>");
         } else {
-            const QString run = v.running ? QStringLiteral("<span style='color:#7EE787'>router running</span>")
-                                          : QStringLiteral("<span style='color:#FF7B72'>router NOT running</span>");
+            const QString run = v.running ? QStringLiteral("<span style='color:#5FD4A0'>router running</span>")
+                                          : QStringLiteral("<span style='color:#FF7A85'>router NOT running</span>");
             const QString mode = v.dry_run ? QStringLiteral(" · <b>DRY RUN</b>")
-                               : v.armed && v.why.isEmpty() ? QStringLiteral(" · <span style='color:#FF7B72;font-weight:700'>LIVE</span>")
+                               : v.armed && v.why.isEmpty() ? QStringLiteral(" · <span style='color:#FF7A85;font-weight:700'>LIVE</span>")
                                                             : QString();
             const QString pnl = v.day_pnl_paise ? QStringLiteral(" · P&amp;L today Rs %1").arg(rupees_text(*v.day_pnl_paise)) : QString();
-            const QString why = v.why.isEmpty() ? QString() : QStringLiteral("<br><span style='color:#E3B341'>Refusing new orders: %1</span>")
+            const QString why = v.why.isEmpty() ? QString() : QStringLiteral("<br><span style='color:#F0B429'>Refusing new orders: %1</span>")
                                                                   .arg(v.why.toHtmlEscaped());
             s = QStringLiteral("%1%2%3 · orders today %4/%5 · open %6%7")
                     .arg(run, mode, pnl)
@@ -611,9 +611,9 @@ public:
         table_->setRowCount(static_cast<int>(v.orders.size()));
         for (int i = 0; i < v.orders.size(); ++i) {
             const LiveTradingOrder& o = v.orders[v.orders.size() - 1 - i];   // newest first
-            const QColor fg = o.status == QLatin1String("FILLED") ? QColor(QStringLiteral("#7EE787"))
-                            : o.open() ? QColor(QStringLiteral("#E3B341"))
-                            : QColor(QStringLiteral("#FF7B72"));
+            const QColor fg = o.status == QLatin1String("FILLED") ? QColor(QStringLiteral("#5FD4A0"))
+                            : o.open() ? QColor(QStringLiteral("#F0B429"))
+                            : QColor(QStringLiteral("#FF7A85"));
             paper_ui::cell(table_, i, 0, paper_ui::hhmmss(o.at_ns));
             paper_ui::cell(table_, i, 1, o.symbol);
             paper_ui::cell(table_, i, 2, o.side == QLatin1String("BUY") ? QStringLiteral("B") : QStringLiteral("S"), false,
@@ -622,7 +622,7 @@ public:
             paper_ui::cell(table_, i, 4, o.type);
             paper_ui::cell(table_, i, 5, o.limit_paise > 0 ? rupees_text(o.limit_paise) : QStringLiteral("—"), true);
             paper_ui::cell(table_, i, 6, o.status, false, o.status == QLatin1String("REFUSED") || o.status == QLatin1String("DRY RUN")
-                                                             ? QColor(QStringLiteral("#8C9AB8")) : fg);
+                                                             ? QColor(QStringLiteral("#9198A6")) : fg);
             paper_ui::cell(table_, i, 7, QString::number(o.filled), true);
             paper_ui::cell(table_, i, 8, o.avg_paise > 0 ? rupees_text(o.avg_paise) : QStringLiteral("—"), true);
             paper_ui::cell(table_, i, 9, o.id);

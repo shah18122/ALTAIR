@@ -534,7 +534,7 @@ public:
         // that silently refuses at submit is worse than one that says so
         // while the operator is still typing.
         side_hint_ = new QLabel(QStringLiteral("F1 buy  ·  F2 sell"), box);
-        side_hint_->setStyleSheet(QStringLiteral("color:#8A93A2;padding:4px;"));
+        side_hint_->setStyleSheet(QStringLiteral("color:#9198A6;padding:4px;"));
         form->addRow(QStringLiteral("Side"), side_hint_);
         spec_line_ = new QLabel(box);
         form->addRow(QString(), spec_line_);
@@ -872,7 +872,7 @@ private:
         if (it == specs_.end()) {
             spec_line_->setText(QStringLiteral(
                 "spec: UNRESOLVED — this contract cannot be requested"));
-            spec_line_->setStyleSheet(QStringLiteral("color:#E06C5B;"));
+            spec_line_->setStyleSheet(QStringLiteral("color:#F0566A;"));
             if (price_ != nullptr) { price_->setSingleStep(1); }
             return;
         }

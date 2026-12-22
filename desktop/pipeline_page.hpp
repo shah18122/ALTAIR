@@ -61,11 +61,11 @@ enum class StepHealth : int { Never = 0, NotToday = 1, Today = 2, Fresh = 3 };
 }
 [[nodiscard]] inline QString health_colour(StepHealth h) {
     switch (h) {
-    case StepHealth::Fresh:    return QStringLiteral("#3FB950");
-    case StepHealth::Today:    return QStringLiteral("#58A6FF");
-    case StepHealth::NotToday: return QStringLiteral("#D29922");
+    case StepHealth::Fresh:    return QStringLiteral("#2EBD85");
+    case StepHealth::Today:    return QStringLiteral("#5AA9FF");
+    case StepHealth::NotToday: return QStringLiteral("#F0B429");
     case StepHealth::Never:
-    default:                   return QStringLiteral("#F85149");
+    default:                   return QStringLiteral("#F6465D");
     }
 }
 
@@ -214,7 +214,7 @@ struct PipelinePills {
     const bool streaming = feed.health == StepHealth::Fresh;
     if (systemd_state == QLatin1String("active")) return streaming ? health_colour(StepHealth::Fresh) : health_colour(StepHealth::NotToday);
     if (systemd_state == QLatin1String("failed")) return health_colour(StepHealth::Never);
-    return streaming ? health_colour(StepHealth::Today) : QStringLiteral("#8C9AB8");
+    return streaming ? health_colour(StepHealth::Today) : QStringLiteral("#9198A6");
 }
 
 [[nodiscard]] inline QString engine_pill_text(const Evidence& e) {

@@ -349,7 +349,7 @@ private:
         }
         const QJsonObject o = QJsonDocument::fromJson(read_text(dir + QStringLiteral("/summary.json")).toUtf8()).object();
         const auto n = [&o](const char* k) { return o.value(QLatin1String(k)).toDouble(); };
-        const QString col = n("net") >= 0 ? QStringLiteral("#4FD1A5") : QStringLiteral("#F26D6D");
+        const QString col = n("net") >= 0 ? QStringLiteral("#5FD4A0") : QStringLiteral("#FF7A85");
         bt_summary_->setText(QStringLiteral("<b>%1 %2</b> %3 → %4 &nbsp;·&nbsp; net <b style='color:%5'>₹%6</b> (gross ₹%14) &nbsp;·&nbsp; "
                                             "%7 days, %8 trades, win %9%, Sharpe %10, max DD ₹%11, costs ₹%12 &nbsp;·&nbsp; %13 days skipped (no data)")
                                  .arg(o.value(QStringLiteral("strategy")).toString(), o.value(QStringLiteral("under")).toString(),
@@ -367,7 +367,7 @@ private:
         const QJsonObject split = o.value(QStringLiteral("split")).toObject();
         if (!split.isEmpty()) {
             const auto part = [](double v) {
-                return QStringLiteral("<b style='color:%1'>₹%2</b>").arg(v >= 0 ? QStringLiteral("#4FD1A5") : QStringLiteral("#F26D6D")).arg(v, 0, 'f', 0);
+                return QStringLiteral("<b style='color:%1'>₹%2</b>").arg(v >= 0 ? QStringLiteral("#5FD4A0") : QStringLiteral("#FF7A85")).arg(v, 0, 'f', 0);
             };
             bt_summary_->setText(bt_summary_->text() + QStringLiteral(" &nbsp;·&nbsp; 2019-22 %1, 2023 on %2")
                                                            .arg(part(split.value(QStringLiteral("2019-2022")).toDouble()),
@@ -505,13 +505,13 @@ private:
             if (f.open(QIODevice::ReadOnly)) {
                 const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
                 const double sp = o.value(QStringLiteral("speed")).toDouble();
-                s = QStringLiteral("<b style='color:#F4C95D'>REPLAY</b> %1 &nbsp;%2 &nbsp;%3 frames%4")
+                s = QStringLiteral("<b style='color:#F5C451'>REPLAY</b> %1 &nbsp;%2 &nbsp;%3 frames%4")
                         .arg(o.value(QStringLiteral("time")).toString(),
                              sp <= 0.0 ? QStringLiteral("max") : QStringLiteral("%1x").arg(sp))
                         .arg(static_cast<qint64>(o.value(QStringLiteral("frames")).toDouble()))
                         .arg(o.value(QStringLiteral("paused")).toBool() ? QStringLiteral(" &nbsp;<b>paused</b>") : QString());
             } else {
-                s = QStringLiteral("<b style='color:#F4C95D'>REPLAY</b> starting…");
+                s = QStringLiteral("<b style='color:#F5C451'>REPLAY</b> starting…");
             }
         } else {
             s = last_exit_.isEmpty() ? QStringLiteral("Pick a day, then Play. Pages show it flagged REPLAY.") : last_exit_;

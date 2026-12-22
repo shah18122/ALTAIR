@@ -139,10 +139,10 @@ private:
 
 namespace gets_cell {
 
-inline const QColor kUp{QStringLiteral("#3FB950")};
-inline const QColor kDown{QStringLiteral("#F85149")};
-inline const QColor kMuted{QStringLiteral("#8C9AB8")};
-inline const QColor kWarn{QStringLiteral("#2DD4BF")};
+inline const QColor kUp{QStringLiteral("#2EBD85")};
+inline const QColor kDown{QStringLiteral("#F6465D")};
+inline const QColor kMuted{QStringLiteral("#9198A6")};
+inline const QColor kWarn{QStringLiteral("#8B8CF8")};
 
 [[nodiscard]] inline GetsCell text(const QString& t, const QString& tip = {}) {
     GetsCell c;

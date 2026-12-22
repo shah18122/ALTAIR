@@ -1,5 +1,6 @@
 // Native cold-path workspace navigation. No market events or broker handles.
 #pragma once
+#include "icons.hpp"
 #include "navigation_search.hpp"
 #include "navigation_state.hpp"
 #include "navigation_resize_handle.hpp"
@@ -17,24 +18,10 @@
 #include <functional>
 
 namespace altair::ui {
-/// A glyph for each main screen in the sidebar (DejaVu/Segoe both carry
-/// these). Lab pages get a small dot.
-[[nodiscard]] inline QString nav_icon(int index) {
-    switch (index) {
-    case 38: return QStringLiteral("\u25C9");   // Today
-    case 2:  return QStringLiteral("\u25A4");   // Terminal
-    case 45: return QStringLiteral("\u25A6");   // Option Chain
-    case 42: return QStringLiteral("\u2261");   // Order Book
-    case 47: return QStringLiteral("\u25C8");   // Live Models
-    case 32: return QStringLiteral("\u2605");   // Scoreboard
-    case 39: return QStringLiteral("\u21C4");   // Trades
-    case 13: return QStringLiteral("\u223F");   // Vol Forecasts
-    case 15: return QStringLiteral("\u25CE");   // Risk
-    case 44: return QStringLiteral("\u25A3");   // Data & Recorder
-    case 34: return QStringLiteral("\u21C6");   // Broker
-    case 41: return QStringLiteral("\u270E");   // Work log
-    default: return QStringLiteral("\u00B7");
-    }
+/// The rail's icon for a sidebar group (kNavigationGroups order).
+[[nodiscard]] inline QString nav_group_icon_name(int group) {
+    static const char* const k[] = {"today", "terminal", "score", "risk", "data", "lab"};
+    return group >= 0 && group < 6 ? QString::fromLatin1(k[group]) : QStringLiteral("page");
 }
 class WorkspaceNavigation final : public QWidget {
 public:
@@ -50,32 +37,36 @@ public:
         // UI v3 (2026-12-07): one surface darker than the page, section
         // labels instead of glyph rows, the selected page marked by an accent
         // bar on its left edge.
+        // UI v5 "Graphite" (2026-12-22): the sidebar is the darkest surface,
+        // line icons (icons.hpp) instead of font glyphs, the selected page a
+        // raised pill with a violet icon, and who is signed in at the foot.
         setStyleSheet(QStringLiteral(
-            "#workspaceNavigation{background:#080E1A;color:#E8EEFA;border-right:1px solid #16223A;}"
-            "#navBrand{background:transparent;border:0;padding:0 0 8px 0;}"
-            "#navBrandMark{color:#0B1220;font-size:15px;font-weight:900;border-radius:9px;"
-            "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #5EEAD4,stop:1 #3B82F6);}"
-            "#navBrandTitle{color:#E8EEFA;font-size:16px;font-weight:800;letter-spacing:3px;}"
-            "#navBrandSub{color:#64739A;font-size:10px;letter-spacing:0.5px;}"
-            "#navSearch{color:#8C9AB8;background:#0F1829;border:1px solid #24324F;"
+            "#workspaceNavigation{background:#08090B;color:#ECEEF2;border-right:1px solid #16181D;}"
+            "#navBrand{background:transparent;border:0;padding:0 0 6px 0;}"
+            "#navBrandMark{color:#FFFFFF;font-size:15px;font-weight:900;border-radius:8px;"
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #A5A6FF,stop:1 #6366F1);}"
+            "#navBrandTitle{color:#F7F8FA;font-size:15px;font-weight:800;letter-spacing:2.5px;}"
+            "#navBrandSub{color:#565D6B;font-size:10px;letter-spacing:0.4px;}"
+            "#navSearch{color:#9198A6;background:#111317;border:1px solid #23262E;"
             "border-radius:7px;padding:7px 10px;text-align:left;}"
-            "#navSearch:hover{background:#121C30;border-color:#3A4C72;color:#E8EEFA;}"
-            "#navSearch:pressed{background:#0B1220;}"
-            "#workspaceTree{background:transparent;color:#C5D0E6;border:0;font-size:13px;outline:0;}"
-            "#workspaceTree::item{height:36px;padding:0 8px;border:0;border-radius:9px;margin:1px 10px;}"
-            "#workspaceTree::item:selected{background:#123A3F;color:#5EEAD4;font-weight:600;}"
-            "#workspaceTree::item:hover:!selected{background:#121C30;color:#E8EEFA;}"
+            "#workspaceTree{background:transparent;color:#B4BAC6;border:0;font-size:13px;outline:0;}"
+            "#workspaceTree::item{height:34px;padding:0 6px;border:0;border-radius:8px;margin:1px 10px;}"
+            "#workspaceTree::item:selected{background:#1A1C26;color:#F7F8FA;font-weight:600;}"
+            "#workspaceTree::item:hover:!selected{background:#121419;color:#ECEEF2;}"
             "#workspaceTree::branch{background:transparent;image:none;border:0;}"
-            "#workspaceNavigation QToolButton{color:#C5D0E6;background:transparent;"
-            "border:1px solid transparent;border-radius:8px;padding:9px 2px;font-size:15px;}"
-            "#workspaceNavigation QToolButton:hover{background:#121C30;border-color:#24324F;}"
-            "#workspaceNavigation QToolButton:checked{color:#5EEAD4;background:#123A3F;border-color:#2DD4BF;}"
+            "#workspaceNavigation QToolButton{color:#B4BAC6;background:transparent;"
+            "border:1px solid transparent;border-radius:9px;padding:8px 2px;}"
+            "#workspaceNavigation QToolButton:hover{background:#121419;border-color:#1E2128;}"
+            "#workspaceNavigation QToolButton:checked{background:#1A1C26;border-color:#2C2D5A;}"
             "#workspaceNavigation QToolButton::menu-indicator{image:none;width:0;}"
-            "#navFooter{border-top:1px solid #16223A;}"
-            "#navKeys{color:#64739A;font-size:10px;}"
-            "QPushButton#navCollapse, QPushButton#navExpand{color:#8C9AB8;background:transparent;border:1px solid transparent;"
+            "#navFooter{border-top:1px solid #16181D;}"
+            "#navKeys{color:#565D6B;font-size:10px;}"
+            "#navAvatar{color:#FFFFFF;background:#2C2D5A;border-radius:15px;font-weight:700;font-size:11px;}"
+            "#navWho{color:#ECEEF2;font-weight:600;}"
+            "#navRole{color:#646B7A;font-size:11px;}"
+            "QPushButton#navCollapse, QPushButton#navExpand{color:#9198A6;background:transparent;border:1px solid transparent;"
             "border-radius:6px;font-size:13px;padding:4px;}"
-            "QPushButton#navCollapse:hover, QPushButton#navExpand:hover{color:#5EEAD4;background:#121C30;border-color:#24324F;}"));
+            "QPushButton#navCollapse:hover, QPushButton#navExpand:hover{color:#AEB0FF;background:#121419;border-color:#1E2128;}"));
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 12, 0, 8);
         layout->setSpacing(8);
@@ -103,8 +94,8 @@ public:
             b->setToolTip(tip);
             b->setFlat(true);
             b->setFixedSize(24, 22);
-            b->setStyleSheet(QStringLiteral("QPushButton{color:#8C9AB8;background:transparent;border:0;font-size:13px;}"
-                                            "QPushButton:hover{color:#5EEAD4;background:#121C30;border-radius:4px;}"));
+            b->setStyleSheet(QStringLiteral("QPushButton{color:#646B7A;background:transparent;border:0;font-size:13px;}"
+                                            "QPushButton:hover{color:#ECEEF2;background:#15171C;border-radius:4px;}"));
             title_row->addWidget(b);
             return b;
         };
@@ -115,7 +106,7 @@ public:
         auto* close = chrome_button(QStringLiteral("\u2715"), QStringLiteral("navClose"), QStringLiteral("Close ALTAIR"));
         connect(minimise, &QPushButton::clicked, this, [this] { window()->showMinimized(); });
         connect(close, &QPushButton::clicked, this, [this] { window()->close(); });
-        auto* subheading = new QLabel(QStringLiteral("GAUTAM GLOBAL LLP : SMIT SHAH"), brand);
+        auto* subheading = new QLabel(QStringLiteral("Gautam Global LLP"), brand);
         subheading->setObjectName(QStringLiteral("navBrandSub"));
         brand_layout->addLayout(title_row);
         brand_layout->addWidget(subheading);
@@ -144,6 +135,7 @@ public:
         tree_->setUniformRowHeights(true);
         tree_->setExpandsOnDoubleClick(false);
         tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        tree_->setIconSize(QSize(18, 18));
         layout->addWidget(tree_, 1);
         compact_ = new QWidget(this);
         auto* rail = new QVBoxLayout(compact_);
@@ -160,6 +152,9 @@ public:
             const auto& group = kNavigationGroups[g];
             auto* button = new QToolButton(compact_);
             button->setText(QString::fromUtf8(group.glyph));
+            button->setIcon(line_icon(nav_group_icon_name(static_cast<int>(g)), 20));
+            button->setIconSize(QSize(20, 20));
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
             button->setAccessibleName(QString::fromUtf8(group.label));
             button->setToolTip(QString::fromUtf8(group.label));
             button->setCheckable(true);
@@ -178,6 +173,25 @@ public:
         footer_->setObjectName(QStringLiteral("navFooter"));
         auto* foot = new QVBoxLayout(footer_);
         foot->setContentsMargins(8, 8, 8, 2);
+        auto* account = new QHBoxLayout;
+        account->setContentsMargins(6, 2, 0, 4);
+        account->setSpacing(10);
+        avatar_ = new QLabel(footer_);
+        avatar_->setObjectName(QStringLiteral("navAvatar"));
+        avatar_->setAlignment(Qt::AlignCenter);
+        avatar_->setFixedSize(30, 30);
+        auto* names = new QVBoxLayout;
+        names->setSpacing(0);
+        who_ = new QLabel(footer_);
+        who_->setObjectName(QStringLiteral("navWho"));
+        role_ = new QLabel(footer_);
+        role_->setObjectName(QStringLiteral("navRole"));
+        names->addWidget(who_);
+        names->addWidget(role_);
+        account->addWidget(avatar_);
+        account->addLayout(names, 1);
+        foot->addLayout(account);
+        set_account(QString{}, QString{});
         auto* keys = new QLabel(QStringLiteral("Ctrl+B sidebar · F11+F12 halt"), footer_);
         keys->setObjectName(QStringLiteral("navKeys"));
         foot->addWidget(keys);
@@ -189,7 +203,7 @@ public:
         });
         notice_ = new QLabel(this);
         notice_->setWordWrap(true);
-        notice_->setStyleSheet(QStringLiteral("color:#D29922;padding:4px;"));
+        notice_->setStyleSheet(QStringLiteral("color:#F0B429;padding:4px;"));
         notice_->hide();
         layout->addWidget(notice_);
         resize_handle_ = new NavigationResizeHandle(this);
@@ -210,6 +224,15 @@ public:
         connect(tree_, &QTreeWidget::itemCollapsed, this, [this] { record_expansion(); });
         rebuild_tree();
         apply_mode(false);
+    }
+    /// Who is signed in, for the foot of the sidebar. Empty hides the card.
+    void set_account(const QString& who, const QString& role) {
+        const QString name = who.trimmed();
+        avatar_->setText(name.left(2).toUpper());
+        who_->setText(name.left(1).toUpper() + name.mid(1));
+        role_->setText(role.left(1).toUpper() + role.mid(1));
+        for (QWidget* w : {static_cast<QWidget*>(avatar_), static_cast<QWidget*>(who_), static_cast<QWidget*>(role_)})
+            w->setVisible(!name.isEmpty());
     }
     [[nodiscard]] int current_page() const noexcept { return state_.page; }
     [[nodiscard]] NavigationMode mode() const noexcept { return state_.mode; }
@@ -368,15 +391,17 @@ private:
             group_font.setPointSizeF(group_font.pointSizeF() * 0.85);
             group_font.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
             groups_[g]->setFont(0, group_font);
-            groups_[g]->setForeground(0, QColor(QStringLiteral("#64739A")));
+            groups_[g]->setForeground(0, QColor(QStringLiteral("#565D6B")));
+            groups_[g]->setFlags(groups_[g]->flags() & ~Qt::ItemIsSelectable);
             groups_[g]->setData(0, Qt::UserRole + 1, QString::fromUtf8(group.id));
             groups_[g]->setExpanded(state_.expanded.contains(QString::fromUtf8(group.id)));
         }
         for (const int index : kNavigationOrder) {
             const auto& page = kNavigationPages[static_cast<std::size_t>(index)];
             auto* item = new QTreeWidgetItem(groups_[static_cast<std::size_t>(page.group)],
-                {nav_icon(index) + QStringLiteral("   ") + (state_.favourites.contains(nav_page_id(index)) ? QStringLiteral("★  ") : QString{}) +
+                {QStringLiteral(" ") + (state_.favourites.contains(nav_page_id(index)) ? QStringLiteral("★  ") : QString{}) +
                  QString::fromUtf8(page.label)});
+            item->setIcon(0, line_icon(nav_icon_name(index), 18));
             item->setData(0, Qt::UserRole, index);
             item->setToolTip(0, nav_page_id(index));
             pages_[static_cast<std::size_t>(index)] = item;
@@ -415,6 +440,9 @@ private:
     QPushButton* search_button_ = nullptr;
     QLabel* notice_ = nullptr;
     QWidget* footer_ = nullptr;
+    QLabel* avatar_ = nullptr;
+    QLabel* who_ = nullptr;
+    QLabel* role_ = nullptr;
     NavigationResizeHandle* resize_handle_ = nullptr;
     std::array<QTreeWidgetItem*, kNavigationGroups.size()> groups_{};
     std::array<QTreeWidgetItem*, kNavigationPages.size()> pages_{};

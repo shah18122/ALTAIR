@@ -288,11 +288,11 @@ public:
         const bool fyers = can_trade(QStringLiteral("FYERS"));
         verdict->setText(
             QStringLiteral("<b>Broker — FYERS (%1)</b>"
-                           "  <span style='color:#8C9AB8'>(XTS withdrawn; read-only UI)</span>")
+                           "  <span style='color:#9198A6'>(XTS withdrawn; read-only UI)</span>")
                 .arg(fyers ? QStringLiteral("ready") : QStringLiteral("not ready")));
         verdict->setStyleSheet(
             QStringLiteral("color:%1;padding:6px;")
-                .arg(fyers ? QStringLiteral("#3FB950")
+                .arg(fyers ? QStringLiteral("#2EBD85")
                            : QStringLiteral("#B9770B")));
         v->addWidget(verdict);
     }
@@ -357,7 +357,7 @@ public:
         v->setSpacing(10);
         auto* title = new QLabel(
             QStringLiteral("<span style='font-size:18px;font-weight:700'>Models</span>"
-                           "<br><span style='color:#8C9AB8'>What each model has, what "
+                           "<br><span style='color:#9198A6'>What each model has, what "
                            "is missing, and what it says when fitted on the data "
                            "that is here.</span>"),
             this);
@@ -383,11 +383,11 @@ public:
             auto* card = new QLabel(
                 QStringLiteral("<span style='font-size:20px;font-weight:700;"
                                "color:%1'>%2</span><br>"
-                               "<span style='color:#8C9AB8'>%3</span>")
+                               "<span style='color:#9198A6'>%3</span>")
                     .arg(model_state_colour(s).name()).arg(n).arg(label),
                 this);
             card->setStyleSheet(QStringLiteral(
-                "background:#121C30;border:1px solid #24324F;"
+                "background:#15171C;border:1px solid #282C35;"
                 "border-radius:10px;padding:10px 14px;"));
             kpis->addWidget(card, 1);
         };
@@ -463,7 +463,7 @@ public:
         atlas_card_->setWordWrap(true);
         atlas_card_->setTextFormat(Qt::RichText);
         atlas_card_->setStyleSheet(QStringLiteral(
-            "background:#121C30;border:1px solid #24324F;"
+            "background:#15171C;border:1px solid #282C35;"
             "border-radius:10px;padding:10px 14px;"));
         atlas_row->addWidget(atlas_card_, 1);
         auto* open_atlas = new QPushButton(QStringLiteral("Open in Model Atlas"), atlas_box_);
@@ -539,13 +539,13 @@ public:
             ? QStringLiteral("walk-forward available: press \u201cTrain selected model\u201d")
             : QStringLiteral("no out-of-sample evaluator wired");
         atlas_card_->setText(QStringLiteral(
-            "<b>%1</b> <span style='color:#8C9AB8'>\u00b7 %2 \u00b7 %3</span><br>"
-            "<span style='color:#8C9AB8'>%4</span>"
+            "<b>%1</b> <span style='color:#9198A6'>\u00b7 %2 \u00b7 %3</span><br>"
+            "<span style='color:#9198A6'>%4</span>"
             "<table cellspacing='0' cellpadding='3' style='margin-top:6px'>"
-            "<tr><td style='color:#8C9AB8'>Implementation</td><td>%5</td></tr>"
-            "<tr><td style='color:#8C9AB8'>Training</td><td>%6</td></tr>"
-            "<tr><td style='color:#8C9AB8'>Evaluation</td><td>%7</td></tr>"
-            "<tr><td style='color:#8C9AB8'>Live</td><td>not approved \u2014 live "
+            "<tr><td style='color:#9198A6'>Implementation</td><td>%5</td></tr>"
+            "<tr><td style='color:#9198A6'>Training</td><td>%6</td></tr>"
+            "<tr><td style='color:#9198A6'>Evaluation</td><td>%7</td></tr>"
+            "<tr><td style='color:#9198A6'>Live</td><td>not approved \u2014 live "
             "order dispatch is disabled by design</td></tr></table>")
             .arg(QString::fromUtf8(row->model).toHtmlEscaped(),
                  QString::fromUtf8(row->family).toHtmlEscaped(), id.toHtmlEscaped(),
@@ -715,7 +715,7 @@ private:
         const QString verdict =
             w.no_directional_edge
                 ? QStringLiteral(
-                      "<b style='color:#F85149'>No directional edge under "
+                      "<b style='color:#F6465D'>No directional edge under "
                       "either window.</b> The chain beats a constant on "
                       "distributional fit and loses to it on sign (%1 vs %2 "
                       "expanding, %3 vs %4 rolling). Usable as a REGIME "
@@ -1329,8 +1329,8 @@ private Q_SLOTS:
         message_->setText(add_result_label(r));
         message_->setStyleSheet(
             QStringLiteral("color:%1;")
-                .arg(r == AddResult::Added ? QStringLiteral("#3FB950")
-                                           : QStringLiteral("#F85149")));
+                .arg(r == AddResult::Added ? QStringLiteral("#2EBD85")
+                                           : QStringLiteral("#F6465D")));
         if (r == AddResult::Added) {
             symbol_->clear();
         }
@@ -1602,7 +1602,7 @@ private:
                 .arg(master_.loaded()
                          ? QStringLiteral("instrument master: %1 contracts")
                                .arg(master_.size())
-                         : QStringLiteral("<b style='color:#F85149'>instrument "
+                         : QStringLiteral("<b style='color:#F6465D'>instrument "
                                           "master NOT loaded — every profile "
                                           "column below is blank for that "
                                           "reason, not because the field is "

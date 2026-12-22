@@ -284,7 +284,11 @@ public:
         const int screen = nav_screen_of(index) >= 0 ? nav_screen_of(index) : index;
         const auto& page = kNavigationPages[static_cast<std::size_t>(screen)];
         header_title_->setText(QString::fromUtf8(page.label));
-        header_crumb_->setText(QString::fromUtf8(kNavigationGroups[static_cast<std::size_t>(page.group)].label).toUpper());
+        header_crumb_->setText(QString::fromUtf8(kNavigationGroups[static_cast<std::size_t>(page.group)].label));
+        // "Today / Today" says nothing twice: the crumb shows only when it adds.
+        const bool crumb = header_crumb_->text() != header_title_->text();
+        header_crumb_->setVisible(crumb);
+        if (auto* sep = header_->findChild<QLabel*>(QStringLiteral("pageCrumbSep"))) sep->setVisible(crumb);
         // Never clipped by the controls beside it.
         header_title_->setMinimumWidth(header_title_->sizeHint().width());
         header_crumb_->setMinimumWidth(header_crumb_->sizeHint().width());
@@ -636,7 +640,7 @@ private:
         const AtlasRow* row = id.isEmpty() ? nullptr : atlas_row_by_id(id);
         atlas_bar_->setVisible(row != nullptr);
         if (row != nullptr)
-            atlas_title_->setText(QStringLiteral("<b>%1</b> <span style='color:#8FA3AE'>· %2</span>")
+            atlas_title_->setText(QStringLiteral("<b>%1</b> <span style='color:#9198A6'>· %2</span>")
                                       .arg(QString::fromUtf8(row->model).toHtmlEscaped(),
                                            QString::fromUtf8(row->family).toHtmlEscaped()));
     }
@@ -857,6 +861,7 @@ private:
 
     void build_nav() {
         nav_ = new WorkspaceNavigation(this);
+        nav_->set_account(user_, role_name(role_));
         pages_ = new WorkspacePages;
         // One gutter for every page, so content never touches the chrome.
         pages_->setContentsMargins(20, 14, 20, 12);
@@ -917,22 +922,49 @@ private:
         header_ = new QWidget(right);
         header_->setObjectName(QStringLiteral("appHeader"));
         auto* hh = new QHBoxLayout(header_);
-        hh->setContentsMargins(24, 12, 16, 12);
-        hh->setSpacing(10);
+        // UI v5: "Trade / Live Models" on one line, the screen's tabs
+        // underneath it, inside the bar (no separate strip).
+        hh->setContentsMargins(24, 10, 16, 0);
+        hh->setSpacing(8);
         auto* titles = new QVBoxLayout;
         titles->setContentsMargins(0, 0, 0, 0);
-        titles->setSpacing(0);
+        titles->setSpacing(2);
+        auto* title_row = new QHBoxLayout;
+        title_row->setContentsMargins(0, 2, 0, 0);
+        title_row->setSpacing(8);
         header_crumb_ = new QLabel(header_);
         header_crumb_->setObjectName(QStringLiteral("pageCrumb"));
         header_crumb_->setTextFormat(Qt::PlainText);
+        auto* crumb_sep = new QLabel(QStringLiteral("/"), header_);
+        crumb_sep->setObjectName(QStringLiteral("pageCrumbSep"));
         header_title_ = new QLabel(header_);
         header_title_->setObjectName(QStringLiteral("pageTitle"));
         header_title_->setTextFormat(Qt::PlainText);
-        titles->addWidget(header_crumb_);
-        titles->addWidget(header_title_);
-        hh->addLayout(titles);
-        hh->addStretch(1);
-        auto* find = new QPushButton(QStringLiteral("⌕  Search   Ctrl+K"), header_);
+        title_row->addWidget(header_crumb_, 0, Qt::AlignBaseline);
+        title_row->addWidget(crumb_sep, 0, Qt::AlignBaseline);
+        title_row->addWidget(header_title_, 0, Qt::AlignBaseline);
+        title_row->addStretch(1);
+        titles->addLayout(title_row);
+        screen_tabs_ = new QTabBar(header_);
+        screen_tabs_->setObjectName(QStringLiteral("screenTabs"));
+        screen_tabs_->setDrawBase(false);
+        screen_tabs_->setExpanding(false);
+        screen_tabs_->hide();
+        connect(screen_tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
+            if (i >= 0) show_page(screen_tabs_->tabData(i).toInt());
+        });
+        titles->addWidget(screen_tabs_, 0, Qt::AlignLeft);
+        titles->addSpacing(8);
+        hh->addLayout(titles, 1);
+        auto* actions = new QHBoxLayout;
+        actions->setContentsMargins(0, 0, 0, 10);
+        actions->setSpacing(6);
+        hh->addLayout(actions);
+        hh->setAlignment(actions, Qt::AlignTop);
+        hh = actions;
+        auto* find = new QPushButton(QStringLiteral("Search      Ctrl K"), header_);
+        find->setIcon(line_icon(QStringLiteral("search"), 16));
+        find->setIconSize(QSize(16, 16));
         find->setObjectName(QStringLiteral("headerSearch"));
         find->setToolTip(QStringLiteral("Pages, models and actions · Ctrl+K"));
         find->setCursor(Qt::PointingHandCursor);
@@ -942,16 +974,6 @@ private:
         header_actions_ = hh;
         rv->addWidget(header_);
         rv->addWidget(atlas_bar_);
-        screen_tabs_ = new QTabBar(right);
-        screen_tabs_->setObjectName(QStringLiteral("screenTabs"));
-        screen_tabs_->setDrawBase(false);
-        screen_tabs_->setExpanding(false);
-
-        screen_tabs_->hide();
-        connect(screen_tabs_, &QTabBar::tabBarClicked, this, [this](int i) {
-            if (i >= 0) show_page(screen_tabs_->tabData(i).toInt());
-        });
-        rv->addWidget(screen_tabs_);
         rv->addWidget(viewport, 1);
         // The news runs along the bottom, like a ticker, out of the way of the page.
         rv->addWidget(news_);
@@ -1373,8 +1395,8 @@ private:
                 "<h3>What is actually in dataset/</h3>")));
             auto* inv = new QLabel(page);
             inv->setStyleSheet(QStringLiteral(
-                "font-family:'Cascadia Mono',Consolas,monospace;color:#C5D0E6;"
-                "background:#080E1A;border:1px solid #1A2742;border-radius:8px;padding:10px;"));
+                "font-family:'Cascadia Mono',Consolas,monospace;color:#C9CDD6;"
+                "background:#08090B;border:1px solid #1E2128;border-radius:8px;padding:10px;"));
             inv->setText(dataset_inventory());
             v->addWidget(inv);
             v->addStretch();
@@ -1866,6 +1888,7 @@ private:
 #else
             auto* start = new StartPage(QDir::currentPath());
 #endif
+            start->open_page = [this](int page) { show_page(page); };
             pages_->addWidget(start);
         }
         // Every backtest's trades in one place (desktop/backtests_page.hpp).
@@ -2018,11 +2041,19 @@ private:
         mode_btn_->setObjectName(QStringLiteral("tradingModeSwitch"));
         mode_btn_->setCursor(Qt::PointingHandCursor);
         // One width for PAPER, LIVE and HALTED: the status bar never jumps.
-        mode_btn_->setMinimumWidth(mode_btn_->fontMetrics().horizontalAdvance(QStringLiteral("\u25A0 HALTED \u00B7 Resume\u2026")) + 40);
+        // Measured in the bold face the stylesheet draws it in, plus its padding.
+        {
+            QFont bold = mode_btn_->font();
+            bold.setWeight(QFont::Bold);
+            mode_btn_->setMinimumWidth(QFontMetrics(bold).horizontalAdvance(QStringLiteral("\u25A0 HALTED \u00B7 Resume\u2026")) + 44);
+        }
         connect(mode_btn_, &QPushButton::clicked, this, [this] { mode_clicked(); });
         layout_btn_ = new QToolButton;
         layout_btn_->setObjectName(QStringLiteral("layoutMenu"));
         layout_btn_->setText(QStringLiteral("Layout"));
+        layout_btn_->setIcon(line_icon(QStringLiteral("layout"), 18));
+        layout_btn_->setIconSize(QSize(18, 18));
+        layout_btn_->setToolButtonStyle(Qt::ToolButtonIconOnly);
         layout_btn_->setToolTip(QStringLiteral("Morning, Trading, Review, or one you saved"));
         layout_btn_->setPopupMode(QToolButton::InstantPopup);
         auto* layouts = new QMenu(layout_btn_);
@@ -2032,6 +2063,9 @@ private:
         auto* help = new QToolButton;
         help->setObjectName(QStringLiteral("pageHelp"));
         help->setText(QStringLiteral("Help"));
+        help->setIcon(line_icon(QStringLiteral("help"), 18));
+        help->setIconSize(QSize(18, 18));
+        help->setToolButtonStyle(Qt::ToolButtonIconOnly);
         help->setToolTip(QStringLiteral("What this page is and how it works"));
         connect(help, &QToolButton::clicked, this, [this] { show_page_help(); });
         header_actions_->addWidget(help);
@@ -2083,7 +2117,7 @@ private:
             ? broker_colour(fyers_service->authentication) : fyers_colour(fyers.link);
 
         broker_status_->setText(QStringLiteral(
-            "<a href='brokers' style='color:#B6C3DD;text-decoration:none'>"
+            "<a href='brokers' style='color:#B4BAC6;text-decoration:none'>"
             "<span style='color:%1'>●</span> %2</a>")
             .arg(fyers_dot.name(), fyers_text.toHtmlEscaped()));
         // The label is the state; the tooltip is what to DO about it.
@@ -2114,7 +2148,7 @@ private:
         const auto p = pipeline_pills(source_root(), QDateTime::currentDateTimeUtc());
         const auto paint = [](QLabel* l, const QString& href, const QString& colour, const QString& text, const QString& tip) {
             const qsizetype dot = text.indexOf(QChar(0x25CF));
-            l->setText(QStringLiteral("<a href='%1' style='color:#B6C3DD;text-decoration:none'><span style='color:%2'>●</span>%3</a>")
+            l->setText(QStringLiteral("<a href='%1' style='color:#B4BAC6;text-decoration:none'><span style='color:%2'>●</span>%3</a>")
                 .arg(href, colour, text.mid(dot + 1).toHtmlEscaped()));
             l->setToolTip(tip);
         };
@@ -2126,7 +2160,7 @@ private:
               QStringLiteral("altair-recorder.service (08:50 to 15:45) and the feed's data/live/feed_status.json.\n\n"
                              "Click to open Server."));
         paint(engine_status_, QStringLiteral("engine"),
-              p.engine.health == StepHealth::Fresh ? health_colour(StepHealth::Fresh) : QStringLiteral("#8C9AB8"),
+              p.engine.health == StepHealth::Fresh ? health_colour(StepHealth::Fresh) : QStringLiteral("#9198A6"),
               engine_pill_text(p.engine),
               QStringLiteral("altair_live_engine's data/live/engine_state.json. The models run only while this desktop "
                              "is open.\n\nClick to see who does what."));
@@ -2161,11 +2195,11 @@ private:
         QString text, colour, tip;
         if (stream == nullptr || !stream->connected()) {
             text = QStringLiteral("NO FEED");
-            colour = QStringLiteral("#64739A");
+            colour = QStringLiteral("#646B7A");
             tip = QStringLiteral("Not connected to the price service. The Terminal reconnects by itself.");
         } else if (live_arrival_ms_ == 0) {
             text = QStringLiteral("CONNECTED · no tick yet");
-            colour = QStringLiteral("#D29922");
+            colour = QStringLiteral("#F0B429");
             tip = QStringLiteral("Connected; waiting for the first tick.");
         } else {
             const double age_s = static_cast<double>(now_ms - live_arrival_ms_) / 1000.0;
@@ -2177,8 +2211,8 @@ private:
                        .arg(kind)
                        .arg(age_s, 0, 'f', age_s < 10.0 ? 1 : 0)
                        .arg(stale ? QStringLiteral(" · STALE") : QString());
-            colour = stale ? QStringLiteral("#F85149")
-                   : (live_sim_ || live_replay_) ? QStringLiteral("#D29922") : QStringLiteral("#3FB950");
+            colour = stale ? QStringLiteral("#F6465D")
+                   : (live_sim_ || live_replay_) ? QStringLiteral("#F0B429") : QStringLiteral("#2EBD85");
             tip = QStringLiteral("%1 ticks · %2 gaps")
                       .arg(QLocale().toString(static_cast<qulonglong>(stream->frames())))
                       .arg(stream->gaps());
