@@ -217,9 +217,17 @@ day's tape (~2 GB) takes that long to read.
 | Trapped | Any group whose mark to market is below zero |
 
 The 30-minute direction call D = sign(futures build-up + near-ATM put minus call OI change) was
-fixed before it was tested (`HYPOTHESES_LIVE.md`). On the 17 recorded sessions it was right 52%
-of the time on NIFTY and 56% on BANKNIFTY, no better than "always up" (54%, 56%): **it does not
-pass**. The tab shows it with those numbers and keeps a live record of every call
+fixed before it was tested (`HYPOTHESES_LIVE.md`):
+
+| Test | Sessions | NIFTY right | BANKNIFTY right |
+|---|---|---|---|
+| The recorder's tape | 17 | 52% | 56% |
+| FYERS history, Aug-Dec 2026 (`RESULTS_LIVE_FYERS.md`) | 78 | 49% | 52% |
+| Its futures half alone, FYERS, a year | 228 | 48% | 49% |
+
+None of it beats chance: **it does not pass**. Selling the option it points to for the 30 minutes
+loses after costs (NIFTY -62,360, BANKNIFTY -16,153 a lot over Aug-Dec), so it is no trade. The tab
+shows it with the longer test's numbers and keeps a live record of every call
 (`data/research/oi/live/forecasts.csv`, pushed to altair-data).
 
 ## Trade ideas: what to sell today (2026-12-22, RESULTS_TRADES.md)

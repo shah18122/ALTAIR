@@ -322,7 +322,7 @@ def write_md(t: pd.DataFrame, sold: pd.DataFrame, same: list[dict], A: pd.DataFr
     L += ["", "## Does FYERS's history give the same readings as the recorder", "",
           "The first test's days, where the option contract is the same:", "", "| Index | Reading | Calls | Same |", "|---|---|---|---|"]
     L += [f"| {r['symbol']} | {r['reading']} | {r['n']} | {pct(r['same'])} |" for r in same]
-    L += ["", "Every call: results/live_fyers_calls.csv.gz."]
+    L += ["", "Every call: altair-data fyers_oi/calls/live_fyers_calls.csv.gz (the script writes it to results/)."]
     (HERE / "RESULTS_LIVE_FYERS.md").write_text("\n".join(L) + "\n")
 
 
