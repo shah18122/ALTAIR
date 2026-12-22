@@ -2,7 +2,7 @@
 
 Pre-registration: HYPOTHESES_ENGINE.md (pushed before this run). Engine frozen at 2a0fc9c. Data: altair-data bars/, chain_iv/, vol/, candles/. Code: study_engine.py.
 
-Sessions: TEST 16, DESIGN 2, FORWARD 0. Readings: 740 (every 15 minutes from 09:45, both indices). No order-flow files exist for these days, so the flow part is absent and the score renormalizes over the other parts.
+Sessions: TEST 16, DESIGN 2, FORWARD 0. Readings: 740 (every 15 minutes from 09:45, both indices). Pre-registered and run without order-flow files (decoded later; order flow has its own test, study_engine.py --flow), so the flow part is absent and the score renormalizes over the other parts.
 
 ## Verdict
 

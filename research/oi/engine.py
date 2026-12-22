@@ -870,7 +870,9 @@ def status_text(t: dict | None) -> str:
         return DESCRIPTIVE
     days = f" ({t['sessions']} sessions)" if t.get("sessions") else ""
     each = ", ".join(f"{r['h']}m {100 * r['hit']:.0f}% vs {100 * r['base']:.0f}%" for r in t["tests"] if _fin(r["hit"]))
-    head = "replay" if t["passes"] else "no edge in replay"
+    # The replay had no order-flow files, so it tested the score without that part; the live score's own
+    # test waits for 40 sessions (study_engine.py --flow).
+    head = ("replay" if t["passes"] else "no edge in replay") + " without order flow"
     return f"{head}{days}: hit vs always up/down {each}; descriptive, not traded"
 
 

@@ -188,21 +188,38 @@ class SharedFixture(unittest.TestCase):
 
 
 class Golden(unittest.TestCase):
-    """The score on one fixed session, and the config it came from. A failure means the engine's
-    output changed, so its replay test (research/oi/HYPOTHESES_ENGINE.md, RESULTS_ENGINE.md) no
-    longer describes it: pre-register again, re-run research/oi/study_engine.py on sessions the
-    change has not seen, then rewrite the file with ALTAIR_WRITE_GOLDEN=1."""
+    """The score on one fixed session, without and with order flow, and the config it came from. A
+    failure means the engine's output changed, so its replay test (research/oi/HYPOTHESES_ENGINE.md,
+    RESULTS_ENGINE.md) and the order-flow test waiting for its 40 sessions no longer describe it:
+    pre-register again, re-run research/oi/study_engine.py on sessions the change has not seen, then
+    rewrite the file with ALTAIR_WRITE_GOLDEN=1."""
 
     PATH = ROOT / "research" / "oi" / "fixtures" / "engine_golden.json"
+
+    @staticmethod
+    def side(minutes: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """depth_1m and flow_1m of the future and the ATM pair: buyers lead in the future and in the
+        calls, sellers in the puts, the book leans to the bid."""
+        depth, flow = [], []
+        for i in range(minutes):
+            t = ts(9, 15) + i * en.MIN
+            for sym, buy, sell, books, obi, ofi in (("NSE:NIFTY26DECFUT", 600, 400, 20, 3.0, 300.0),
+                                                    (opt(25600, "CE"), 300, 100, 10, 1.0, 50.0),
+                                                    (opt(25600, "PE"), 100, 300, 10, -1.0, -50.0)):
+                flow.append({"time": stamp(t), "fyers": sym, "buy_vol": buy + i, "sell_vol": sell, "unclassified_vol": 0})
+                depth.append({"time_end": stamp(t + en.MIN), "fyers": sym, "books": books, "obi1_sum": obi, "obi5_sum": obi,
+                              "obi5w_sum": obi, "spread_bps_sum": 2.0 * books, "micro_bps_last": 0.0, "ofi5": ofi, "ofi5_abs": 1000.0})
+        return pd.DataFrame(depth), pd.DataFrame(flow)
 
     def current(self) -> dict:
         import hashlib
         m, chain = session(40).frames()
-        sc = en.reading(DAY, "NIFTY", m, chain, cfg=CFG)["score"]
         clean = lambda x: None if x is None or not np.isfinite(x) else round(float(x), 9)  # noqa: E731
-        return {"config_sha256": hashlib.sha256(en.CONFIG.read_bytes()).hexdigest(),
-                "value": clean(sc["value"]), "label": sc["label"],
-                "parts": {p["name"]: clean(p["score"]) for p in sc["parts"]}}
+
+        def one(depth=None, flow=None) -> dict:
+            sc = en.reading(DAY, "NIFTY", m, chain, depth=depth, flow=flow, cfg=CFG)["score"]
+            return {"value": clean(sc["value"]), "label": sc["label"], "parts": {p["name"]: clean(p["score"]) for p in sc["parts"]}}
+        return {"config_sha256": hashlib.sha256(en.CONFIG.read_bytes()).hexdigest(), **one(), "with_flow": one(*self.side(40))}
 
     def test_score_and_config_unchanged(self):
         import os
@@ -212,14 +229,15 @@ class Golden(unittest.TestCase):
         want = json.loads(self.PATH.read_text())
         self.assertEqual(got["config_sha256"], want["config_sha256"],
                          "config/market_engine.json changed: the replay test no longer covers it (see the class note)")
-        self.assertEqual(got["label"], want["label"])
-        for k in ["value"] + list(want["parts"]):
-            a = got["value"] if k == "value" else got["parts"].get(k)
-            b = want["value"] if k == "value" else want["parts"][k]
-            if b is None:
-                self.assertIsNone(a, k)
-            else:
-                self.assertAlmostEqual(a, b, places=7, msg=f"{k}: the engine's output changed (see the class note)")
+        for g, w in ((got, want), (got["with_flow"], want["with_flow"])):
+            self.assertEqual(g["label"], w["label"])
+            for k in ["value"] + list(w["parts"]):
+                a = g["value"] if k == "value" else g["parts"].get(k)
+                b = w["value"] if k == "value" else w["parts"][k]
+                if b is None:
+                    self.assertIsNone(a, k)
+                else:
+                    self.assertAlmostEqual(a, b, places=7, msg=f"{k}: the engine's output changed (see the class note)")
 
 
 class Chain(unittest.TestCase):
@@ -477,7 +495,7 @@ class Reading(unittest.TestCase):
             t = en.tested(f)
             self.assertEqual([x["h"] for x in t["NIFTY"]["tests"]], [15, 30])           # TEST primary only, by h
             self.assertFalse(t["NIFTY"]["passes"])
-            self.assertEqual(en.status_text(t["NIFTY"]), "no edge in replay (16 sessions): hit vs always up/down "
+            self.assertEqual(en.status_text(t["NIFTY"]), "no edge in replay without order flow (16 sessions): hit vs always up/down "
                                                           "15m 52% vs 53%, 30m 47% vs 62%; descriptive, not traded")
             self.assertEqual(en.tested(Path(d) / "none.csv"), {})
         self.assertEqual(en.status_text(None), en.DESCRIPTIVE)
