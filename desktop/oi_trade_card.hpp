@@ -88,7 +88,7 @@ public:
         const bool old = day_.isValid() && today_.isValid() && day_ != today_;
         QString head = t_.isEmpty()                              ? QStringLiteral("No trade idea yet")
                        : state == QLatin1String("planned")       ? QStringLiteral("Sell at 09:16")
-                       : state == QLatin1String("open")          ? QStringLiteral("Open since ") + legs_.back().entry_t
+                       : state == QLatin1String("open")          ? QStringLiteral("Open since ") + (legs_.empty() ? QString() : legs_.back().entry_t)
                        : state == QLatin1String("done")          ? QStringLiteral("Closed")
                        : state == QLatin1String("waiting")       ? QStringLiteral("Waiting")
                                                                  : QStringLiteral("No trade");

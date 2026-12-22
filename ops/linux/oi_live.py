@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import functools
 import json
 import math
 import os
@@ -73,6 +74,7 @@ LIVE_JSON = ROOT / "data" / "live" / "oi_monitor" / "live.json"
 OUT = ROOT / "data" / "research" / "oi" / "live"
 FORECASTS = OUT / "forecasts.csv"
 TESTED = ROOT / "research" / "oi" / "results" / "live_forecast_test.csv"
+TESTED_FYERS = TESTED.with_name("live_fyers_test.csv")     # the longer one, on FYERS's OI history
 FC_COLS = ["day", "symbol", "t", "made", "F", "W", "D", "spot", "spot_after", "move", "hit"]
 ENGINE_HISTORY = OUT / "engine_history.csv"
 TRADE_LOG = OUT / "trade_ideas.csv"
@@ -224,18 +226,17 @@ def option_symbol(underlying: str, expiry: str, right: str, strike: float) -> st
     return _master_cache.get((underlying, expiry, right, float(strike)))
 
 
-def fyers_minutes(underlying: str, expiry: str, right: str, strike: float) -> tuple[str, pd.DataFrame] | None:
-    """Today's FYERS minutes of an option the feed does not carry (the feed holds the strikes near the money;
-    a 1-sd BANKNIFTY strike is further out). Read-only; at most one request a leg and pass."""
+def fyers_minutes(day: dt.date, underlying: str, expiry: str, right: str, strike: float) -> tuple[str, pd.DataFrame] | None:
+    """The day's FYERS minutes of an option the feed does not carry (the feed holds the strikes near the
+    money; a 1-sd BANKNIFTY strike is further out). Read-only; at most one request a leg and pass."""
     sym, exe = option_symbol(underlying, expiry, right, strike), tool("altair_fyers_history")
     if sym is None or not exe.is_file():
         return None
     out = scratch() / f"leg_{underlying}_{right}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
-    day = ist_now().date().isoformat()
     try:
-        r = subprocess.run([str(exe), "--symbol", sym, "--resolution", "1", "--from", day, "--to", day, "--out", str(out),
-                            "--force", "--go"], cwd=ROOT, capture_output=True, text=True, timeout=10)
+        r = subprocess.run([str(exe), "--symbol", sym, "--resolution", "1", "--from", day.isoformat(), "--to", day.isoformat(),
+                            "--out", str(out), "--force", "--go"], cwd=ROOT, capture_output=True, text=True, timeout=10)
         if r.returncode != 0:
             log("oi_live", "WARN", f"{sym} minutes: {(r.stdout + r.stderr).strip()[-200:]}")
             return None
@@ -299,10 +300,15 @@ def write_live(out: dict) -> None:
 
 
 def tested() -> dict:
-    """research/oi/results/live_forecast_test.csv -> {symbol: {...}} for the tab."""
-    if not TESTED.is_file():
+    """The direction call's test, {symbol: {...}} for the tab: on FYERS's OI history (study_live_fyers.py, its
+    test B is the whole call) once that has run, else on the recorded days (study_live.py)."""
+    if TESTED_FYERS.is_file():
+        t = pd.read_csv(TESTED_FYERS)
+        t = t[t.test == "B"]
+    elif TESTED.is_file():
+        t = pd.read_csv(TESTED)
+    else:
         return {}
-    t = pd.read_csv(TESTED)
     out = {}
     for s in live.INDEX_OF:
         d = t[(t.symbol == s) & (t.rule == "D")]
@@ -429,7 +435,8 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
         except Exception as e:  # noqa: BLE001
             log_line(f"engine {u}", e)
             v["engine"] = None
-    trade_ideas(views, day, m, wall, made, log=go and not replay, fetch=None if replay else fyers_minutes)
+    trade_ideas(views, day, m, wall, made, log=go and not replay,
+                fetch=None if replay else functools.partial(fyers_minutes, day))
     if go and hrows:
         add_history(hrows)
     out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(),

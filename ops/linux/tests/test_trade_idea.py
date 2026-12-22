@@ -263,14 +263,25 @@ class Monitor(unittest.TestCase):
         exe.write_text("")
 
         def run(cmd, **kw):
+            self.assertEqual((cmd[cmd.index("--from") + 1], cmd[cmd.index("--to") + 1]), ("2026-12-22", "2026-12-22"))
             Path(cmd[cmd.index("--out") + 1]).write_text("time,open,high,low,close,volume\n2026-12-22T09:15:00+05:30,1,2,1,2,5\n")
             return mock.Mock(returncode=0, stdout="", stderr="")
         with mock.patch.object(self.ol, "MASTER", master), mock.patch.object(self.ol, "_master_cache", {}), \
                 mock.patch.object(self.ol, "tool", lambda n: exe), mock.patch.object(self.ol, "scratch", lambda: self.dir), \
                 mock.patch.object(self.ol.subprocess, "run", run):
-            sym, b = self.ol.fyers_minutes("BANKNIFTY", NEXT, "CE", 64400.0)
+            sym, b = self.ol.fyers_minutes(DAY, "BANKNIFTY", NEXT, "CE", 64400.0)
             self.assertEqual((sym, b.t.iloc[0], b.close.iloc[0]), ("NSE:BANKNIFTY26DEC64400CE", at("09:15"), 2))
-            self.assertIsNone(self.ol.fyers_minutes("BANKNIFTY", NEXT, "CE", 99999.0))
+            self.assertIsNone(self.ol.fyers_minutes(DAY, "BANKNIFTY", NEXT, "CE", 99999.0))
+
+    def test_the_longer_direction_test_replaces_the_first_once_it_has_run(self):
+        first, longer = self.dir / "a.csv", self.dir / "b.csv"
+        first.write_text("symbol,rule,n,hit_rate,days,holm_p,passes\nNIFTY,D,130,0.52,17,0.33,False\nNIFTY,always up,168,0.54,17,,\n")
+        with mock.patch.object(self.ol, "TESTED", first), mock.patch.object(self.ol, "TESTED_FYERS", longer):
+            self.assertEqual((self.ol.tested()["NIFTY"]["days"], self.ol.tested()["NIFTY"]["hit"]), (17, 0.52))
+            longer.write_text("test,symbol,rule,days,n,hit_rate,holm_p,passes\nA,NIFTY,F,220,900,0.51,0.4,False\n"
+                              "B,NIFTY,D,80,600,0.53,0.2,False\nB,NIFTY,always up,80,700,0.5,,\n")
+            x = self.ol.tested()["NIFTY"]
+        self.assertEqual((x["days"], x["n"], x["hit"], x["passes"], x["always_up"]), (80, 600, 0.53, False, 0.5))
 
 
 if __name__ == "__main__":
