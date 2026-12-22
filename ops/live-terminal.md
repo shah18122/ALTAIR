@@ -622,7 +622,7 @@ the tape for replays). The plain straddle stays the control, without a stop.
 | `paper/decisions.csv` | engine | every model decision and refusal, at the feed time it was taken, with the gate's numbers |
 | `paper/margin.csv` | engine | the margin estimate at every minute's close, for the book (`ALL`) and per model |
 | `paper/marks.csv` | engine | each held position's mark at 15:29 (the mid): what the paper report marks carried positions to |
-| `sessions.csv` | engine, at exit | one row per session: frames, trade frames lost, gaps, halts, latency p50/p99/p99.9, tape, bundle, exit code |
+| `sessions.csv` | engine, at exit | one row per session: its feed (LIVE, SIM, or NONE when it saw no frame), frames, trade frames lost, gaps, halts, latency p50/p99/p99.9, tape, bundle, exit code |
 | `bundles/<day>/bundle-<id>.json` | engine | what the session was built from (see below), and `oos-<id>.csv`: every walk-forward call behind the calibration |
 | `tapes/<day>-<time>.tape` | engine `--record` | the session tape (see below) |
 | `replay/<tape>/` | engine `--replay` | a replay's own files; never the live ones |

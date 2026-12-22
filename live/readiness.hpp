@@ -7,7 +7,8 @@
 // enable it exists, and what it shows.
 //
 // Only LIVE sessions count (sessions.csv, source LIVE, not a replay): a SIM
-// day proves the plumbing, not the market.
+// day proves the plumbing, not the market, and a session that saw no frame
+// (NONE) proves nothing.
 //
 // OPERATIONAL (the whole engine):
 //   sessions     enough LIVE sessions on record;
@@ -107,6 +108,9 @@ struct SessionRecord {
         s.tape_complete = c[20] == "1";
         s.bundle = c[21];
         s.exit_code = std::atoi(c[22].c_str());
+        // The SIM flag comes with the ticks: a session that saw no frame never
+        // knew its feed, and engines before 2026-12-23 wrote LIVE for it.
+        if (s.frames == 0) s.source = "NONE";
         out.push_back(s);
     }
     return out;
