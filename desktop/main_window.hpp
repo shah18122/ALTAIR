@@ -419,11 +419,9 @@ public:
         // own source list or link against a moc generated for a different
         // target. RTTI is on and this is a UI action, not a hot path.
         auto* page = dynamic_cast<ComputePage*>(pages_->currentWidget());
-        // A study page in trade-log tabs (desktop/trade_log_tabs.hpp): its first tab;
-        // on Volatility (the Surface tab first) the GARCH-vs-EWMA tab.
+        // A study page in trade-log tabs (desktop/trade_log_tabs.hpp): its first tab.
         if (auto* tabs = qobject_cast<QTabWidget*>(pages_->currentWidget());
-            page == nullptr && tabs != nullptr
-            && (tabs->objectName() == QLatin1String("tradeLogTabs") || tabs->objectName() == QLatin1String("volatilityTabs"))) {
+            page == nullptr && tabs != nullptr && tabs->objectName() == QLatin1String("tradeLogTabs")) {
             for (int t = 0; t < tabs->count() && page == nullptr; ++t)
                 if ((page = dynamic_cast<ComputePage*>(tabs->widget(t))) != nullptr) tabs->setCurrentIndex(t);
         }
@@ -1514,18 +1512,9 @@ private:
                         });
                 });
         (void)vol_page->add_symbols();
-        {
-            // Options > Volatility: the live surface and the IV/RV strangle sellers first
-            // (desktop/vol_surface_panel.hpp), then the GARCH-vs-EWMA forecast race.
-            auto* vol_tabs = new QTabWidget(this);
-            vol_tabs->setObjectName(QStringLiteral("volatilityTabs"));
-            vol_tabs->addTab(new VolSurfacePanel(source_root()), QStringLiteral("Surface"));
-            auto* oi_live = new OiLivePanel(source_root());
-            oi_live->set_stream(terminal_ != nullptr ? terminal_->stream() : nullptr);   // tick by tick between passes
-            vol_tabs->addTab(oi_live, QStringLiteral("OI live"));
-            vol_tabs->addTab(vol_page, QStringLiteral("GARCH vs EWMA"));
-            pages_->addWidget(vol_tabs);
-        }
+        // 13: Vol Forecasts, the GARCH-vs-EWMA race. The live surface (49) and
+        // OI live (48) were tabs here; they are screens of their own now.
+        pages_->addWidget(vol_page);
 
         auto* var_page = new ComputePage(
             QStringLiteral("RISK — P15"),
@@ -1925,6 +1914,15 @@ private:
             terminal_->open_models = [this] { show_page(47); };
             pages_->addWidget(live_models);
         }
+        // 48: OI Live -- OI, who is winning, today's option ideas (desktop/oi_live_panel.hpp).
+        {
+            auto* oi_live = new OiLivePanel(source_root());
+            oi_live->set_stream(terminal_ != nullptr ? terminal_->stream() : nullptr);   // tick by tick between passes
+            pages_->addWidget(oi_live);
+        }
+        // 49: Vol Surface -- the live surface and the IV/RV strangle sellers (desktop/vol_surface_panel.hpp),
+        // a tab of Option Chain.
+        pages_->addWidget(new VolSurfacePanel(source_root()));
 
         // NAV ROWS AND PAGES MUST BE THE SAME NUMBER, and this is checked
         // rather than trusted.

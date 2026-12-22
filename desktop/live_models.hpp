@@ -463,7 +463,7 @@ private:
         c.frame->setObjectName(QStringLiteral("modelPanel"));
         c.frame->setProperty("model", model);
         c.frame->setFrameShape(QFrame::StyledPanel);
-        c.frame->setStyleSheet(QStringLiteral("QFrame#modelPanel{border:1px solid #2A313B;border-radius:6px;background:#12161C}"));
+        c.frame->setStyleSheet(QStringLiteral("QFrame#modelPanel{border:1px solid #23262E;border-radius:10px;background:#111317}"));
         c.frame->setMinimumWidth(kCardMinWidth);
         auto* v = new QVBoxLayout(c.frame);
         v->setContentsMargins(10, 8, 10, 8);
@@ -613,15 +613,23 @@ private:
             fields_by_row_.push_back(fv);
         }
         show_fields(models_->currentRow() < 0 ? 0 : models_->currentRow());
-        // The panels: one per model, in the engine's order; a model gone from the state loses its panel.
-        QStringList order;
+        // The panels: one per model, in the engine's order, except that a model the
+        // scoreboard FAILED goes to the end, greyed: what can still earn comes first.
+        // A model gone from the state loses its panel.
+        QStringList order, failed;
         for (int r = 0; r < ms.size(); ++r) {
             const QJsonObject m = ms.at(r).toObject();
             const QString name = m.value(QStringLiteral("name")).toString();
-            order << name;
             Card& c = card(name);
             style_mode(c.mode, name);
             const Verdict vd = verdict(name);
+            const bool is_failed = vd.status == QLatin1String("FAILED");
+            (is_failed ? failed : order) << name;
+            set_style_sheet_if_changed(c.frame, is_failed
+                ? QStringLiteral("QFrame#modelPanel{border:1px dashed #23262E;border-radius:10px;background:#0E0F12}")
+                : QStringLiteral("QFrame#modelPanel{border:1px solid #23262E;border-radius:10px;background:#111317}"));
+            set_style_sheet_if_changed(c.name, is_failed ? QStringLiteral("font-weight:700;font-size:13px;color:#646B7A")
+                                                         : QStringLiteral("font-weight:700;font-size:13px"));
             c.status->setText(vd.status);
             c.status->setToolTip(vd.tip);
             c.status->setStyleSheet(QStringLiteral("padding:1px 6px;border-radius:3px;font-weight:700;color:%1;%2")
@@ -637,6 +645,7 @@ private:
                                                     : QStringLiteral(" <span style='color:#9198A6'>· %1</span>").arg(sig.toHtmlEscaped())));
             c.why->setText(m.value(QStringLiteral("reason")).toString());
         }
+        order += failed;
         for (auto it = cards_.begin(); it != cards_.end();) {
             if (order.contains(it->first)) { ++it; continue; }
             it->second.frame->deleteLater();

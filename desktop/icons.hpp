@@ -42,6 +42,10 @@ namespace icon_detail {
         {QStringLiteral("simple"), "<path d='M4 7h10M18 7h2M4 17h4M12 17h8'/><circle cx='16' cy='7' r='2'/><circle cx='10' cy='17' r='2'/>"},
         {QStringLiteral("collapse"), "<path d='M14 6l-6 6 6 6'/>"},
         {QStringLiteral("expand"), "<path d='M10 6l6 6-6 6'/>"},
+        {QStringLiteral("oi"), "<path d='M4 20V11M8 20V6M12 20v-6M16 20V9M20 20v-4'/>"},
+        {QStringLiteral("surface"), "<path d='M3 17l5-3 4 2 5-5 4 2'/><path d='M3 12l5-4 4 2 5-5 4 2'/>"},
+        {QStringLiteral("sim"), "<circle cx='12' cy='12' r='9'/><path d='M10 8.5v7l6-3.5z'/>"},
+        {QStringLiteral("archive"), "<rect x='3' y='4' width='18' height='5' rx='1.5'/><path d='M5 9v10h14V9'/><path d='M10 13h4'/>"},
         {QStringLiteral("page"), "<circle cx='12' cy='12' r='2.2'/>"},
     };
     return k.value(name, "<circle cx='12' cy='12' r='2.2'/>");
@@ -64,6 +68,9 @@ namespace icon_detail {
     case 44: return QStringLiteral("data");
     case 34: return QStringLiteral("broker");
     case 41: return QStringLiteral("log");
+    case 46: return QStringLiteral("sim");
+    case 48: return QStringLiteral("oi");
+    case 49: return QStringLiteral("surface");
     default: return QStringLiteral("page");
     }
 }

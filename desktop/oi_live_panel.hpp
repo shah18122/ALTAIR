@@ -1,4 +1,4 @@
-// desktop/oi_live_panel.hpp -- Models > Vol Forecasts, "OI live" tab, the only OI view. One page from
+// desktop/oi_live_panel.hpp -- Market > OI Live (page 48), the only OI view. One page from
 // data/live/oi_monitor/live.json (ops/linux/oi_live.py, every minute 09:15-15:31 IST from the recorder's
 // tape, the trade ideas already at 09:14), top to bottom:
 //   1. today's option-selling trade idea for NIFTY and BANKNIFTY, with its live result (oi_trade_card.hpp);
