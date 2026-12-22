@@ -214,6 +214,24 @@ public:
     }
 
     void add_model(std::unique_ptr<LiveModel> m) { models_.push_back(std::move(m)); }
+    /// Takes the models named in `off` out of the session (config/models_off.txt):
+    /// they get no event, make no decision and leave the view. They are kept
+    /// alive, not freed, because another model may point at one (a hub).
+    /// Returns the names taken out, in engine order.
+    std::vector<std::string> park_models(const std::set<std::string>& off) {
+        std::vector<std::string> parked;
+        std::vector<std::unique_ptr<LiveModel>> kept;
+        for (auto& m : models_) {
+            if (off.contains(m->name())) {
+                parked.push_back(m->name());
+                parked_.push_back(std::move(m));
+            } else {
+                kept.push_back(std::move(m));
+            }
+        }
+        models_ = std::move(kept);
+        return parked;
+    }
     /// Called once a trade or quote has been handled, its decisions all made
     /// (the real-order bridge sends a decision's legs together from here).
     std::function<void()> after_event;
@@ -730,6 +748,7 @@ private:
     LiveBarBuilder bars_;
     LivePaperBook book_;
     std::vector<std::unique_ptr<LiveModel>> models_;
+    std::vector<std::unique_ptr<LiveModel>> parked_;   ///< switched off by config/models_off.txt; alive, never fed
     std::int64_t clock_ns_ = 0, day_ = 0, last_minute_ = 0;
     std::int64_t quote_ns_ = 0;
     std::int64_t roll_day_ = 0, sq_day_ = 0, pause_until_minute_ = 0;

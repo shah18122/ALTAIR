@@ -5,9 +5,11 @@
 // No check description here may contain the substring "F" "AIL" joined.
 
 #include <live/models.hpp>
+#include <live/models_off.hpp>
 #include <live/sim.hpp>
 
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -274,6 +276,42 @@ int main() {
         check(gone == nullptr, "the roll closed the leg in the expiring future");
         check(next != nullptr && next->side == -1 && next->carry && nifty != nullptr && nifty->side == 1,
               "the BANKNIFTY leg was reopened short in the next future: the pair is still hedged");
+    }
+
+    // config/models_off.txt: a listed model is taken out of the session and never trades.
+    {
+        const std::string path = "models_off_test.txt";
+        {
+            std::ofstream f(path);
+            f << "# a comment\n\n  Strangle 80% NIFTY stop2x  # FAILED\nNo such model\r\n";
+        }
+        const auto off = read_models_off(path);
+        check(off.size() == 2 && off.contains("Strangle 80% NIFTY stop2x") && off.contains("No such model"),
+              "models_off: names trimmed, comments and blank lines skipped");
+        check(read_models_off("no_such_models_off_file.txt").empty(), "models_off: a missing file switches nothing off");
+        LiveEngine s(u, nullptr, LiveExecPolicy{0, 10'000'000'000LL, 60'000'000'000LL});
+        LiveVolInputs v{"NIFTY", 0.008, 0.75, 24000.0};
+        s.add_model(std::make_unique<LiveStrangleModel>(v, 0.0));
+        s.add_model(std::make_unique<LiveStrangleModel>(v, 2.0));
+        const auto parked = s.park_models(off);
+        check(parked.size() == 1 && parked[0] == "Strangle 80% NIFTY stop2x", "models_off: only the named model is parked");
+        check(s.models().size() == 1 && s.models()[0]->name() == "Strangle 80% NIFTY", "models_off: the other model keeps running");
+        const auto put_q = [&](std::uint32_t tok, std::int64_t bid, std::int64_t ask, std::int64_t ns) {
+            QuotePayload q; q.token = tok; q.flags = kQuoteHasTop; q.bid = bid; q.ask = ask; q.bid_qty = 650; q.ask_qty = 650;
+            s.on_quote(q, ns);
+            PricePayload p; p.token = tok; p.last_paise = (bid + ask) / 2; s.on_trade(p, ns);
+        };
+        const std::int64_t t0 = (today * 86400 + 9 * 3600 + 15 * 60 - 19800) * 1'000'000'000LL;
+        put_q(kLiveNiftyToken, 2400000, 2400000, t0);
+        for (const auto& i : u) if (i.kind == LiveKind::Call || i.kind == LiveKind::Put) put_q(i.token, 5000, 5100, t0 + 299'000'000'000LL);
+        put_q(kLiveNiftyToken, 2400000, 2400000, t0 + 300'000'000'000LL);
+        bool parked_traded = false, kept_traded = false;
+        for (const auto& p : s.book().positions()) {
+            if (p.model == "Strangle 80% NIFTY stop2x") parked_traded = true;
+            if (p.model == "Strangle 80% NIFTY") kept_traded = true;
+        }
+        check(kept_traded && !parked_traded, "models_off: the parked model opened nothing, the running one sold its strangle");
+        std::remove(path.c_str());
     }
     std::printf("%s\n", failures == 0 ? "all live engine checks passed" : "live engine checks did not pass");
     return failures == 0 ? 0 : 1;

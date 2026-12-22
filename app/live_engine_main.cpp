@@ -68,6 +68,7 @@
 #include <live/engine.hpp>
 #include <live/feed_consumer.hpp>
 #include <live/file_lock.hpp>
+#include <live/models_off.hpp>
 #include <live/latency.hpp>
 #include <live/ledger.hpp>
 #include <live/arbitrage.hpp>
@@ -879,6 +880,16 @@ int main(int argc, char** argv) {
                     call.ok ? ("call of " + lv::day_text(call.day)).c_str() : call.why.c_str(),
                     vol.ok ? ("reading of " + lv::day_text(vol.day)).c_str() : vol.why.c_str());
         engine.add_model(std::make_unique<lv::DeskTraderModel>(std::move(call), std::move(vol)));
+    }
+    // Models switched off for the session (config/models_off.txt). Live
+    // sessions only: a replay of a tape still runs every model.
+    if (!replaying) {
+        const auto off = lv::read_models_off((root / "config/models_off.txt").string());
+        const auto parked = engine.park_models(off);
+        for (const auto& n : parked) std::printf("  off (config/models_off.txt): %s\n", n.c_str());
+        for (const auto& n : off)
+            if (std::find(parked.begin(), parked.end(), n) == parked.end())
+                std::printf("  config/models_off.txt names \"%s\", which is not a model here: ignored\n", n.c_str());
     }
     // Real orders for the strategies switched on in the LIVE arm (and only
     // those, and only while armed): requests for the order router. Never in
