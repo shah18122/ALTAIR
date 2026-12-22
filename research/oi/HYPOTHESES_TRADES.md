@@ -123,3 +123,25 @@ whole option chain, saved every day before the contracts expire.
    say so.
 4. The FYERS days' own result (net, days won, both stop fills) is reported beside the daily files' result
    for the same days. Two months of days cannot pass or fail anything.
+
+### What the first pass measured, and addendum 2 (2026-12-22 22:05 IST, written before any re-pick is run)
+Measured on the FYERS days as defined above: NIFTY 20 days with both legs, entry slip 1.95%, stop slip 8.95%
+(8 stops; one of them, on an expiry day, 45%), spread within the costs; BANKNIFTY 26 days, entry slip 0.89%,
+stop slip 1.00% (4 stops), spread 0.24% over the costs. Both picks made money on those days with either stop fill. By the table of
+RESULTS_TRADES.md the doubled slips take NIFTY's pick below 0 on the holdout and leave BANKNIFTY's above it
+(the exact numbers come from the run). So the index that needs step 3 is NIFTY, not BANKNIFTY.
+
+Step 3 therefore applies to whichever index fails the bar in step 2, with one correction made before
+running it: one slip for every rule is wrong, because an ATM straddle loses less of its price in the first
+minute than a 1-sd strangle. Each rule is charged **twice its own measured slips**:
+- entry slip = 1 - (sum of its legs' 09:16 prices) / (sum of their official opens) over the FYERS days on which
+  all its legs traded by 09:20 (weighted by price: that is what a cut of every entry by one percentage does to
+  the money); spread = (sum of half spreads) / (sum of mids) at 09:20 less 0.25%;
+- stop slip = (sum of late fills) / (sum of stop prices) - 1 over its stopped legs, or over all rules of the index
+  when it had fewer than 5; no stop, no stop slip;
+- each floored at 0, then doubled; a rule held to expiry has the slips of the same rule held one day.
+
+The pick = the best dev Sharpe among the index's 32 rules with net > 0 and 40+ dev trades, all after its own
+doubled slips. Shown on the tab only if its holdout, after the same slips, has net > 0 and a one-sided
+Newey-West p < 0.05. Weaker evidence than the first pick, because the plain holdout nets of these rules
+have been seen; the forward log decides.
