@@ -91,3 +91,35 @@ day's suggestion and its result (data/research/oi/live/trade_ideas.csv, pushed t
 ## What would not count
 Changing a rule, the stop level, the split or the pick after seeing results; picking on the holdout;
 dropping years. The full table is published whatever it shows.
+
+## Addendum, 2026-12-22 21:45 IST: more days from FYERS (written before its numbers)
+Smit: "no we need banknifty also, and how about we check fyers data also for checking more than these
+17 days".
+
+Known when this was written: RESULTS_TRADES.md. Both picks PASS the test above. The tab's own extra bar
+(entries 5% lower and stops 5% worse) dropped BANKNIFTY; that 5% was a guess, not a measurement, and the
+recorder's own tape had both BANKNIFTY legs on only 4 days. FYERS has more: the one-minute bars of the
+whole option chain, saved every day before the contracts expire.
+
+**Data.** altair-data fyers_chain/<day>/<INDEX>_1m.csv.gz, every full session saved from 2026-10-29 on
+(2026-11-08, the evening session, is out); bid and ask from chain_snap/<day>/0920.csv.gz.
+
+1. **What fills really are.** Each index's pick on every FYERS day, contract, strikes and evening inputs
+   exactly as the backtest. A leg is sold at the 09:16 price (close of its first traded minute from 09:15,
+   09:20 at the latest); its stop is watched on every later minute; the rest is bought back at 15:25. A
+   stop is filled two ways: *at the stop* (at the minute's open when it opened above), and *late*: at the
+   close of the minute that touched it, when that is worse.
+   - entry slip = mean over legs of 1 - 09:16 price / NSE official open
+   - stop slip = mean over stopped legs of late fill / stop price - 1
+   - spread = mean over legs of half the 09:20 bid-ask spread over the mid, less the 0.25% a side the
+     costs already charge
+   Each is floored at 0.
+2. **The bar for a trade idea on the tab** (replaces 5% / 5%): the pick PASSES the pre-registered test, and
+   its holdout net is still above 0 with every entry lower by 2 x (entry slip + spread) and every stop
+   filled 2 x stop slip above its price. Twice what was measured, because these are two calm months.
+3. **If BANKNIFTY does not clear it**: its rule is picked again on dev only, the same way, among its 32
+   rules with those doubled slips charged in dev too, and judged once on the holdout with them. The plain
+   holdout nets of those rules have been seen by now, so that would be weaker evidence, and the tab would
+   say so.
+4. The FYERS days' own result (net, days won, both stop fills) is reported beside the daily files' result
+   for the same days. Two months of days cannot pass or fail anything.
