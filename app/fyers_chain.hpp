@@ -10,7 +10,9 @@
 //
 // THE FILES (data/store/fyers_chain/, git-ignored, SOURCE.txt says FYERS):
 //   <YYYY-MM-DD>/<UNDERLYING>.csv      ticker,kind,expiry,strike,close,last_bar,bars
-//   <YYYY-MM-DD>/<UNDERLYING>_1m.csv   ticker,time,open,high,low,close,volume
+//   <YYYY-MM-DD>/<UNDERLYING>_1m.csv   ticker,time,open,high,low,close,volume,oi
+// (oi from 2026-12-23: FYERS's open interest at that minute, blank for the
+// index and VIX and where FYERS sent none)
 // kind is FUT, CE, PE, SPOT or VIX; expiry YYYY-MM-DD (empty for SPOT/VIX);
 // last_bar HH:MM IST.
 //
@@ -31,6 +33,7 @@
 
 #include <app/option_chain.hpp>
 #include <app/data_audit.hpp>
+#include <broker/candles.hpp>
 #include <instruments/fyers_master.hpp>
 
 #include <algorithm>
@@ -173,7 +176,22 @@ struct Pick {
 struct Bar {
     std::int64_t ts_ns = 0;
     double open = 0.0, high = 0.0, low = 0.0, close = 0.0, volume = 0.0;
+    double oi = -1.0;        ///< open interest; below 0 = FYERS sent none
 };
+
+[[nodiscard]] inline std::string minutes_header() { return "ticker,time,open,high,low,close,volume,oi\n"; }
+
+[[nodiscard]] inline std::string minute_row(const std::string& ticker, const Bar& b) {
+    char line[256];
+    std::snprintf(line, sizeof line, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.0f,", ticker.c_str(), altair::format_ist(b.ts_ns).c_str(),
+                  b.open, b.high, b.low, b.close, b.volume);
+    std::string s = line;
+    if (b.oi >= 0.0) {
+        std::snprintf(line, sizeof line, "%.0f", b.oi);
+        s += line;
+    }
+    return s + "\n";
+}
 
 struct DayClose {
     double close = 0.0;

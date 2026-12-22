@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
     // Which feed each day ran on: LIVE, SIM, both ("mixed"), or not on record.
     std::map<std::int64_t, std::string> source;
     for (const auto& x : altair::live::readiness::read_sessions((paper.parent_path() / "sessions.csv").string())) {
-        if (x.replay) continue;
+        if (x.replay || x.source == "NONE") continue;   // no frame seen: says nothing about the day's feed
         std::string& v = source[altair::live::parse_day(x.date)];
         v = v.empty() || v == x.source ? x.source : std::string("mixed");
     }

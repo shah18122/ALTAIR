@@ -73,6 +73,19 @@ class Push(unittest.TestCase):
             got = [rel for _, rel in push_data.fyers_chain_files(store, "2026-12-07")]
             self.assertEqual(got, ["fyers_chain/2026-12-07/BANKNIFTY_1m.csv.gz", "fyers_chain/2026-12-07/NIFTY.csv.gz"])
 
+    def test_fyers_oi_history_goes_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            store, repo = Path(d) / "store", Path(d) / "repo"
+            self.assertEqual(push_data.fyers_oi_files(store, repo), [])
+            for rel in ("fut/NIFTY.csv", "chain/2026-12-22/NIFTY_1m.csv"):
+                f = store / "fyers_oi" / rel
+                f.parent.mkdir(parents=True)
+                f.write_text("x\n")
+            (repo / "fyers_oi" / "fut").mkdir(parents=True)
+            (repo / "fyers_oi" / "fut" / "NIFTY.csv.gz").write_text("")
+            self.assertEqual([rel for _, rel in push_data.fyers_oi_files(store, repo)],
+                             ["fyers_oi/chain/2026-12-22/NIFTY_1m.csv.gz"])
+
 
 class SessionCheck(unittest.TestCase):
     """A synthetic clean day is COMPLETE; a gap in the future or the chain is not."""

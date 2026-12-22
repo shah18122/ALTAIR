@@ -105,13 +105,15 @@ void usage(const char* exe) {
     std::printf(
         "Save NIFTY / BANKNIFTY option chains from FYERS before they expire (dry run by default).\n\n"
         "  %s [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--root DIR] [--underlyings NIFTY,BANKNIFTY]\n"
-        "     [--strikes N] [--nearest N] [--force] [--go]\n\n"
+        "     [--strikes N] [--nearest N] [--out DIR] [--force] [--go]\n\n"
         "    --from, --to     IST days to save (default today); FYERS keeps a live contract's bars\n"
         "                     from its first traded day, so a missed day can be filled while it trades\n"
         "    --root DIR       the ALTAIR folder: data/live/fyers_masters, data/fyers_session.json,\n"
         "                     data/store/fyers_chain (default the source folder)\n"
         "    --strikes N      strikes each side of the money, per expiry (default 40)\n"
         "    --nearest N      NIFTY's nearest option expiries, weeklies included (default 3; BANKNIFTY 2)\n"
+        "    --out DIR        write there instead of data/store/fyers_chain (a refetch that must not\n"
+        "                     replace saved days: their expired contracts cannot be fetched again)\n"
         "    --force          rewrite days already saved\n"
         "    --go             fetch and write; without it, print the plan only\n\n"
         "Exit 0 saved, 1 nothing saved, 2 bad arguments or no master, 3 FYERS login expired.\n",
@@ -127,6 +129,7 @@ int main(int argc, char** argv) {
     fs::path root = ".";
 #endif
     std::string from, to, unders = "NIFTY,BANKNIFTY";
+    fs::path out;
     std::size_t strikes = 40, nearest = 3;
     bool go = false, force = false;
     for (int i = 1; i < argc; ++i) {
@@ -138,6 +141,7 @@ int main(int argc, char** argv) {
         else if (a == "--underlyings" && has) { unders = argv[++i]; }
         else if (a == "--strikes" && has) { strikes = std::strtoul(argv[++i], nullptr, 10); }
         else if (a == "--nearest" && has) { nearest = std::strtoul(argv[++i], nullptr, 10); }
+        else if (a == "--out" && has) { out = argv[++i]; }
         else if (a == "--force") { force = true; }
         else if (a == "--go") { go = true; }
         else if (a == "--help" || a == "-h") { usage(argv[0]); return 0; }
@@ -177,7 +181,7 @@ int main(int argc, char** argv) {
     for (const auto& [u, l] : lot) { std::printf("%s: lot %ld (FYERS master)\n", u.c_str(), l); }
 
     const std::map<std::string, std::string> spot_symbol{{"NIFTY", "NSE:NIFTY50-INDEX"}, {"BANKNIFTY", "NSE:NIFTYBANK-INDEX"}};
-    const fs::path out_root = root / "data/store/fyers_chain";
+    const fs::path out_root = out.empty() ? root / "data/store/fyers_chain" : out;
     if (!go) {
         for (const auto& u : underlyings) {
             fc::Pick p;
@@ -211,14 +215,15 @@ int main(int argc, char** argv) {
     if (!authorization) { return 3; }
 
     bool first_request = true;
-    const auto fetch = [&](const std::string& symbol, std::vector<fc::Bar>& bars) -> Fetch {
+    // oi: futures and options (the index and VIX have none).
+    const auto fetch = [&](const std::string& symbol, std::vector<fc::Bar>& bars, bool oi = false) -> Fetch {
         const auto chunks = altair::fyers_history::chunk_requests("1", from, to);
         if (!chunks) { return Fetch::Failed; }
         for (const auto& chunk : *chunks) {
             // FYERS Standard: 50 history requests a minute (HTTP 429 past it); Prime allows more.
             if (!first_request) { std::this_thread::sleep_for(std::chrono::milliseconds{1300}); }
             first_request = false;
-            const auto request = altair::fyers_history::uri(symbol, "1", chunk.from, chunk.to);
+            const auto request = altair::fyers_history::uri(symbol, "1", chunk.from, chunk.to, false, oi);
             if (!request) { return Fetch::Failed; }
             auto r = altair::https_get_auth("api-t1.fyers.in", *request, *authorization, std::chrono::seconds{30});
             for (int retry = 0; r && r->status == 429 && retry < 3; ++retry) {
@@ -234,11 +239,18 @@ int main(int argc, char** argv) {
                 std::printf("  %s: HTTP %u%s%s\n", symbol.c_str(), r->status, message ? ": " : "", message ? message->c_str() : "");
                 return Fetch::Failed;
             }
-            const auto parsed = altair::fyers_history::parse(r->body);
-            if (!parsed) { return Fetch::Failed; }
+            // One impossible or repeated candle (FYERS sends a few) must not cost the whole day's chain.
+            std::size_t bad = 0;
+            const auto parsed = altair::fyers_history::parse(r->body, &bad);
+            if (!parsed) {
+                const auto message = json_string(r->body, "message");
+                if (!oi) { std::printf("  %s: response refused%s%s\n", symbol.c_str(), message ? ": " : "", message ? message->c_str() : ""); }
+                return Fetch::Failed;        // a contract's refusal is counted below, an index's costs the day
+            }
+            if (bad > 0) { std::printf("  %s: %zu impossible or out-of-order candle(s) left out\n", symbol.c_str(), bad); }
             for (const auto& c : *parsed) {
                 if (!bars.empty() && c.ts_ns <= bars.back().ts_ns) { continue; }
-                bars.push_back({c.ts_ns, c.open, c.high, c.low, c.close, c.volume});
+                bars.push_back({c.ts_ns, c.open, c.high, c.low, c.close, c.volume, c.oi_known ? c.oi : -1.0});
             }
         }
         return bars.empty() ? Fetch::Empty : Fetch::Ok;
@@ -280,7 +292,7 @@ int main(int argc, char** argv) {
         std::size_t empty = 0, failed = 0;
         for (const auto& c : chosen) {
             std::vector<fc::Bar> bars;
-            const auto f = fetch(c.ticker, bars);
+            const auto f = fetch(c.ticker, bars, true);
             if (f == Fetch::LoginExpired) { std::printf("FYERS login expired mid-run: nothing for %s written\n", u.c_str()); return 3; }
             if (f == Fetch::Empty) { ++empty; continue; }
             if (f == Fetch::Failed) { ++failed; continue; }
@@ -296,13 +308,10 @@ int main(int argc, char** argv) {
             for (const auto& [day, db] : by_day) {
                 if (day < *d_from || day > *d_to) { continue; }
                 auto& [closes, minute] = files[day];
-                if (closes.empty()) { closes = fc::closes_header(); minute = "ticker,time,open,high,low,close,volume\n"; }
+                if (closes.empty()) { closes = fc::closes_header(); minute = fc::minutes_header(); }
                 if (const auto dc = fc::day_close(db)) { closes += fc::close_row(c, *dc); }
                 for (const auto& b : db) {
-                    char line[256];
-                    std::snprintf(line, sizeof line, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.0f\n", c.ticker.c_str(),
-                                  altair::format_ist(b.ts_ns).c_str(), b.open, b.high, b.low, b.close, b.volume);
-                    minute += line;
+                    minute += fc::minute_row(c.ticker, b);
                     ++total_bars;
                 }
             }

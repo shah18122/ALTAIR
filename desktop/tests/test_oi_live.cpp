@@ -1,5 +1,5 @@
-// Acceptance tests for desktop/oi_live_panel.hpp: the OI live tab reads ops/linux/oi_live.py's
-// live.json (written here by hand into a temporary root).
+// Acceptance tests for desktop/oi_live_panel.hpp and desktop/oi_trade_card.hpp: the OI live tab reads
+// ops/linux/oi_live.py's live.json (written here by hand into a temporary root).
 //
 // No check description here may contain the substring "F" "AIL" joined.
 
@@ -28,7 +28,10 @@ int main(int argc, char** argv) {
         OiLivePanel empty(dir.path());
         check(empty.groups()->rowCount() == 0 && empty.strikes()->rowCount() == 0, "no file: empty tables, no crash");
         check(empty.stamp().contains(QStringLiteral("not running")), "no file: says it is not running");
+        check(empty.card(0)->text().contains(QStringLiteral("No trade idea yet")) && empty.card(1)->text().contains(QStringLiteral("<b>BANKNIFTY</b>")),
+              "no file: both cards say there is no idea yet");
     }
+    const QColor red = altair::ui::oi_detail::bad();
     QDir(dir.path()).mkpath(QStringLiteral("data/live/oi_monitor"));
     QFile f(dir.path() + QStringLiteral("/data/live/oi_monitor/live.json"));
     check(f.open(QIODevice::WriteOnly), "write sample");
@@ -44,6 +47,13 @@ int main(int argc, char** argv) {
             "puts":{"fresh":4500,"squared":5500,"fresh_15m":450,"squared_15m":550},
             "futures":{"fresh":700,"squared":300,"fresh_15m":0,"squared_15m":0}},
    "trapped_rs":7.1e8,"reading":"put writers adding; straddles rolled 25550->25600",
+   "trade":{"suggest":true,"state":"open","name":"ATM straddle","rule":"Sell the ATM straddle","expiry":"2026-12-22","lot":65,"costs":198.0,
+            "legs":[{"right":"CE","strike":25550,"sym":"NSE:NIFTY26D2225550CE","feed":true,"entry":100.0,"entry_t":"09:16","stop":200.0,
+                     "now":120.0,"exit":null,"exit_t":null,"how":null},
+                    {"right":"PE","strike":25550,"sym":"NSE:NIFTY26D2225550PE","feed":true,"entry":90.0,"entry_t":"09:16","stop":180.0,
+                     "now":40.0,"exit":null,"exit_t":null,"how":null}],
+            "backtest":{"net_measured":552170.0,"won_measured":61.03,"worst_measured":-26109.4,"thin":false},
+            "record":{"days":3,"won":2,"net":4200.4,"since":"2026-12-18"}},
    "groups":[{"name":"Call writers today","units":2513439,"entry":85.16,"now":113.36,"mtm":-7.088e8,
               "closed":1200000,"realized":-2.5e7,"where":[{"strike":25700},{"strike":25800}]},
              {"name":"Put writers today","units":3666227,"entry":89.31,"now":52.79,"mtm":1.339e9,"where":[{"strike":25500}]},
@@ -56,17 +66,52 @@ int main(int argc, char** argv) {
                "build15_pe":"short covering"},
               {"strike":25600,"oi_ce":500,"doi_ce":null,"price_ce":80,"build_ce":"flat","oi_pe":300,"doi_pe":10,"price_pe":70,
                "build_pe":"short build-up"}]},
-  {"symbol":"BANKNIFTY","time":"10:16","spot":63228,"groups":[],"strikes":[],"forecast":{}}]})");
+  {"symbol":"BANKNIFTY","time":"10:16","spot":63228,"groups":[],"strikes":[],"forecast":{},
+   "trade":{"suggest":true,"state":"done","name":"1-sd strangle","rule":"Sell the 1-sd strangle","expiry":"2026-12-29","lot":30,"costs":150.0,
+            "legs":[{"right":"CE","strike":65400,"sym":"NSE:X","feed":false,"entry":170.0,"entry_t":"09:16","stop":340.0,"now":350.0,
+                     "exit":340.0,"exit_t":"11:02","how":"stop"},
+                    {"right":"PE","strike":62200,"sym":"NSE:Y","feed":false,"entry":130.0,"entry_t":"09:16","stop":260.0,"now":60.0,
+                     "exit":60.0,"exit_t":"15:25","how":"close"}],
+            "backtest":{"net_measured":113207.9,"won_measured":60.7,"worst_measured":-10707.6,"thin":true},
+            "record":{"days":0,"won":0,"net":0,"since":null}}}]})");
     f.close();
     OiLivePanel p(dir.path());
-    check(p.engine()->count() == 6 && p.engine()->tabText(2) == QStringLiteral("Participants"),
-          "sections: the groups and strikes are the Participants section");
-    check(p.engine()->overview_text().contains(QStringLiteral("No engine reading")), "a file without the engine says so");
+    // Any moment of the file's own day, so its ideas are today's.
+    const qint64 that_day = QDateTime(QDate(2026, 12, 21), QTime(10, 17, 0), QTimeZone(19800)).toMSecsSinceEpoch();
+    qint64 at = that_day;
+    p.set_clock([&at] { return at; });
+    // 1. Today's trade ideas, both indices whatever index is picked below.
+    const QString ni = p.card(0)->text(), bn = p.card(1)->text();
+    check(ni.contains(QStringLiteral("NIFTY · Sell the ATM straddle")) && bn.contains(QStringLiteral("BANKNIFTY · Sell the 1-sd strangle")),
+          "cards: what to sell, per index");
+    check(ni.contains(QStringLiteral("<b>Open since 09:16</b>")) && ni.contains(QStringLiteral("expiry 22 Dec · 1 lot (65)")), "card: state, expiry, lot");
+    check(ni.contains(QStringLiteral("25,550 CE")) && ni.contains(QStringLiteral("100.00")) && ni.contains(QStringLiteral("200.00"))
+              && ni.contains(QStringLiteral("-₹1,300")) && ni.contains(QStringLiteral("+₹3,250")),
+          "card: each leg's strike, entry, stop and result");
+    check(std::abs(p.card(0)->net() - (30.0 * 65 - 198)) < 1e-9 && ni.contains(QStringLiteral("+₹1,752</span></b></span> after costs")), "card: the net after costs");
+    check(ni.contains(QStringLiteral("2023–26 at real fills: +₹5.5 L a lot, 61% of days won, worst day -₹26,109")), "card: what the rule made in its test");
+    check(ni.contains(QStringLiteral("Live log: 2 of 3 days won, +₹4,200")) && !ni.contains(QStringLiteral("Thin")), "card: the live record");
+    check(bn.contains(QStringLiteral("<b>Closed</b>")) && bn.contains(QStringLiteral("340.00 stopped 11:02")) && bn.contains(QStringLiteral("60.00 out 15:25")),
+          "card: a stopped leg and the close, with their times");
+    check(std::abs(p.card(1)->net() - ((170 - 340 + 130 - 60) * 30.0 - 150)) < 1e-9 && bn.contains(QStringLiteral("Thin: no profit left")),
+          "card: a day's loss, and a thin rule says so");
+    check(p.card(0)->symbols().size() == 2 && p.card(1)->symbols().isEmpty(), "card: only open legs on the feed are followed");
+    at = that_day + 24LL * 3600 * 1000;
+    p.refresh();
+    check(p.card(0)->text().contains(QStringLiteral("<b>21 Dec: Open since 09:16</b>")), "card: the next day, yesterday's idea carries its date");
+    at = that_day;
+    p.refresh();
+    // Details are off until asked for.
+    check(p.engine()->count() == 3 && !p.engine()->isVisibleTo(&p), "details: hidden at first");
+    check(p.strikes()->isColumnHidden(1) && p.strikes()->isColumnHidden(5) && !p.strikes()->isColumnHidden(4) && p.groups()->isColumnHidden(5),
+          "simple page: only the columns that matter");
+    p.set_details(true);
+    check(p.engine()->isVisibleTo(&p) && !p.strikes()->isColumnHidden(1) && !p.groups()->isColumnHidden(6), "details: everything back");
     check(p.groups()->rowCount() == 4, "groups with nothing open and nothing closed are left out");
     check(p.groups()->item(0, 0)->text() == QStringLiteral("Call writers today"), "first group");
     check(p.groups()->item(0, 1)->text() == QStringLiteral("25.1 L"), "units in lakh");
     check(p.groups()->item(0, 4)->text() == QStringLiteral("-70.9 cr"), "MTM in crore, signed");
-    check(p.groups()->item(0, 0)->foreground().color() == QColor(0xE0, 0x6C, 0x6C), "group under water in red");
+    check(p.groups()->item(0, 0)->foreground().color() == red, "group under water in red");
     check(p.groups()->item(1, 4)->text() == QStringLiteral("+133.9 cr"), "group in profit");
     check(p.groups()->item(3, 4)->text() == QStringLiteral("+0.2 L") && p.groups()->item(3, 7)->text() == QStringLiteral("25400/25800"),
           "small MTM in lakh, strangle strikes");
@@ -80,28 +125,56 @@ int main(int argc, char** argv) {
     check(p.strikes()->rowCount() == 2, "two strikes");
     check(p.strikes()->columnCount() == 15, "fifteen strike columns");
     check(p.strikes()->item(1, 7)->text().startsWith(QStringLiteral("▶")), "ATM strike marked");
-    check(p.strikes()->item(0, 5)->foreground().color() == QColor(0xE0, 0x6C, 0x6C), "call writers' average under water in red");
-    check(p.strikes()->item(0, 9)->foreground().color() != QColor(0xE0, 0x6C, 0x6C), "put writers in profit not red");
+    check(p.strikes()->item(0, 5)->foreground().color() == red && p.strikes()->item(0, 4)->foreground().color() == red,
+          "call writers under water: their average and their OI in red");
+    check(p.strikes()->item(0, 9)->foreground().color() != red && p.strikes()->item(0, 10)->foreground().color() != red, "put writers in profit not red");
     check(p.strikes()->item(0, 0)->text().isEmpty() && p.strikes()->item(0, 14)->text() == QStringLiteral("short covering"),
           "15-minute build-up columns");
     check(p.strikes()->item(0, 3)->text() == QStringLiteral("+200"), "OI change signed");
     check(p.strikes()->item(0, 2)->text() == QStringLiteral("1,200/1,000") && p.strikes()->item(0, 12)->text().isEmpty(),
           "fresh/squared in the last 15 minutes, blank when not sent");
-    const QString s = p.summary();
-    check(s.contains(QStringLiteral("UP")) && s.contains(QStringLiteral("today 3/4 right"))
-              && s.contains(QStringLiteral("tested 17 days: 52% right (always up 54%): no edge")),
-          "forecast with live and tested hit rates");
+    const QString m = p.market(), s = p.detail();
+    check(m.contains(QStringLiteral("UP")) && m.contains(QStringLiteral("today 3/4 right"))
+              && m.contains(QStringLiteral("52% right over 17 days, no proven edge")),
+          "market: the 30-minute call with its live and tested record");
+    check(m.contains(QStringLiteral("Support 25,500 · Resistance 26,000 · PCR 0.95")) && m.contains(QStringLiteral("<br>Put writers adding")),
+          "market: OI walls, PCR and who is doing what");
+    check(!m.contains(QStringLiteral("EMA")) && !m.contains(QStringLiteral("Straddle sellers")) && m.count(QStringLiteral("<br>")) == 2, "market: three short lines");
     check(s.contains(QStringLiteral("Straddle sellers: most at 25,600, now writing 25,650")) && s.contains(QStringLiteral("rolled 25,550→25,600 at 10:00")),
           "straddle centre, where they write now, last roll");
     check(s.contains(QStringLiteral("Intraday: options 97% (15m 88%), futures 92%")), "intraday shares");
-    check(s.contains(QStringLiteral("Trapped -71.0 cr")), "trapped total");
+    check(m.contains(QStringLiteral("Trapped -71.0 cr")), "trapped total");
     check(s.contains(QStringLiteral("Fresh/squared 15m: calls 60/40 · puts 45/55 · futures — (today 51/49 · 45/55 · 70/30)")),
           "fresh vs squared shares, 15 minutes and today");
-    check(s.contains(QStringLiteral("+0.20%")), "spot change since the open");
+    check(m.contains(QStringLiteral("+0.20%")), "spot change since the open");
     check(p.stamp().startsWith(QStringLiteral("2026-12-21 · updated")), "stamp");
     p.set_index(QStringLiteral("BANKNIFTY"));
-    check(p.groups()->rowCount() == 0 && p.strikes()->rowCount() == 0 && p.summary().contains(QStringLiteral("no call")),
+    check(p.groups()->rowCount() == 0 && p.strikes()->rowCount() == 0 && p.market().contains(QStringLiteral("no call")),
           "switch index: empty groups, no call");
+    check(p.card(0)->text() == ni, "switch index: both trade ideas stay");
+    {
+        // Before the open the file has the ideas alone: strikes, no prices.
+        QTemporaryDir pre_dir;
+        QDir(pre_dir.path()).mkpath(QStringLiteral("data/live/oi_monitor"));
+        QFile h(pre_dir.path() + QStringLiteral("/data/live/oi_monitor/live.json"));
+        check(h.open(QIODevice::WriteOnly), "write pre-open file");
+        h.write(R"({"day":"2026-12-23","pre_open":true,"indices":[{"symbol":"NIFTY","time":"09:14","groups":[],"strikes":[],"forecast":{},
+ "trade":{"suggest":true,"state":"planned","why":"sells at the 09:16 price","name":"ATM straddle","expiry":"2026-12-29","lot":65,
+          "legs":[{"right":"CE","strike":25600,"sym":"NSE:Z","feed":true,"entry":null,"stop":null,"now":null,"exit":null},
+                  {"right":"PE","strike":25600,"sym":null,"feed":false,"entry":null,"stop":null,"now":null,"exit":null}]}},
+ {"symbol":"BANKNIFTY","time":"09:14","groups":[],"strikes":[],"forecast":{},
+  "trade":{"suggest":true,"state":"no data","why":"no NSE close of the last session to pick the strikes from","name":"1-sd strangle","legs":[]}}]})");
+        h.close();
+        OiLivePanel q(pre_dir.path());
+        q.set_clock([] { return QDateTime(QDate(2026, 12, 23), QTime(9, 14, 30), QTimeZone(19800)).toMSecsSinceEpoch(); });
+        const QString t = q.card(0)->text();
+        check(t.contains(QStringLiteral("<b>Sell at 09:16</b>")) && t.contains(QStringLiteral("25,600 CE")) && t.contains(QStringLiteral("25,600 PE"))
+                  && t.contains(QStringLiteral("2x")) && std::isnan(q.card(0)->net()),
+              "before the open: what to sell at 09:16, no result yet");
+        check(q.card(1)->text().contains(QStringLiteral("<b>No trade</b>")) && q.card(1)->text().contains(QStringLiteral("no NSE close")),
+              "an index with no idea says why");
+        check(q.market() == QStringLiteral("The market's numbers start at 09:15."), "before the open: no market numbers yet");
+    }
     {
         // Tick by tick between passes: the feed moves prices, OI, fresh/squared, the spot and each
         // group's now and MTM, from the feed as it stood when the monitor read the tape.
@@ -150,6 +223,9 @@ int main(int argc, char** argv) {
             "puts":{"fresh":4000,"squared":4000,"fresh_15m":500,"squared_15m":500},
             "futures":{"fresh":700,"squared":300,"fresh_15m":60,"squared_15m":40}},
    "forecast":{},
+   "trade":{"suggest":true,"state":"open","name":"ATM straddle","expiry":"2026-12-22","lot":65,"costs":100.0,
+            "legs":[{"right":"CE","strike":25600,"sym":"NSE:NIFTY26D2225600CE","feed":true,"entry":101.0,"entry_t":"09:16","stop":202.0,"now":100.0},
+                    {"right":"PE","strike":25600,"sym":"NSE:NIFTY26D2225600PE","feed":true,"entry":85.0,"entry_t":"09:16","stop":170.0,"now":80.0}]},
    "groups":[{"name":"Call writers today","units":100000,"entry":110,"now":100,"mtm":2000000,"closed":0,"realized":0,"where":[],
               "d":{"NSE:NIFTY26D2225600CE":[-100000,1.0]}},
              {"name":"Futures longs today","units":50000,"entry":25500,"now":25600,"mtm":5000000,"closed":0,"realized":0,"where":[],
@@ -163,7 +239,9 @@ int main(int argc, char** argv) {
                 {"sym":"NSE:NIFTY26D2225600PE","strike":25600,"right":"PE","px":80.0,"oi":{"now":6000,"prev":6010,"5m":6100,"15m":6200,"open":6200}}]}}}]})");
         g.close();
         now = as_of + 3000;
+        t.set_details(true);
         t.refresh();
+        check(std::abs(t.card(0)->net() - (1.0 + 5.0) * 65 + 100) < 1e-9, "pass: the trade idea's net from the file");
         check(t.strikes()->item(0, 4)->text() == QStringLiteral("5,000"), "pass: OI from the file");
         // Ticks after the pass.
         now = as_of + 4000;
@@ -182,13 +260,14 @@ int main(int argc, char** argv) {
         check(t.strikes()->item(0, 12)->text() == QStringLiteral("320/530"), "tick: put side fresh/squared");
         check(t.strikes()->item(0, 6)->text() == QStringLiteral("102.0") && t.strikes()->item(0, 8)->text() == QStringLiteral("79.0"),
               "tick: prices");
-        check(t.strikes()->item(0, 5)->foreground().color() == QColor(0xE0, 0x6C, 0x6C), "tick: call writers' average now under water");
+        check(t.strikes()->item(0, 5)->foreground().color() == red && t.strikes()->item(0, 4)->foreground().color() == red,
+              "tick: call writers now under water");
+        check(std::abs(t.card(0)->net() - ((101.0 - 102.0 + 85.0 - 79.0) * 65 - 100)) < 1e-9, "tick: the trade idea's net follows the feed");
         check(t.groups()->item(0, 4)->text() == QStringLiteral("+18.0 L") && t.groups()->item(0, 3)->text() == QStringLiteral("102.0"),
               "tick: writers' MTM and now follow the price");
         check(t.groups()->item(1, 4)->text() == QStringLiteral("+55.0 L"), "tick: futures longs' MTM follows the future");
-        const QString ts = t.summary();
-        check(ts.contains(QStringLiteral("Spot <b>25,560.0</b>")), "tick: spot");
-        check(ts.contains(QStringLiteral("Fresh/squared 15m: calls 61/39 · puts 50/50 · futures 60/40 (today 50/50 · 50/50 · 70/30)")),
+        check(t.market().contains(QStringLiteral("Spot <b>25,560.0</b>")), "tick: spot");
+        check(t.detail().contains(QStringLiteral("Fresh/squared 15m: calls 61/39 · puts 50/50 · futures 60/40 (today 50/50 · 50/50 · 70/30)")),
               "tick: fresh/squared line");
         check(t.stamp() == QStringLiteral("2026-12-21 · live 14:52:03 · groups 14:52:00"), "tick: stamp shows the newest tick");
         check(t.ticking(), "ticking");
@@ -196,14 +275,19 @@ int main(int argc, char** argv) {
         set(201, 25600.0, 330, 9016);         // +20 traded, OI +10 since its first tick: 15 opened, 5 closed
         t.tick(201);
         t.flush_ticks();
-        check(t.summary().contains(QStringLiteral("futures 63/37")), "tick: a contract with no tick before the pass counts from its first");
+        check(t.detail().contains(QStringLiteral("futures 63/37")), "tick: a contract with no tick before the pass counts from its first");
         check(t.groups()->item(1, 4)->text() == QStringLiteral("+50.0 L"), "tick: back to the pass price, back to its MTM");
         feed[101].simulated = true;
         set(101, 150.0, 1100, 5040);
         feed[101].simulated = true;
         t.tick(101);
         t.flush_ticks();
-        check(t.strikes()->item(0, 6)->text() == QStringLiteral("102.0"), "a simulated price is never shown as live");
+        check(t.strikes()->item(0, 6)->text() == QStringLiteral("102.0") && !t.card(0)->text().contains(QStringLiteral("150.00")),
+              "a simulated price is never shown as live");
+        set(102, 171.0, 2060, 5990);          // the put trades through its stop between two passes
+        t.tick(102);
+        t.flush_ticks();
+        check(t.card(0)->text().contains(QStringLiteral("25,600 PE at the stop: buy back now")), "tick: a leg at its stop says so at once");
         // No tick for a while (the feed stopped): the stamp says how old the file is again.
         now = as_of + 70000;
         t.refresh();

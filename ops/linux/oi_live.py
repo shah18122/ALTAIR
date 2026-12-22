@@ -12,7 +12,10 @@ Then the unified engine (research/oi/engine.py, config/market_engine.json) on th
 plus the decoder's order book (depth_1m.csv), trade side (flow_1m.csv) and vol (vol_1m.csv) and
 prior sessions' candles: integrity, trend per timeframe, dynamic levels, OI classes with evidence
 and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, put-call parity and the
-weighted score with every part shown, under each index's "engine" key.
+weighted score with every part shown, under each index's "engine" key. Then today's option-selling
+trade idea (research/oi/trade_idea.py: the rule that passed research/oi/HYPOTHESES_TRADES.md), its
+stops and its live result, under "trade"; before 09:15 the idea alone, so its strikes are on screen
+ahead of the 09:16 sale.
 
     ops/linux/oi_live.py                      # dry run: what it would read and write
     ops/linux/oi_live.py --go                 # loop 09:15-15:31 IST, then exit (the user timer)
@@ -27,19 +30,23 @@ WRITES
     data/research/oi/live/replay/<day>.json     a replay's view (--bars): live files untouched
     data/research/oi/live/engine_history.csv    each session's closing PCR and RV(15m) mean / p90 (the
                                                 engine's 60-session percentiles), added at the close
+    data/research/oi/live/trade_ideas.csv       each day's finished trade idea and its result, one lot
+                                                after costs (the forward record of the backtest)
 
 Between passes the tab moves every number that follows the price feed by itself, tick by tick
 (desktop/oi_live_panel.hpp): live.json names each contract's feed symbol ("sym_ce", "sym_pe",
 future "fyers", "spot_fyers"), the prices it was marked at ("px"), each group's MTM per rupee of
 each leg ("d": {symbol: [mtm per rupee, weight in "now"]}) and "as_of", when the tape was read.
 
-No orders, no FYERS calls, no connection to the price service: it reads files only.
+No orders and no connection to the price service. It reads files; the one thing it asks FYERS for is the
+day's minutes of a trade idea's leg whose strike the feed does not carry (altair_fyers_history, read-only).
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import datetime as dt
+import functools
 import json
 import math
 import os
@@ -61,13 +68,17 @@ import pandas as pd  # noqa: E402
 import engine  # noqa: E402
 import live  # noqa: E402
 import positioning as pz  # noqa: E402
+import trade_idea  # noqa: E402
 
 LIVE_JSON = ROOT / "data" / "live" / "oi_monitor" / "live.json"
 OUT = ROOT / "data" / "research" / "oi" / "live"
 FORECASTS = OUT / "forecasts.csv"
 TESTED = ROOT / "research" / "oi" / "results" / "live_forecast_test.csv"
+TESTED_FYERS = TESTED.with_name("live_fyers_test.csv")     # the longer one, on FYERS's OI history
 FC_COLS = ["day", "symbol", "t", "made", "F", "W", "D", "spot", "spot_after", "move", "hit"]
 ENGINE_HISTORY = OUT / "engine_history.csv"
+TRADE_LOG = OUT / "trade_ideas.csv"
+MASTER = ROOT / "data" / "live" / "fyers_masters" / "NSE_FO.csv"
 HIST_COLS = ["day", "underlying", "pcr_close", "pcr_strikes", "rv15_mean", "rv15_p90"]
 # Prior sessions' 1m / 1d candles for the engine's trend and levels: the FYERS store, the decoded
 # tape bars, then the altair-data clone (the first root that has a day wins).
@@ -190,11 +201,114 @@ def nse_book(day: dt.date) -> pz.TrappedBook | None:
     return book if n else None
 
 
+def last_eod(day: dt.date) -> tuple[pd.DataFrame, dt.date] | tuple[None, None]:
+    """The NSE file of the session before `day` (the newest cached within a week): the trade idea's
+    strikes, implied vol and contract come from it."""
+    for d in reversed(eod.weekdays_back(day - dt.timedelta(days=1), 5)):
+        rows = eod.nse_rows(d)
+        if rows is not None:
+            return rows, d
+    return None, None
+
+
+_master_cache: dict[tuple[str, str, str, float], str] = {}
+
+
+def option_symbol(underlying: str, expiry: str, right: str, strike: float) -> str | None:
+    """The FYERS symbol of one option, from FYERS's own contract list (instruments/fyers_master.hpp has
+    its columns): 8 expiry in epoch seconds, 9 symbol, 13 underlying, 15 strike in rupees, 16 CE / PE."""
+    if not _master_cache and MASTER.is_file():
+        with open(MASTER, newline="") as f:
+            for r in csv.reader(f):
+                if len(r) == 21 and r[13] in live.INDEX_OF and r[16] in ("CE", "PE") and r[8].isdigit():
+                    e = dt.datetime.fromtimestamp(int(r[8]), IST).date().isoformat()
+                    _master_cache[(r[13], e, r[16], float(r[15]))] = r[9]
+    return _master_cache.get((underlying, expiry, right, float(strike)))
+
+
+def fyers_minutes(day: dt.date, underlying: str, expiry: str, right: str, strike: float) -> tuple[str, pd.DataFrame] | None:
+    """The day's FYERS minutes of an option the feed does not carry (the feed holds the strikes near the
+    money; a 1-sd BANKNIFTY strike is further out). Read-only; at most one request a leg and pass."""
+    sym, exe = option_symbol(underlying, expiry, right, strike), tool("altair_fyers_history")
+    if sym is None or not exe.is_file():
+        return None
+    out = scratch() / f"leg_{underlying}_{right}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = subprocess.run([str(exe), "--symbol", sym, "--resolution", "1", "--from", day.isoformat(), "--to", day.isoformat(),
+                            "--out", str(out), "--force", "--go"], cwd=ROOT, capture_output=True, text=True, timeout=10)
+        if r.returncode != 0:
+            log("oi_live", "WARN", f"{sym} minutes: {(r.stdout + r.stderr).strip()[-200:]}")
+            return None
+        b = pd.read_csv(out)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        log_line(f"{sym} minutes", e)
+        return None
+    b["t"] = pd.to_datetime(b["time"].astype(str).str.slice(0, 19))
+    return sym, b
+
+
+def trade_ideas(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timestamp | None, made: str, log: bool,
+                fetch=None) -> None:
+    """Each index's trade idea under its view's "trade" key; a finished one goes to TRADE_LOG when
+    log. An idea that cannot be worked out must not cost the pass."""
+    try:
+        picks = trade_idea.picks().get("picks", {})
+        rows, eday = last_eod(day)
+        hol = trade_idea.holidays()
+    except Exception as e:  # noqa: BLE001
+        log_line("trade ideas", e)
+        return
+    for v in views:
+        u = v["symbol"]
+        try:
+            t = trade_idea.idea(day, u, m, rows, eday, picks.get(u), hol, now, fetch)
+            if log and t.get("state") == "done":
+                trade_idea.log_done(TRADE_LOG, day, u, t, made)
+            t["record"] = trade_idea.record(TRADE_LOG, u, day)
+            v["trade"] = t
+        except Exception as e:  # noqa: BLE001
+            log_line(f"trade idea {u}", e)
+            v["trade"] = None
+
+
+def log_line(what: str, e: Exception) -> None:
+    log("oi_live", "WARN", f"{what}: {type(e).__name__}: {e}")
+
+
+def pre_open(day: dt.date) -> dict | None:
+    """Before 09:15: the day's trade ideas alone. The strikes follow from the last pre-open price, so
+    they are on screen before the sale at 09:16; the first full pass replaces this file."""
+    as_of = ist_now()
+    got = decode(day, scratch())
+    if got is None:
+        return None
+    m = live.load_minutes(pd.read_csv(got[0], low_memory=False), None, day)
+    made = as_of.isoformat(timespec="seconds")
+    views = [{"symbol": u, "time": f"{as_of:%H:%M}", "groups": [], "strikes": [], "forecast": {}} for u in live.INDEX_OF]
+    trade_ideas(views, day, m, pd.Timestamp(as_of.replace(tzinfo=None)), made, log=False)
+    out = clean({"day": day.isoformat(), "made": made, "pre_open": True, "source": "tape", "indices": views})
+    write_live(out)
+    return out
+
+
+def write_live(out: dict) -> None:
+    LIVE_JSON.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LIVE_JSON.with_suffix(".part")
+    tmp.write_text(json.dumps(out, indent=1))
+    tmp.replace(LIVE_JSON)
+
+
 def tested() -> dict:
-    """research/oi/results/live_forecast_test.csv -> {symbol: {...}} for the tab."""
-    if not TESTED.is_file():
+    """The direction call's test, {symbol: {...}} for the tab: on FYERS's OI history (study_live_fyers.py, its
+    test B is the whole call) once that has run, else on the recorded days (study_live.py)."""
+    if TESTED_FYERS.is_file():
+        t = pd.read_csv(TESTED_FYERS)
+        t = t[t.test == "B"]
+    elif TESTED.is_file():
+        t = pd.read_csv(TESTED)
+    else:
         return {}
-    t = pd.read_csv(TESTED)
     out = {}
     for s in live.INDEX_OF:
         d = t[(t.symbol == s) & (t.rule == "D")]
@@ -319,8 +433,10 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
             if final and not replay:
                 hrows.append(engine.history_row(day, u, m, side["vol"]))
         except Exception as e:  # noqa: BLE001
-            log("oi_live", "WARN", f"engine {u}: {type(e).__name__}: {e}")
+            log_line(f"engine {u}", e)
             v["engine"] = None
+    trade_ideas(views, day, m, wall, made, log=go and not replay,
+                fetch=None if replay else functools.partial(fyers_minutes, day))
     if go and hrows:
         add_history(hrows)
     out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(),
@@ -333,10 +449,7 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(json.dumps(out, indent=1))
     elif go:
-        LIVE_JSON.parent.mkdir(parents=True, exist_ok=True)
-        tmp = LIVE_JSON.with_suffix(".part")
-        tmp.write_text(json.dumps(out, indent=1))
-        tmp.replace(LIVE_JSON)
+        write_live(out)
         if final:
             dst = OUT / f"{day:%Y}" / f"{day.isoformat()}.json"
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -351,7 +464,10 @@ def summary_line(out: dict) -> str:
         d = {1: "up", -1: "down", 0: "no call"}.get(f.get("D"), "-")
         e = (v.get("engine") or {}).get("score") or {}
         eng = f" | engine: {e.get('label')} ({e.get('value')})" if e else ""
-        parts.append(f"{v['symbol']} {v.get('spot')} {v.get('reading') or ''} | 30m: {d}{eng}")
+        t = v.get("trade") or {}
+        idea = " + ".join(f"{g['strike']:g} {g['right']}" for g in t.get("legs", []))
+        net = f" {t['net']:+,.0f}" if t.get("net") is not None else ""
+        parts.append(f"{v['symbol']} {v.get('spot')} {v.get('reading') or ''} | 30m: {d}{eng} | sell {idea or '-'}: {t.get('state')}{net}")
     return " || ".join(parts)
 
 
@@ -390,6 +506,13 @@ def main(argv=None) -> int:
         return 0
     log("oi_live", "INFO", f"OI live {day}: start (NSE book {'yes' if book else 'no'})")
     last_log = 0.0
+    if dt.time.fromisoformat(trade_idea.OPEN_KNOWN) <= ist_now().time() < START:
+        try:
+            out = pre_open(day)
+            if out is not None:
+                log("oi_live", "INFO", "OI live before the open: " + summary_line(out))
+        except Exception as e:  # noqa: BLE001
+            log_line("pre-open pass", e)
     while True:
         now = ist_now()
         if now.date() != day or now.time() > STOP:

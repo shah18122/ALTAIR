@@ -18,11 +18,14 @@ market may move.
 | `timeframes.py` | The option-selling trade by holding period, shared by the study and the Simulator's `oi_options` |
 | `HYPOTHESES_TIMEFRAMES.md`, `study_timeframes.py` -> `RESULTS_TIMEFRAMES.md`, `results/timeframes_trials.csv` | Option selling across holding periods, with and without OI: gross, net, every trade |
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
-| `../../desktop/oi_live_panel.hpp` | Models > Vol Forecasts > **OI live** tab (tick by tick between the monitor's passes) |
+| `../../desktop/oi_live_panel.hpp`, `oi_trade_card.hpp`, `oi_engine_view.hpp` | Models > Vol Forecasts > **OI live** tab: one page, tick by tick between the monitor's passes |
+| `trades.py`, `trade_idea.py` | The option-selling trade ideas: the rules' maths, and today's idea per index with its live result (run by `oi_live.py`) |
+| `HYPOTHESES_TRADES.md`, `study_trades.py` -> `RESULTS_TRADES.md`, `results/trades_trials.csv`, `results/trade_picks.json` | Which option-selling rule each index shows: 64 rules on 2019-26, real fills on FYERS minutes, and whether the EMA pays |
 | `engine.py`, `../../config/market_engine.json` | The unified market engine inside each live pass: integrity, trend per timeframe, dynamic levels, OI classes with evidence and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, parity check, order flow, weighted score (descriptive) |
 | `HYPOTHESES_ENGINE.md`, `study_engine.py` -> `RESULTS_ENGINE.md`, `results/engine_replay.csv`, `results/engine_tests.csv` | The engine's score as a direction call, replayed every 15 minutes on the recorded sessions with no look-ahead (re-run to add new sessions) |
 | `study_engine.py --flow` -> `RESULTS_ENGINE_FLOW.md`, `results/engine_flow_*.csv` | Order flow's own test (HYPOTHESES_ENGINE.md, addendum): only counts its sessions until the 40th, then runs once (17 on 2026-12-22) |
 | `HYPOTHESES_LIVE.md`, `study_live.py` -> `RESULTS_LIVE.md`, `results/live_forecast*.csv` | The 30-minute NIFTY/BANKNIFTY direction call and its test on the recorded sessions |
+| `HYPOTHESES_LIVE.md` (addendum of 2026-12-22), `study_live_fyers.py` -> `RESULTS_LIVE_FYERS.md`, `results/live_fyers_*` | The same call on FYERS's own open-interest history: a year of futures, the options still listed (needs altair-data `fyers_oi/`) |
 | `HYPOTHESES_HIT80.md`, `study_hit80.py` -> `RESULTS_HIT80.md`, `results/hit80_trials.csv` | Is any direction call right 80% of the time: 1-60 minutes on the recorded sessions, then 1-20 sessions on 2019-26 |
 | `HYPOTHESES_FRESH.md`, `study_hit80.py --fresh` -> `RESULTS_FRESH.md`, `results/fresh_trials.csv` | Do fresh vs squared positions (volume and OI change) sharpen the direction call |
 
@@ -61,8 +64,10 @@ The score is DESCRIPTIVE: no trend configuration beat always-up/down out of samp
 (research/mtf/RESULTS.md), and the score's own pre-registered replay (HYPOTHESES_ENGINE.md,
 RESULTS_ENGINE.md, 2026-12-22) found no edge: on 16 recorded sessions its calls were right
 52 % at 15 minutes for both indices against 53 % for the better of always-up/down, and below
-it at 30 and 60 minutes. The tab quotes that result under the score (`results/engine_tests.csv`).
-It is shown with its parts and never traded. The replay had no order-flow files, so it scored
+it at 30 and 60 minutes. Since 2026-12-22 the tab does not show the trend, the levels or the
+score: the trend and the score are built on EMA 9/21, and no EMA rule paid after costs
+(RESULTS_TRADES.md). They stay in `live.json` because the order-flow test below is locked on
+this code. The score is never traded. The replay had no order-flow files, so it scored
 without that part; the live score has it, and that version has its own pre-registered test
 (`study_engine.py --data D --flow`), which runs once at 40 sessions. To add new sessions to the
 first test, re-run `study_engine.py --data /srv/altair-data` (same code, same frozen config).
@@ -184,6 +189,11 @@ strikes near ATM, the futures, the indices), with yesterday's book from the NSE 
 entry price of the OI open before today. Every group is inferred (OI is anonymous) and they
 overlap.
 
+The OI live tab is one page: today's option trade idea for NIFTY and for BANKNIFTY (next
+section), the market in three lines with the 30-minute call and its record, who holds what with
+its mark to market, and OI by strike. "Details" adds the other columns and the engine's OI
+analysis, order flow and options analytics.
+
 Between passes the OI live tab moves by itself on every tick of the Terminal's price stream:
 each strike's price, OI, OI change and fresh/squared units, the fresh/squared line, the spot,
 and each group's "now" and MTM (`live.json` gives each contract's feed symbol, the prices of the
@@ -207,10 +217,46 @@ day's tape (~2 GB) takes that long to read.
 | Trapped | Any group whose mark to market is below zero |
 
 The 30-minute direction call D = sign(futures build-up + near-ATM put minus call OI change) was
-fixed before it was tested (`HYPOTHESES_LIVE.md`). On the 17 recorded sessions it was right 52%
-of the time on NIFTY and 56% on BANKNIFTY, no better than "always up" (54%, 56%): **it does not
-pass**. The tab shows it with those numbers and keeps a live record of every call
+fixed before it was tested (`HYPOTHESES_LIVE.md`):
+
+| Test | Sessions | NIFTY right | BANKNIFTY right |
+|---|---|---|---|
+| The recorder's tape | 17 | 52% | 56% |
+| FYERS history, Aug-Dec 2026 (`RESULTS_LIVE_FYERS.md`) | 78 | 49% | 52% |
+| Its futures half alone, FYERS, a year | 228 | 48% | 49% |
+
+None of it beats chance: **it does not pass**. Selling the option it points to for the 30 minutes
+loses after costs (NIFTY -62,360, BANKNIFTY -16,153 a lot over Aug-Dec), so it is no trade. The tab
+shows it with the longer test's numbers and keeps a live record of every call
 (`data/research/oi/live/forecasts.csv`, pushed to altair-data).
+
+## Trade ideas: what to sell today (2026-12-22, RESULTS_TRADES.md)
+
+Smit: "can you suggest trade too, only option trading, do backtest also", and "use this ema only
+if its profitable". Sell only. 64 rules (straddle, 1-sd strangle, OI walls, EMA side, put, call,
+IV >= RV; with and without a stop; same day or to expiry), pre-registered, picked on 2019-22 and
+judged on 2023-26, then checked at FYERS one-minute prices on 35 sessions:
+
+| Index | One lot, sold at the open, out the same day, each leg bought back at 2x its price | 2023-26 net at the measured fills | Days won | Worst day |
+|---|---|---|---|---|
+| NIFTY weekly | ATM straddle | +5.5 lakh | 61 % | -26,109 |
+| BANKNIFTY monthly | 1-sd strangle (**thin**: -0.2 lakh if fills are twice as bad) | +1.1 lakh | 61 % | -10,708 |
+
+- NIFTY's first pick, the 1-sd strangle, loses its profit at twice its measured slips, so NIFTY
+  was picked again with every rule charged its own slips (addendum 2).
+- The EMA side beat plain selling in 0 of 8 comparisons: no EMA in any idea or on the screen.
+- OI walls and IV >= RV add nothing that holds either.
+
+Live, `trade_idea.py` picks the strikes from the index's official open (the tape's last pre-open
+price, equal to it on 28 of 28 recorded index-days), so they show from 09:14, prices the sale at
+09:16, watches the stops every minute and closes at 15:25. Strikes outside the recorder's 100
+symbols are priced from FYERS minute history, once a pass. On the 35 FYERS sessions it picks the
+same strikes as the backtest every day and gives the same net on every finished trade. Each
+finished day goes to `data/research/oi/live/trade_ideas.csv` (pushed to altair-data): from
+2026-12-23 that log is the only evidence the years above have not already seen. Paper only:
+nothing is ordered.
+
+    python3 research/oi/study_trades.py        # needs the NSE cache; -> RESULTS_TRADES.md and results/
 
 ## Any call right 80% of the time? (2026-12-21, RESULTS_HIT80.md)
 

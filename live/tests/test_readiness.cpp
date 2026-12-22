@@ -1,14 +1,17 @@
-// The readiness gates on records whose verdicts are known: SIM sessions do
-// not count; a clean record passes; a lost frame, a slow session, a recent
-// halt, a replay that differed each shut their gate; no evidence is "no
-// evidence", never a pass; a model needs days, priced fills, an edge that
-// survives the adjustment and the stress, and a bounded drawdown.
+// The readiness gates on records whose verdicts are known: SIM sessions, and
+// sessions that saw no frame, do not count; a clean record passes; a lost
+// frame, a slow session, a recent halt, a replay that differed each shut their
+// gate; no evidence is "no evidence", never a pass; a model needs days, priced
+// fills, an edge that survives the adjustment and the stress, and a bounded
+// drawdown.
 //
 // No check description here may contain the substring "F" "AIL" joined.
 
 #include <live/readiness.hpp>
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -67,6 +70,23 @@ int main() {
         auto replayed = s;
         for (auto& x : replayed) x.replay = true;
         check(find(operational(replayed, replays, bundles, bars), "sessions") == GateStatus::Fail, "nor do replays");
+    }
+    {
+        // A SIM morning and its restart after the feed had ended: the restart
+        // saw no frame, so it could not know the feed was SIM and wrote LIVE.
+        const auto path = std::filesystem::temp_directory_path() / "altair_readiness_sessions_test.csv";
+        std::ofstream(path) << "date,started_unix,ended_unix,source,replay,frames,trade_frames_missed,trade_gaps,late_prints,halts,kill_seen,"
+                               "frame_p50_us,frame_p99_us,frame_p999_us,decision_p99_us,fill_p99_ms,round_trips,open_positions,working_orders,"
+                               "tape,tape_complete,bundle,exit_code\n"
+                               "2026-09-24,1,2,SIM,0,120000,0,0,0,0,0,10.0,50.0,90.0,100.0,5.0,0,2,0,a.tape,1,b0,0\n"
+                               "2026-09-24,3,4,LIVE,0,0,0,0,0,0,0,,,,,,0,2,0,b.tape,1,b0,0\n"
+                               "2026-09-25,5,6,LIVE,0,90000,0,0,0,0,0,10.0,50.0,90.0,100.0,5.0,0,2,0,c.tape,1,b0,0\n";
+        const auto read = read_sessions(path.string());
+        std::filesystem::remove(path);
+        check(read.size() == 3 && read[0].source == "SIM" && read[1].source == "NONE" && read[2].source == "LIVE",
+              "a session that saw no frame is not LIVE, whatever its row says");
+        const auto g = operational(read, {}, bundles, bars);
+        check(!g.empty() && g.front().evidence.rfind("1 LIVE session(s)", 0) == 0, "and is not counted");
     }
     {
         auto lossy = s;

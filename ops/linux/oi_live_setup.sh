@@ -4,8 +4,10 @@
 #
 #   bash ops/linux/oi_live_setup.sh     # install, enable the timer, start now if the market is open
 #
-# The service only reads the recorder's tape (altair_store decode into /dev/shm, nice 19) and writes
-# data/live/oi_monitor/live.json for the desktop's OI live tab. It never touches the feed.
+# The service reads the recorder's tape (altair_store decode into /dev/shm, nice 19) and writes
+# data/live/oi_monitor/live.json for the desktop's OI live tab: today's trade ideas already at 09:14, the
+# rest from 09:15. A trade idea's strike outside the recorder's symbols is priced from FYERS minute history
+# (altair_fyers_history, one request a minute per strike). It never touches the feed and orders nothing.
 # Undo:  systemctl --user disable --now altair-oi-live.timer altair-oi-live.service
 #        rm ~/.config/systemd/user/altair-oi-live.{service,timer}
 set -euo pipefail

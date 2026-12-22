@@ -1393,7 +1393,7 @@ int main(int argc, char** argv) {
                                 "open_positions,working_orders,tape,tape_complete,bundle,exit_code");
         const auto us = [](std::uint64_t ns) { return lv::live_fmt::num(static_cast<double>(ns) / 1e3, 1); };
         sessions.add(date + "," + std::to_string(started_unix) + "," + std::to_string(unix_now()) + ","
-                     + (engine.simulated() || engine.replayed() ? "SIM" : "LIVE") + "," + (replaying ? "1" : "0") + "," + std::to_string(frames) + ","
+                     + (frames == 0 ? "NONE" : engine.simulated() || engine.replayed() ? "SIM" : "LIVE") + "," + (replaying ? "1" : "0") + "," + std::to_string(frames) + ","
                      + std::to_string(consumer.missed(altair::kTopicTrades)) + "," + std::to_string(engine.trade_gaps()) + ","
                      + std::to_string(engine.late_prints()) + "," + std::to_string(halts) + "," + (kill_seen ? "1" : "0") + ","
                      + us(lat_frame.quantile(0.5)) + "," + us(lat_frame.quantile(0.99)) + "," + us(lat_frame.quantile(0.999)) + ","
