@@ -61,11 +61,11 @@ struct StartVerdict {
 
 [[nodiscard]] inline QString start_verdicts_html(const std::vector<StartVerdict>& v) {
     QString h = QStringLiteral("<table cellspacing='0' cellpadding='5' style='border-collapse:collapse'>"
-                               "<tr style='color:#8FA3AE'><td><b>What</b></td><td><b>What it made, after costs</b></td>"
+                               "<tr style='color:#9198A6'><td><b>What</b></td><td><b>What it made, after costs</b></td>"
                                "<td><b>So</b></td></tr>");
     for (const auto& x : v) {
-        const char* c = x.tone > 0 ? "#7FD17F" : x.tone < 0 ? "#F07A6A" : "#F4C95D";
-        h += QStringLiteral("<tr><td style='border-top:1px solid #222A33'>%1<br><span style='color:#8FA3AE;font-size:11px'>%4</span></td>"
+        const char* c = x.tone > 0 ? "#5FD4A0" : x.tone < 0 ? "#FF7A85" : "#F5C451";
+        h += QStringLiteral("<tr><td style='border-top:1px solid #222A33'>%1<br><span style='color:#9198A6;font-size:11px'>%4</span></td>"
                             "<td style='border-top:1px solid #222A33'>%2</td>"
                             "<td style='border-top:1px solid #222A33;color:%5'><b>%3</b></td></tr>")
                  .arg(x.what.toHtmlEscaped(), x.found.toHtmlEscaped(), x.verdict.toHtmlEscaped(), x.source.toHtmlEscaped(),

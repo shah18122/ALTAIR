@@ -64,7 +64,7 @@ public:
             kind == LoginOutcomeKind::Done
                 ? "color:#D2F4DA;background:#12301C;border:1px solid #2EA043;"
             : kind == LoginOutcomeKind::Problem
-                ? "color:#FFD8D3;background:#3A1714;border:1px solid #DA3633;"
+                ? "color:#FFD8D3;background:#3A1714;border:1px solid #E5384F;"
                 : "color:#F3E3C0;background:#2E2410;border:1px solid #B9770B;";
         text_->setStyleSheet(QString::fromLatin1(css)
                              + QStringLiteral("border-radius:5px;padding:7px 9px;"));
@@ -77,7 +77,7 @@ public:
     void show_url(const QString& url) {
         link_ = url;
         const QString shown = url.size() > 90 ? url.left(87) + QStringLiteral("…") : url;
-        url_->setText(QStringLiteral("<a href=\"%1\" style=\"color:#79C0FF\">%2</a>")
+        url_->setText(QStringLiteral("<a href=\"%1\" style=\"color:#8CC4FF\">%2</a>")
                           .arg(url.toHtmlEscaped(), shown.toHtmlEscaped()));
         url_->setToolTip(QStringLiteral("Click to open, or copy it into any browser."));
         copy_->setText(QStringLiteral("Copy login URL"));

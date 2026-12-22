@@ -128,7 +128,7 @@ namespace strategy_record_detail {
 }
 
 [[nodiscard]] inline QString strategy_totals_html(const StrategyTotals& t, const QString& label) {
-    const auto colour = [](double v) { return v > 0 ? QStringLiteral("#7EE787") : v < 0 ? QStringLiteral("#F85149") : QStringLiteral("#C5D0E6"); };
+    const auto colour = [](double v) { return v > 0 ? QStringLiteral("#5FD4A0") : v < 0 ? QStringLiteral("#F6465D") : QStringLiteral("#C9CDD6"); };
     return QStringLiteral("<b>%1</b> · %2 round trip(s), %3 won · <b>without expenses</b> "
                           "<span style='color:%4'>%5</span> · expenses %6 · <b>with expenses</b> "
                           "<span style='color:%7'><b>%8</b></span>%9")
@@ -238,11 +238,11 @@ public:
             }
         }
         if (lines.isEmpty())
-            state_->setText(QStringLiteral("<span style='color:#E3B341'>%1 has not reported yet: it starts by itself with the "
+            state_->setText(QStringLiteral("<span style='color:#F0B429'>%1 has not reported yet: it starts by itself with the "
                                            "models engine once the feed streams (09:15–15:30).</span>").arg(strategy_.toHtmlEscaped()));
         else
             state_->setText(QStringLiteral("<span style='color:%1'><b>%2</b></span> · %3<br>%4")
-                                .arg(fresh ? QStringLiteral("#7EE787") : QStringLiteral("#E3B341"),
+                                .arg(fresh ? QStringLiteral("#5FD4A0") : QStringLiteral("#F0B429"),
                                      fresh ? QStringLiteral("RUNNING") : QStringLiteral("ENGINE NOT UPDATING"),
                                      st.value(QStringLiteral("source")).toString() == QLatin1String("SIM")
                                          ? QStringLiteral("SIM prices") : QStringLiteral("live prices"),

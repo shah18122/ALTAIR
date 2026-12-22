@@ -79,8 +79,8 @@ public:
             this);
         head->setWordWrap(true);
         head->setStyleSheet(QStringLiteral(
-            "background:#121C30;color:#8C9AB8;padding:8px;"
-            "border:1px solid #24324F;"));
+            "background:#15171C;color:#9198A6;padding:8px;"
+            "border:1px solid #282C35;"));
         v->addWidget(head);
 
         auto* row = new QHBoxLayout;
@@ -107,7 +107,7 @@ public:
 
         note_ = new QLabel(this);
         note_->setWordWrap(true);
-        note_->setStyleSheet(QStringLiteral("color:#8C9AB8;font-size:11px;"));
+        note_->setStyleSheet(QStringLiteral("color:#9198A6;font-size:11px;"));
         v->addWidget(note_);
 
         connect(listen_, &QPushButton::clicked, this, &LiveFeedPanel::listen);

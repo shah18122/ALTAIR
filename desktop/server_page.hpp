@@ -168,7 +168,7 @@ public:
         QString h = QStringLiteral("<h3>Latency tuning in effect</h3><table cellspacing='4'>");
         for (const auto& it : altair::host::read_host_tuning().items()) {
             h += QStringLiteral("<tr><td style='color:%1'>%2</td><td>%3</td><td>%4</td><td style='color:%5'>%6</td></tr>")
-                     .arg(it.good ? QStringLiteral("#3FB950") : QStringLiteral("#D29922"),
+                     .arg(it.good ? QStringLiteral("#2EBD85") : QStringLiteral("#F0B429"),
                           it.good ? QStringLiteral("ok") : QStringLiteral("todo"),
                           QString::fromStdString(it.name).toHtmlEscaped(), QString::fromStdString(it.value).toHtmlEscaped(),
                           QString::fromLatin1(theme_token::kTextMuted),

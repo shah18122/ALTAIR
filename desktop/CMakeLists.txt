@@ -62,6 +62,7 @@ qt_add_executable(altair_desktop
     navigation_state.hpp
     navigation_search.hpp
     workspace_navigation.hpp
+    icons.hpp
     news_ticker.hpp
     news/rss.hpp
     backtests_page.hpp
@@ -468,7 +469,7 @@ if(ALTAIR_BUILD_TESTS)
     # CX06: presentation-only registry, menus, persistence and keyboard tests.
     qt_add_executable(altair_navigation_test tests/test_navigation.cpp)
     target_link_libraries(altair_navigation_test PRIVATE
-        altair_flags Qt6::Core Qt6::Gui Qt6::Widgets)
+        altair_flags Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg)
     add_test(NAME desktop_navigation COMMAND altair_navigation_test)
     set_tests_properties(desktop_navigation PROPERTIES TIMEOUT 60 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${Qt6_DIR}/../../../plugins/platforms")
@@ -724,7 +725,7 @@ if(ALTAIR_BUILD_TESTS)
         # Start here: ALTAIR in plain words -- the state from its files, the verdicts.
         qt_add_executable(altair_start_page_test tests/test_start_page.cpp)
         target_link_libraries(altair_start_page_test PRIVATE
-            altair_types altair_time altair_server altair_flags Boost::headers Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+            altair_types altair_time altair_server altair_flags Boost::headers Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)
         target_compile_definitions(altair_start_page_test PRIVATE ALTAIR_KILL_REQUEST_FILE="data/kill_request.json")
         target_include_directories(altair_start_page_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
         add_test(NAME desktop_start_page COMMAND altair_start_page_test)

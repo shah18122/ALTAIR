@@ -494,7 +494,7 @@ private:
         });
         if (hit != nullptr) {
             token_ = hit->token;
-            resolved_->setText(QStringLiteral("<b>%1</b> <span style='color:#8C9AB8'>%2 · lot %3 · tick %4</span>")
+            resolved_->setText(QStringLiteral("<b>%1</b> <span style='color:#9198A6'>%2 · lot %3 · tick %4</span>")
                                    .arg(hit->symbol.toHtmlEscaped(), hit->exchange)
                                    .arg(hit->lot)
                                    .arg(QString::number(hit->tick, 'f', 2)));
@@ -502,8 +502,8 @@ private:
             return;
         }
         resolved_->setText(master_ == nullptr || master_->empty()
-                               ? QStringLiteral("<span style='color:#E3B341'>No instrument master (data/instruments.csv).</span>")
-                               : QStringLiteral("<span style='color:#E3B341'>No such contract.</span>"));
+                               ? QStringLiteral("<span style='color:#F0B429'>No instrument master (data/instruments.csv).</span>")
+                               : QStringLiteral("<span style='color:#F0B429'>No such contract.</span>"));
         add_->setEnabled(false);
     }
 

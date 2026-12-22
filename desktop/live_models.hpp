@@ -404,7 +404,7 @@ private:
         b->setText(m == 1 ? QStringLiteral("\u25CF LIVE") : m == 2 ? QStringLiteral("LIVE (off)")
                  : m == 3 ? QStringLiteral("PAPER only") : QStringLiteral("PAPER"));
         b->setStyleSheet(m == 1 ? QStringLiteral("color:#FFFFFF;background:#B3261E;font-weight:700")
-                       : m == 2 ? QStringLiteral("color:#F4C95D;font-weight:700") : QString());
+                       : m == 2 ? QStringLiteral("color:#F5C451;font-weight:700") : QString());
         b->setToolTip(m == 1 ? QStringLiteral("LIVE: sends real orders to FYERS. Click to switch to PAPER.")
                     : m == 2 ? QStringLiteral("Set to LIVE, but the Terminal's LIVE is off (or halted): nothing real is sent. Click for PAPER.")
                     : m == 3 ? QStringLiteral("Paper only: it opens with option BUYS, and ALTAIR never buys options.")
@@ -552,14 +552,14 @@ private:
         const bool sim = o.value(QStringLiteral("source")).toString() == QLatin1String("SIM");
         const bool stale = o.value(QStringLiteral("stale")).toBool();
         const qint64 eng = static_cast<qint64>(o.value(QStringLiteral("engine_ns")).toDouble());
-        const QString tag = sim ? QStringLiteral("<span style='color:#F4C95D'>● SIM</span>")
-                                : QStringLiteral("<span style='color:#7FD17F'>● LIVE data · paper</span>");
+        const QString tag = sim ? QStringLiteral("<span style='color:#F5C451'>● SIM</span>")
+                                : QStringLiteral("<span style='color:#5FD4A0'>● LIVE data · paper</span>");
         // Why entries are refused right now, from the engine's one risk check.
         const QString halt = o.value(QStringLiteral("halt")).toString();
         const QString paused = o.value(QStringLiteral("paused")).toString();
         QString gate;
-        if (!halt.isEmpty()) gate += QStringLiteral(" · <b style='color:#F07A6A'>HALTED: %1</b>").arg(halt.toHtmlEscaped());
-        if (!paused.isEmpty()) gate += QStringLiteral(" · <b style='color:#F4C95D'>%1</b>").arg(paused.toHtmlEscaped());
+        if (!halt.isEmpty()) gate += QStringLiteral(" · <b style='color:#FF7A85'>HALTED: %1</b>").arg(halt.toHtmlEscaped());
+        if (!paused.isEmpty()) gate += QStringLiteral(" · <b style='color:#F5C451'>%1</b>").arg(paused.toHtmlEscaped());
         const int working = o.value(QStringLiteral("working_orders")).toInt();
         if (working > 0) gate += QStringLiteral(" · %1 order(s) working").arg(working);
         QStringList tip;
@@ -585,7 +585,7 @@ private:
         status_->setToolTip(tip.join(QLatin1Char('\n')));
         status_->setText(QStringLiteral("%1 &nbsp;<span style='color:%2'>engine %3 IST%4%5</span>")
                              .arg(tag, muted, live_detail::ist(eng, false))
-                             .arg((stale ? QStringLiteral(" · <b style='color:#F07A6A'>FEED STALE: no new entries</b>") : QString()) + gate)
+                             .arg((stale ? QStringLiteral(" · <b style='color:#FF7A85'>FEED STALE: no new entries</b>") : QString()) + gate)
                              .arg(age > 5 ? QStringLiteral(" · state %1 s old (engine stopped?)").arg(age) : QString()));
         QJsonArray ms;
         for (const auto& x : o.value(QStringLiteral("models")).toArray())
@@ -628,13 +628,13 @@ private:
                                         .arg(vd.color.name(), vd.status == QLatin1String("LIVE")
                                                                   ? QStringLiteral("background:#B3261E") : QStringLiteral("border:1px solid #3A424E")));
             const QString state = m.value(QStringLiteral("state")).toString();
-            const QString sc = state == QLatin1String("in position") ? QStringLiteral("#F4C95D")
-                             : state == QLatin1String("abstaining") ? QStringLiteral("#F07A6A") : QStringLiteral("#D0D6DE");
+            const QString sc = state == QLatin1String("in position") ? QStringLiteral("#F5C451")
+                             : state == QLatin1String("abstaining") ? QStringLiteral("#FF7A85") : QStringLiteral("#D0D6DE");
             const QString sig = m.value(QStringLiteral("signal")).toString();
             c.state->setText(QStringLiteral("<b style='color:%1'>%2</b>%3")
                                  .arg(sc, state.toHtmlEscaped(),
                                       sig.isEmpty() ? QString()
-                                                    : QStringLiteral(" <span style='color:#8A93A2'>· %1</span>").arg(sig.toHtmlEscaped())));
+                                                    : QStringLiteral(" <span style='color:#9198A6'>· %1</span>").arg(sig.toHtmlEscaped())));
             c.why->setText(m.value(QStringLiteral("reason")).toString());
         }
         for (auto it = cards_.begin(); it != cards_.end();) {
@@ -825,7 +825,7 @@ private:
                                  .arg(p.qty).arg(p.symbol.toHtmlEscaped());
         for (auto& [name, c] : cards_) {
             const auto l = legs.find(name);
-            c.pos->setText(l == legs.end() ? QStringLiteral("<span style='color:#8A93A2'>flat</span>")
+            c.pos->setText(l == legs.end() ? QStringLiteral("<span style='color:#9198A6'>flat</span>")
                                            : l->second.join(QStringLiteral(" · ")));
             const auto o = open_pnl.find(name);
             const double op = unmarked.count(name) != 0 ? std::numeric_limits<double>::quiet_NaN()
@@ -834,9 +834,9 @@ private:
             const bool priced = s == by.end() || !s->second.unpriced;
             const double td = s == by.end() ? 0.0 : s->second.today, all = s == by.end() ? 0.0 : s->second.net;
             const int n = s == by.end() ? 0 : s->second.trades;
-            c.pnl->setText(QStringLiteral("<span style='color:#8A93A2'>open</span> <b style='color:%1'>%2</b> "
-                                          "<span style='color:#8A93A2'>· today</span> <b style='color:%3'>%4</b> "
-                                          "<span style='color:#8A93A2'>· all %5 trips</span> <b style='color:%6'>%7</b>")
+            c.pnl->setText(QStringLiteral("<span style='color:#9198A6'>open</span> <b style='color:%1'>%2</b> "
+                                          "<span style='color:#9198A6'>· today</span> <b style='color:%3'>%4</b> "
+                                          "<span style='color:#9198A6'>· all %5 trips</span> <b style='color:%6'>%7</b>")
                                .arg(live_models_detail::pnl_color(op).name(), live_models_detail::rupees(op),
                                     live_models_detail::pnl_color(td).name(),
                                     priced ? live_models_detail::rupees(td) : QStringLiteral("—"))
@@ -864,7 +864,7 @@ private:
         if (engine_ != nullptr) return;
         const QString exe = live_detail::find_helper(QStringLiteral("altair_live_engine"));
         if (exe.isEmpty()) {
-            status_->setText(QStringLiteral("<span style='color:#F07A6A'>altair_live_engine is not built (it needs Boost and "
+            status_->setText(QStringLiteral("<span style='color:#FF7A85'>altair_live_engine is not built (it needs Boost and "
                                             "tomlplusplus; build the net preset).</span>"));
             return;
         }
@@ -879,7 +879,7 @@ private:
             else restart_after_ms_ = 1;   // a deliberate restart: at once
             show_running();
             status_->setText(status_->text() + QStringLiteral("<br><span style='color:%1'>engine exited %2: %3</span>")
-                                                   .arg(code == 0 ? QStringLiteral("#8A93A2") : QStringLiteral("#F07A6A"))
+                                                   .arg(code == 0 ? QStringLiteral("#9198A6") : QStringLiteral("#FF7A85"))
                                                    .arg(code).arg(tail.toHtmlEscaped()));
         });
         QStringList args;
@@ -896,12 +896,12 @@ private:
     void show_running() {
         if (running_ == nullptr) return;
         if (engine_ == nullptr && server_engine()) {
-            running_->setText(QStringLiteral("<span style='color:#7EE787'>\u25CF Models: server service (altair-engine)</span>"));
+            running_->setText(QStringLiteral("<span style='color:#5FD4A0'>\u25CF Models: server service (altair-engine)</span>"));
             return;
         }
         running_->setText(engine_ != nullptr
-                              ? QStringLiteral("<span style='color:#7EE787'>\u25CF Models running</span>")
-                          : !auto_ ? QStringLiteral("<span style='color:#8A93A2'>\u25CB Models off</span>")
+                              ? QStringLiteral("<span style='color:#5FD4A0'>\u25CF Models running</span>")
+                          : !auto_ ? QStringLiteral("<span style='color:#9198A6'>\u25CB Models off</span>")
                                    : QStringLiteral("<span style='color:#F0B429'>\u25CB Waiting for the feed</span>"));
     }
 
