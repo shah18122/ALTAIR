@@ -173,6 +173,13 @@ void test_decode(const fs::path& root) {
     check(dec.stats().depth_minutes == 1 && dec.stats().depth_out_of_order == 0, "one depth minute, none refused");
     check(slurp(root / "ticks" / "trades.csv").find("2026-10-26T09:15:01.000+05:30,NSE:NIFTY26OCTFUT,25110,75,1075") != std::string::npos,
           "trades.csv stamps exchange time in IST");
+    const std::string flow = dec.flow_csv();
+    check(flow.rfind("time,fyers,buy_vol,sell_vol,unclassified_vol\n", 0) == 0
+              && flow.find("2026-10-26T09:15:00+05:30,NSE:NIFTY26OCTFUT,150,150,0\n") != std::string::npos
+              && flow.find("2026-10-26T09:16:00+05:30,NSE:NIFTY26OCTFUT,200,0,0\n") != std::string::npos,
+          "flow_1m.csv: with no book the tick test sides each print; buys + sells = the minute's volume");
+    check(flow.find("NSE:NIFTY2610625000CE,0,0,75\n") != std::string::npos && flow.find("NIFTY50-INDEX") == std::string::npos,
+          "a first print with no book and no earlier price is unclassified; an index adds no flow");
 }
 
 void test_snapshot(const fs::path& root) {
@@ -377,11 +384,57 @@ void test_vol(const fs::path& root) {
     check(v.chain_rows > 300 && v.vol_rows == 5, "every priced option a minute; one vol row per expiry a minute");
 }
 
+void test_flow(const fs::path& root) {
+    std::printf("aggressor flow\n");
+    std::vector<lv::LiveInstrument> u(1);
+    u[0].token = 11; u[0].fyers = "NSE:NIFTY26OCTFUT"; u[0].symbol = "NIFTY26OCTFUT"; u[0].underlying = "NIFTY";
+    u[0].kind = lv::LiveKind::Future; u[0].expiry_day = kDay + 1;
+    const fs::path ufile = root / "uni_flow.csv";
+    (void)lv::write_universe(ufile.string(), u);
+    const fs::path tape = root / "tapes_flow" / "2026-10-26-091400.tape";
+    fs::create_directories(tape.parent_path());
+    {
+        lv::TapeWriter w(tape.string());
+        w.write(lv::TapeKind::Start, 1, lv::tape_pack({{"args", "date=2026-10-26\n"}, {"universe.csv", slurp(ufile)}}));
+        w.write(lv::TapeKind::Connected, 2);
+        std::vector<std::uint8_t> all;
+        const auto add = [&all](const std::vector<std::uint8_t>& f) { all.insert(all.end(), f.begin(), f.end()); };
+        using K = altair::FrameKind;
+        const std::int64_t s1 = 1'000'000'000LL;
+        add(frame(K::Snapshot, 1, altair::kTopicTrades, trade(11, 101, 0, 1'000, k0915 - 60 * s1)));
+        add(quote_frame(1, top(11, 10'000, 10'100), k0915 + 1 * s1));            // the book: 100.00 / 101.00
+        // A buy that took the whole ask: its update's quote already shows 100 / 102 (mid 101).
+        add(quote_frame(2, top(11, 10'000, 10'200), k0915 + 2 * s1));
+        add(frame(K::Delta, 2, altair::kTopicTrades, trade(11, 101, 75, 1'075, k0915 + 2 * s1)));
+        // A sell at the bid: its update shows 99 / 102.
+        add(quote_frame(3, top(11, 9'900, 10'200), k0915 + 3 * s1));
+        add(frame(K::Delta, 3, altair::kTopicTrades, trade(11, 100, 75, 1'150, k0915 + 3 * s1)));
+        // A print with no new quote: against the book now (99 / 102): a sell.
+        add(frame(K::Delta, 4, altair::kTopicTrades, trade(11, 100, 50, 1'200, k0915 + 4 * s1)));
+        // A quote-only update (100 / 102), then a print at its mid: the tick test, up from 100: a buy.
+        add(quote_frame(4, top(11, 10'000, 10'200), k0915 + 5 * s1));
+        add(frame(K::Delta, 5, altair::kTopicTrades, trade(11, 100, 0, 1'200, k0915 + 6 * s1)));   // no volume: nothing
+        add(quote_frame(5, top(11, 10'000, 10'200), k0915 + 7 * s1));
+        add(frame(K::Delta, 6, altair::kTopicTrades, trade(11, 101, 100, 1'300, k0915 + 7 * s1)));
+        w.write(lv::TapeKind::Data, 3, all.data(), all.size());
+        (void)w.flush();
+    }
+    st::TapeDecoder dec;
+    check(dec.read(tape), "the flow tape reads");
+    const std::string flow = dec.flow_csv();
+    check(flow.find("2026-10-26T09:15:00+05:30,NSE:NIFTY26OCTFUT,175,125,0\n") != std::string::npos,
+          "Lee-Ready against the book BEFORE each update: 75 bought at the old ask (the post-trade quote "
+          "would put it at the mid), 75 + 50 sold, 100 bought at the mid on an up-tick");
+    check(dec.bars_csv().find("2026-10-26T09:15:00+05:30,NSE:NIFTY26OCTFUT,future,NIFTY,2026-10-27,,101,101,100,101,300,") != std::string::npos,
+          "and the minute's volume is the same 300");
+}
+
 int main() {
     const fs::path root = fs::temp_directory_path() / ("altair_store_test_" + std::to_string(act::now_ms()));
     fs::create_directories(root);
     test_activity_log(root);
     test_decode(root);
+    test_flow(root);
     test_vol(root);
     test_snapshot(root);
     std::error_code ec;

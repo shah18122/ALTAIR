@@ -16,6 +16,9 @@
 //                                           IV, delta, vega, OI
 //      data/store/ticks/<day>/depth_1m.csv  each minute, every instrument with a book: the
 //                                           five-level depth sums (models/depth_features.hpp)
+//      data/store/ticks/<day>/flow_1m.csv   each minute, every instrument that traded: volume
+//                                           bought and sold by the aggressor (Lee-Ready against
+//                                           the book before the update; executed, not resting)
 //      data/store/ticks/<day>/_decode.json  what was read, dropped and missed
 //      data/store/depth_bars/fut/<inst>/1m/<day>.csv  the near future's depth_1m rows: the
 //                                           Forecast page's five-level depth input
@@ -249,14 +252,16 @@ public:
                 if (lv::tape_unpack(rec.text(), start)) set_universe(start, tape);
                 buf.clear();
                 break_depth();
+                book_top_.clear();
                 break;
             case lv::TapeKind::Connected:
                 ++st_.connects;
                 buf.clear();
                 for (auto& s : seq_) s = {};
                 break_depth();
+                book_top_.clear();   // a book from before the gap is not the book a print meets
                 break;
-            case lv::TapeKind::Disconnected: ++st_.disconnects; buf.clear(); break_depth(); break;
+            case lv::TapeKind::Disconnected: ++st_.disconnects; buf.clear(); break_depth(); book_top_.clear(); break;
             case lv::TapeKind::Data: {
                 buf.insert(buf.end(), rec.bytes.begin(), rec.bytes.end());
                 std::size_t at = 0;
@@ -317,6 +322,17 @@ public:
                      + (b.oi >= 0 ? std::to_string(b.oi) : std::string{}) + "," + std::to_string(b.trades) + ",fyers_tape\n";
             }
         }
+        return o;
+    }
+
+    /// flow_1m.csv: each minute (IST start), every instrument that traded, the volume the aggressor
+    /// bought and sold. Sums to the minute's volume in bars_1m.csv.
+    [[nodiscard]] std::string flow_csv() const {
+        std::string o = "time,fyers,buy_vol,sell_vol,unclassified_vol\n";
+        for (const auto& [sym, mins] : flow_)
+            for (const auto& [t, f] : mins)
+                o += da::format_audit_time(t, false) + "," + sym + "," + std::to_string(f.buy) + "," + std::to_string(f.sell)
+                     + "," + std::to_string(f.unknown) + "\n";
         return o;
     }
 
@@ -670,7 +686,7 @@ private:
             const std::string* sym = name(q->token);
             if (sym == nullptr) return;
             ++st_.quotes;
-            if (q->has(kQuoteHasTop)) note_top(*sym, q->bid, q->ask, h.engine_time_ns > 0 ? h.engine_time_ns : wall_ns);
+            if (q->has(kQuoteHasTop)) note_top(*sym, q->bid, q->ask, h.engine_time_ns > 0 ? h.engine_time_ns : wall_ns, true);
             if (quotes_) {
                 const auto p = [](bool on, std::int64_t v) { return on ? rupees(v) : std::string{}; };
                 const auto n = [](bool on, std::int64_t v) { return on ? std::to_string(v) : std::string{}; };
@@ -695,7 +711,8 @@ private:
             ++st_.books;
             if (p.depth_levels > 5) ++st_.deep_books;
             if (p.depth_levels > 0)
-                note_top(*sym, d->bids[0].price_paise, d->asks[0].price_paise, h.engine_time_ns > 0 ? h.engine_time_ns : wall_ns);
+                note_top(*sym, d->bids[0].price_paise, d->asks[0].price_paise, h.engine_time_ns > 0 ? h.engine_time_ns : wall_ns,
+                         false);
             if (p.depth_levels > 0) {
                 // RULE 11: deliberate truncation -- depth features are defined on
                 // the top five levels; a 50-level TBT book is read as its top five.
@@ -725,6 +742,9 @@ private:
         if (h.kind == FrameKind::Snapshot) {
             ++st_.snapshots;
             if (p.has(kPriceHasVolume) && !vol_base_.contains(*sym)) vol_base_[*sym] = p.volume;
+            TradeTick& tk = tick_[*sym];
+            if (p.has(kPriceHasVolume)) tk.vol = std::max(tk.vol, p.volume);
+            if (p.last_paise > 0) tk.px = p.last_paise;
             return;
         }
         ++st_.trades;
@@ -755,11 +775,48 @@ private:
         if (p.has(kPriceHasVolume)) b.vol_end = std::max(b.vol_end, p.volume);
         if (p.has(kPriceHasOi)) b.oi = p.oi;
         ++b.trades;
+        note_aggressor(*sym, p, minute);
     }
 
-    /// The best bid and ask an option last showed in each minute (book or quote).
-    void note_top(const std::string& sym, std::int64_t bid, std::int64_t ask, std::int64_t ns) {
+    /// The aggressor of a print, Lee-Ready: against the book BEFORE its update (app/fyers_price_frames.hpp
+    /// publishes an update's quote, then its trade, so the quote just before a print already shows
+    /// the book after it), above the mid a buy, below it a sell; at the mid, or with no book, the
+    /// tick test (up from the last different price: a buy). Size: the change in the day's volume
+    /// since the last print (the print's own quantity when the volume is unknown). An index has no
+    /// volume and adds nothing.
+    void note_aggressor(const std::string& sym, const PricePayload& p, std::int64_t minute) {
+        TradeTick& tk = tick_[sym];
+        std::int64_t qty = p.last_qty;
+        if (p.has(kPriceHasVolume)) {
+            if (tk.vol >= 0) qty = std::max<std::int64_t>(0, p.volume - tk.vol);
+            tk.vol = std::max(tk.vol, p.volume);
+        }
+        const int dir = tk.px > 0 ? (p.last_paise > tk.px ? 1 : p.last_paise < tk.px ? -1 : tk.dir) : 0;
+        int side = 0;
+        if (const auto bt = book_top_.find(sym); bt != book_top_.end()) {
+            const Top& pre = bt->second.quote_last ? bt->second.before : bt->second.now;
+            bt->second.quote_last = false;
+            if (pre.bid > 0 && pre.ask > pre.bid) {
+                const std::int64_t twice = 2 * p.last_paise, mid2 = pre.bid + pre.ask;
+                side = twice > mid2 ? 1 : twice < mid2 ? -1 : 0;
+            }
+        }
+        if (side == 0) side = dir;
+        tk.px = p.last_paise;
+        tk.dir = dir;
+        if (qty <= 0) return;
+        Flow& f = flow_[sym][minute];
+        (side > 0 ? f.buy : side < 0 ? f.sell : f.unknown) += qty;
+    }
+
+    /// Every instrument's top of book now and the one before it (the aggressor test), and the best
+    /// bid and ask an option last showed in each minute (book or quote).
+    void note_top(const std::string& sym, std::int64_t bid, std::int64_t ask, std::int64_t ns, bool quote) {
         if (!(bid > 0) || ask < bid) return;
+        Tops& tt = book_top_[sym];
+        tt.before = tt.now;
+        tt.now = {bid, ask};
+        tt.quote_last = quote;
         const auto it = inst_.find(sym);
         if (it == inst_.end() || (it->second.kind != lv::LiveKind::Call && it->second.kind != lv::LiveKind::Put)) return;
         const std::int64_t ist_s = ns / 1'000'000'000 + kIstSec;
@@ -771,6 +828,9 @@ private:
     }
 
     struct Top { std::int64_t bid = 0, ask = 0; };
+    struct Tops { Top now{}, before{}; bool quote_last = false; };   ///< quote_last: the newest top came from a quote
+    struct TradeTick { std::int64_t px = 0; int dir = 0; std::int64_t vol = -1; };   ///< last print, its tick, the day's volume
+    struct Flow { std::int64_t buy = 0, sell = 0, unknown = 0; };
     struct Seq { std::uint64_t last = 0; bool primed = false; };
     std::map<std::string, std::map<std::int64_t, Top>> tops_;   ///< options only: fyers -> minute -> top
     fs::path dir_;
@@ -784,6 +844,9 @@ private:
     std::map<std::string, std::map<std::int64_t, MinuteBar>> bars_;
     std::map<std::string, depth::DepthMinuteBuilder> depth_build_;   ///< fyers -> five-level depth, minute by minute
     std::map<std::string, std::vector<depth::DepthMinute>> depth_;
+    std::map<std::string, Tops> book_top_;                           ///< fyers -> top now and before
+    std::map<std::string, TradeTick> tick_;                          ///< fyers -> last print
+    std::map<std::string, std::map<std::int64_t, Flow>> flow_;       ///< fyers -> minute -> aggressor volume
 };
 
 // ---- 2. the snapshot ---------------------------------------------------------------
