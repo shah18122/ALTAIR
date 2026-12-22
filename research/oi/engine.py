@@ -870,7 +870,9 @@ def status_text(t: dict | None) -> str:
         return DESCRIPTIVE
     days = f" ({t['sessions']} sessions)" if t.get("sessions") else ""
     each = ", ".join(f"{r['h']}m {100 * r['hit']:.0f}% vs {100 * r['base']:.0f}%" for r in t["tests"] if _fin(r["hit"]))
-    head = "replay" if t["passes"] else "no edge in replay"
+    # The replay had no order-flow files, so it tested the score without that part; the live score's own
+    # test waits for 40 sessions (study_engine.py --flow).
+    head = ("replay" if t["passes"] else "no edge in replay") + " without order flow"
     return f"{head}{days}: hit vs always up/down {each}; descriptive, not traded"
 
 
@@ -972,8 +974,10 @@ def reading(day: dt.date, underlying: str, m: pd.DataFrame, chain: pd.DataFrame 
     fl = snap.future.last_t(now) + MIN if snap.future is not None and snap.future.last_t(now) is not None else None
     unsync = il is not None and fl is not None and abs((il - fl) / MIN) > cfg["sync_tolerance_min"]
     # How old the newest index / future bar is at the wall clock (in market hours; after the close the
-    # feed is expected to stop).
-    feed_age = ((min(pd.Timestamp(wall), snap.end) - snap.last_start) / MIN if wall is not None else math.nan)
+    # feed is expected to stop: the age is frozen at the close, and the index's closing ticks after
+    # 15:30 count as fresh, so it is never negative).
+    feed_age = (max(0.0, (min(pd.Timestamp(wall), snap.end) - snap.last_start) / MIN)
+                if wall is not None else math.nan)
     integrity = {"as_of": as_of, "index_at": _hm(il), "future_at": _hm(fl), "unsynchronized": bool(unsync),
                  "feed_age_min": feed_age, "feed_stale": bool(_fin(feed_age) and feed_age > cfg["feed_stale_after_min"]),
                  "stale": sorted(stale, key=lambda x: -x["age_min"])[:20], "stale_n": len(stale),

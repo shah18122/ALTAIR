@@ -10,5 +10,18 @@
   "volume_premium": 0.291312612,
   "sr": null,
   "pcr": 1.0
+ },
+ "with_flow": {
+  "value": 0.467714332,
+  "label": "bullish",
+  "parts": {
+   "structure": null,
+   "oi": 0.7,
+   "flow": 0.323629525,
+   "delta": 0.6,
+   "volume_premium": 0.291312612,
+   "sr": null,
+   "pcr": 1.0
+  }
  }
 }

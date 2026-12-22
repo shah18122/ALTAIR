@@ -94,5 +94,69 @@ class Calls(unittest.TestCase):
         self.assertAlmostEqual(r["momentum"], 1 / 5)
 
 
+class FlowTest(unittest.TestCase):
+    """The order-flow test (HYPOTHESES_ENGINE.md, addendum): nothing before the 40th session, then one run."""
+
+    @staticmethod
+    def usable(n: int) -> pd.DataFrame:
+        days = pd.bdate_range("2026-12-01", periods=n).strftime("%Y-%m-%d")
+        return pd.DataFrame({"day": days, "set": ["TEST"] * (n // 2) + ["FORWARD"] * (n - n // 2), "ok": True})
+
+    @staticmethod
+    def readings(days: pd.DataFrame) -> pd.DataFrame:
+        """Moves of 60 points, up or down at random (seeded); the flow part always right, the score a coin."""
+        rng = np.random.default_rng(7)
+        rows = []
+        for d, w in zip(days.day, days.set):
+            for u in ("NIFTY", "BANKNIFTY"):
+                for i in range(23):                                      # 09:45 .. 15:15
+                    m = 585 + 15 * i
+                    up = rng.choice([-1, 1])
+                    row = {"day": d, "set": w, "index": u, "T": f"{m // 60:02d}:{m % 60:02d}", "price": 25000.0,
+                           "part_flow": 0.5 * up, "score": 0.4 * rng.choice([-1, 1])}
+                    for h in se.H:
+                        row[f"move_{h}"] = 60.0 * up if m + h <= 930 else math.nan
+                        row[f"prior_{h}"] = -60.0 * up
+                    rows.append(row)
+        return pd.DataFrame(rows)
+
+    def test_a_perfect_part_passes_and_a_coin_fails(self):
+        t = se.flow_tests(self.readings(self.usable(40)))
+        f = t[t.set == "FLOW"]
+        self.assertEqual(len(f), 12)                                     # 2 rules x 2 indices x 3 horizons
+        self.assertEqual(set(f[f.subject == "flow part"].verdict), {"PASS"})
+        self.assertNotIn("PASS", set(f[f.subject == "score with flow"].verdict))
+        self.assertEqual(set(t.set), {"FLOW", "FORWARD", "BACKFILL"})
+        self.assertFalse(t[t.set != "FLOW"].passes.any())                # the subgroups are reported, not tested
+
+    def test_no_outcome_before_the_40th_session(self):
+        import contextlib
+        import io
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(se, "usable_sessions", return_value=self.usable(39)), \
+                mock.patch.object(se, "replay", side_effect=AssertionError("looked early")), contextlib.redirect_stdout(out):
+            self.assertEqual(se.flow_main(Path("/nowhere"), 1), 0)
+        self.assertIn("39 of 40", out.getvalue())
+
+    def test_the_run_uses_the_first_40_with_order_flow(self):
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+        days = self.usable(45)
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(se, "usable_sessions", return_value=days), \
+                mock.patch.object(se, "replay", return_value=self.readings(days.head(40))) as rp, \
+                mock.patch.object(se, "RESULTS", Path(td)), mock.patch.object(se, "HERE", Path(td)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(se.flow_main(Path("/nowhere"), 1), 0)
+            self.assertEqual(list(rp.call_args.args[1]), list(days.day[:40]))
+            self.assertTrue(rp.call_args.kwargs["side"])
+            text = (Path(td) / "RESULTS_ENGINE_FLOW.md").read_text()
+        self.assertIn("6 of 12 tests pass", text)
+        self.assertIn("22 backfilled from the tapes, 18 recorded", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -106,3 +106,32 @@ rates, share of as-of points with a call, mean points per call, cost floor, hits
 `research/oi/study_engine.py` writes `RESULTS_ENGINE.md`, `results/engine_replay.csv` (every
 reading: day, T, index, score, label, each part, each timeframe's direction, outcomes) and
 `results/engine_tests.csv` (every test above).
+
+## Addendum, 2026-12-22: the order-flow test
+
+Written after the results above (RESULTS_ENGINE.md) and before any order-flow outcome was
+computed. It replaces the sentence "The order-flow part is tested alone on FORWARD days once 40
+sessions have `flow/` files".
+
+What changed: the recorder's tapes of earlier sessions were still on the server, so their depth
+and order flow were decoded and pushed the same evening (altair-data d707245). Order flow
+matches the bars' volume on every one of those days. Nobody has compared it with what prices did
+next; the study code refuses to until the 40th session.
+
+- **Rules**, both frozen as in main b473219 (config sha 1db1b2a5):
+  1. *flow part*: the score's order-flow part alone (trades' buyer/seller side, order-flow
+     imbalance and the 5-level book of the near future over 5 minutes, plus calls vs puts bought
+     at the money);
+  2. *score with flow*: the whole score as the live tab computes it. Order flow also names the
+     actor in the OI classes, so this is not the score tested above.
+  Each calls when |value| >= 0.15.
+- **Sessions**: the first 40 with at least 60 minutes of trades and of book rows for both near
+  futures, from 2026-11-04 on, without the DESIGN days. Backfilled days count: neither rule
+  changed after they were decoded. On 2026-12-22 there are 17.
+- **Readings, outcomes, baselines, PASS rule**: as above. 12 tests (2 rules x 2 indices x 15, 30,
+  60 minutes), Holm over the 12. The backfilled sessions and those from 12-22 on are also shown
+  separately, never as tests.
+- **One look**: `study_engine.py --data D --flow` prints only the session count until there are 40,
+  then runs once on those 40. More days afterwards need a new pre-registration.
+- **Change guard**: the golden test (ops/linux/tests/test_engine.py) now covers a reading with
+  order flow. Any change of either rule before the run fails CI and voids this addendum.

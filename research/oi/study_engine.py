@@ -6,11 +6,14 @@ near-month future's move 15, 30 and 60 minutes later, beside always-up/down and 
 
     python3 research/oi/study_engine.py --data /srv/altair-data          # bars/ chain_iv/ vol/ candles/
     python3 research/oi/study_engine.py --data D --report-only           # tests from engine_replay.csv
+    python3 research/oi/study_engine.py --data D --flow                  # the order-flow test: only counts its
+                                                                         # sessions until the 40th, then runs once
 
 WRITES
     research/oi/results/engine_replay.csv   every reading: day, set, index, T, score, parts, timeframes, moves
     research/oi/results/engine_tests.csv    every test of the pre-registration
     research/oi/RESULTS_ENGINE.md           the same in words
+    --flow: results/engine_flow_replay.csv, results/engine_flow_tests.csv, RESULTS_ENGINE_FLOW.md
 """
 from __future__ import annotations
 
@@ -48,6 +51,8 @@ WARM_MIN = 30                                # minutes of the session's future b
 FRESH_MIN = 5                                # a price is the last bar's close only if it started this recently
 COST_BP = 5.0                                # STT alone on a futures round trip since 2026-04-01
 SEED, BOOT = 20261222, 10_000
+FLOW_SESSIONS = 40                           # the order-flow part is tested once, on the first 40 usable sessions
+FLOW_MIN = 60                                # minutes of classified trades and of book rows each future needs
 ZIGZAG = {"NIFTY": 0.0025, "BANKNIFTY": 0.0035}
 TFS = ("1m", "3m", "5m", "15m", "30m", "60m", "1d")
 MIN = pd.Timedelta(minutes=1)
@@ -183,6 +188,33 @@ def load_day(data: Path, day: str):
     return d, m, chain, vol
 
 
+def load_side(data: Path, day: str) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+    """The day's depth_1m and flow_1m, None where the file is missing."""
+    f = [_file(data, kind, day) for kind in ("depth", "flow")]
+    return tuple(pd.read_csv(p, low_memory=False) if p.is_file() else None for p in f)
+
+
+def flow_minutes(args: tuple[str, str]) -> dict[str, tuple[int, int]]:
+    """{index: (minutes with classified trades, minutes with book rows)} of its near future in the session."""
+    data, day = Path(args[0]), args[1]
+    out = {u: (0, 0) for u in live.INDEX_OF}
+    depth, flow = load_side(data, day)
+    x = load_day(data, day) if depth is not None and flow is not None else None
+    if x is None:
+        return out
+    d, m = x[0], x[1]
+    lo, hi = pd.Timestamp.combine(d, engine.OPEN), pd.Timestamp.combine(d, engine.CLOSE)
+    traded = flow[pd.to_numeric(flow.buy_vol, errors="coerce").fillna(0) + pd.to_numeric(flow.sell_vol, errors="coerce").fillna(0) > 0]
+    for u in live.INDEX_OF:
+        fut = engine.Snap(d, m, u).future
+        if fut is None:
+            continue
+        ts = [pd.to_datetime(f.loc[f.fyers == fut.sym, col].astype(str).str.slice(0, 19), errors="coerce") - shift
+              for f, col, shift in ((traded, "time", pd.Timedelta(0)), (depth, "time_end", MIN))]
+        out[u] = tuple(int(t[(t >= lo) & (t < hi)].dt.floor("min").nunique()) for t in ts)
+    return out
+
+
 def history_rows(data: Path, days: list[str]) -> pd.DataFrame:
     rows = []
     for day in days:
@@ -212,14 +244,16 @@ def _dir(label: str | None) -> int:
     return 1 if "bull" in s else -1 if "bear" in s else 0
 
 
-def replay_day(args: tuple[str, str, str, str]) -> list[dict]:
-    """Every reading of one session, both indices (runs in a worker)."""
-    data, day, which, hist_csv = args
+def replay_day(args: tuple[str, str, str, str, bool]) -> list[dict]:
+    """Every reading of one session, both indices (runs in a worker). `side`: with depth and flow, for
+    the order-flow test; the main test was pre-registered without them, so it never loads them."""
+    data, day, which, hist_csv, side = args
     data = Path(data)
     x = load_day(data, day)
     if x is None:
         return []
     d, m, chain, vol = x
+    depth, flow = load_side(data, day) if side else (None, None)
     history = pd.read_csv(hist_csv) if hist_csv and Path(hist_csv).is_file() else None
     if history is not None and len(history):
         history = history[history.day < day]
@@ -246,7 +280,7 @@ def replay_day(args: tuple[str, str, str, str]) -> list[dict]:
             p0 = price_at(ft, fc, T)
             if T - first < pd.Timedelta(minutes=WARM_MIN) or not np.isfinite(p0):
                 continue
-            r = engine.reading(d, u, m[m.t < T], chain, vol, None, None, hist, history, None, cfg)
+            r = engine.reading(d, u, m[m.t < T], chain, vol, depth, flow, hist, history, None, cfg)
             if r is None or r.get("as_of") != T.strftime("%H:%M"):     # the snapshot must be T itself
                 continue
             sc = r["score"]
@@ -278,12 +312,12 @@ def replay_day(args: tuple[str, str, str, str]) -> list[dict]:
     return rows
 
 
-def replay(data: Path, days: dict[str, str], workers: int) -> pd.DataFrame:
+def replay(data: Path, days: dict[str, str], workers: int, side: bool = False) -> pd.DataFrame:
     hist = history_rows(data, list(days))
     RESULTS.mkdir(parents=True, exist_ok=True)
-    hist_csv = RESULTS / "engine_replay_history.csv"
+    hist_csv = RESULTS / ("engine_flow_history.csv" if side else "engine_replay_history.csv")
     hist.to_csv(hist_csv, index=False)
-    jobs = [(str(data), d, w, str(hist_csv)) for d, w in days.items()]
+    jobs = [(str(data), d, w, str(hist_csv), side) for d, w in days.items()]
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as ex:
         for d, out in zip(days, ex.map(replay_day, jobs)):
@@ -412,7 +446,12 @@ def tests(rp: pd.DataFrame) -> pd.DataFrame:
     for (fam, which), g in t.groupby(["family", "set"]):
         if fam in ("primary", "E1", "E2", "E3", "E4"):
             t.loc[g.index, "holm_p"] = holm(g.p.values)
-    prim = (t.family == "primary") & (t.set == "TEST")
+    verdicts(t, (t.family == "primary") & (t.set == "TEST"))
+    return t
+
+
+def verdicts(t: pd.DataFrame, prim: pd.Series) -> None:
+    """The pre-registered PASS rule on the primary rows (Holm-adjusted p in `holm_p`)."""
     t["passes"] = False
     t.loc[prim, "passes"] = ((t.holm_p < 0.05) & (t.n >= 200) & (t.hit > t.momentum) & (t.boot >= 0.95)
                              & (t.pts > t.cost))[prim]
@@ -421,6 +460,30 @@ def tests(rp: pd.DataFrame) -> pd.DataFrame:
     t.loc[prim, "verdict"] = np.where(t.passes, "PASS",
                                       np.where(few & (t.hit > t.B), "not enough calls yet",
                                                np.where(few, "fails (and under 200 calls)", "fails")))[prim]
+
+
+def flow_tests(rp: pd.DataFrame) -> pd.DataFrame:
+    """One look (HYPOTHESES_ENGINE.md, addendum): the order-flow part alone, and the whole score as the
+    live tab computes it with order flow (trades also name the actor in the OI classes): 2 x 6 tests on
+    every usable session (set FLOW); the days from 12-22 on and the backfilled ones again on their own."""
+    r = rp[rp["T"].notna()].copy()
+    out = []
+    for which, s in (("FLOW", r), ("FORWARD", r[r.set == "FORWARD"]), ("BACKFILL", r[r.set != "FORWARD"])):
+        for u in live.INDEX_OF:
+            for h in H:
+                x = calls_at(s[s["index"] == u], h)
+                if not len(x):
+                    continue
+                for name, col in (("flow part", "part_flow"), ("score with flow", "score")):
+                    v = pd.to_numeric(x[col], errors="coerce")
+                    d = pd.Series(np.where(v.abs() >= BAND, np.sign(v), 0), index=x.index)
+                    out.append({"family": "flow", "subject": name, "set": which, "index": u, "h": h,
+                                **evaluate(x, d, h), "sessions": int(x.day.nunique())})
+    t = pd.DataFrame(out)
+    t["holm_p"] = math.nan
+    for _, g in t.groupby("set"):
+        t.loc[g.index, "holm_p"] = holm(g.p.values)
+    verdicts(t, t.set == "FLOW")
     return t
 
 
@@ -441,8 +504,9 @@ def report(rp: pd.DataFrame, t: pd.DataFrame, data: Path) -> str:
          f"Pre-registration: HYPOTHESES_ENGINE.md (pushed before this run). Engine frozen at 2a0fc9c. "
          "Data: altair-data bars/, chain_iv/, vol/, candles/. Code: study_engine.py.", "",
          f"Sessions: TEST {days.get('TEST', 0)}, DESIGN {days.get('DESIGN', 0)}, FORWARD {days.get('FORWARD', 0)}. "
-         f"Readings: {len(r)} (every 15 minutes from 09:45, both indices). No order-flow files exist for these "
-         "days, so the flow part is absent and the score renormalizes over the other parts.", ""]
+         f"Readings: {len(r)} (every 15 minutes from 09:45, both indices). Pre-registered and run without order-flow "
+         "files (decoded later; order flow has its own test, study_engine.py --flow), so the flow part is absent and "
+         "the score renormalizes over the other parts.", ""]
     p = t[(t.family == "primary")]
     pt = p[p.set == "TEST"]
     npass = int(pt.passes.sum())
@@ -526,14 +590,74 @@ def report(rp: pd.DataFrame, t: pd.DataFrame, data: Path) -> str:
     return "\n".join(L) + "\n"
 
 
+def flow_report(t: pd.DataFrame, used: pd.DataFrame) -> str:
+    f = t[t.set == "FLOW"]
+    npass = int(f.passes.sum())
+    L = ["# Order-flow part: replay test results", "",
+         f"Pre-registration: HYPOTHESES_ENGINE.md, addendum of 2026-12-22 (written before any order-flow outcome "
+         f"was computed). The first {FLOW_SESSIONS} sessions with order flow and book data: {used.day.iloc[0]} to "
+         f"{used.day.iloc[-1]}; {int((used.set != 'FORWARD').sum())} backfilled from the tapes, "
+         f"{int((used.set == 'FORWARD').sum())} recorded from 2026-12-22 on.", "",
+         (f"{npass} of {len(f)} tests pass." if npass else f"None of the {len(f)} tests passes: order flow stays a "
+          "description."), "",
+         "Flow part = the score's order-flow part alone; score with flow = the whole score as the live tab computes "
+         "it.", "",
+         "| Rule | Index | h | Calls | Hit (95% CI) | Always up/down | Momentum | Holm p | Bootstrap | Points/call | Cost | Verdict |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for _, x in f.iterrows():
+        L.append(f"| {x.subject} | {x['index']} | {x.h}m | {x.n} | {_pct(x.hit)} ({_pct(x.lo)}-{_pct(x.hi)}) | {_pct(x.B)} | "
+                 f"{_pct(x.momentum)} | {_num(x.holm_p, 3)} | {_pct(x.boot)} | {_num(x.pts)} | {_num(x.cost)} | {x.verdict} |")
+    L += ["", "The same on the two groups of sessions (not tests):", "",
+          "| Sessions | Rule | Index | h | Calls | Hit (95% CI) | Always up/down | Points/call |",
+          "|---|---|---|---|---|---|---|---|"]
+    for _, x in t[t.set != "FLOW"].iterrows():
+        L.append(f"| {'from 12-22' if x.set == 'FORWARD' else 'backfilled'} | {x.subject} | {x['index']} | {x.h}m | {x.n} | "
+                 f"{_pct(x.hit)} ({_pct(x.lo)}-{_pct(x.hi)}) | {_pct(x.B)} | {_num(x.pts)} |")
+    return "\n".join(L) + "\n"
+
+
+def usable_sessions(data: Path, workers: int) -> pd.DataFrame:
+    """day, set, ok for every session but the DESIGN days: ok = trades and book for both futures."""
+    days = {d: w for d, w in sessions(data).items() if w != "DESIGN"}
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        mins = list(ex.map(flow_minutes, [(str(data), d) for d in days]))
+    return pd.DataFrame([{"day": d, "set": w, "ok": all(a >= FLOW_MIN and b >= FLOW_MIN for a, b in m.values())}
+                         for (d, w), m in zip(days.items(), mins)], columns=["day", "set", "ok"])
+
+
+def flow_main(data: Path, workers: int) -> int:
+    """Count the usable order-flow sessions; at the 40th, replay and test the first 40 once. Before
+    that no outcome is computed or printed: a look now would spend the test."""
+    s = usable_sessions(data, workers)
+    ok = s[s.ok.astype(bool)].reset_index(drop=True)
+    span = f" ({ok.day.iloc[0]} to {ok.day.iloc[-1]})" if len(ok) else ""
+    print(f"order flow: {len(ok)} of {FLOW_SESSIONS} sessions with trades and book for both futures{span}")
+    if len(ok) < FLOW_SESSIONS:
+        print("the test runs once, at that count; no outcome was computed")
+        return 0
+    used = ok.head(FLOW_SESSIONS)
+    rp = replay(data, dict(zip(used.day, used.set)), workers, side=True)
+    rp.to_csv(RESULTS / "engine_flow_replay.csv", index=False)
+    t = flow_tests(rp)
+    t.to_csv(RESULTS / "engine_flow_tests.csv", index=False)
+    (HERE / "RESULTS_ENGINE_FLOW.md").write_text(flow_report(t, used))
+    for _, x in t[t.set == "FLOW"].iterrows():
+        print(f"  {x.subject:15s} {x['index']:9s} {x.h:2d}m  n {x.n:4d}  hit {_pct(x.hit):>6s}  "
+              f"base {_pct(x.B):>6s}  holm {_num(x.holm_p, 3):>6s}  {x.verdict}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", default=os.environ.get("ALTAIR_DATA", "/srv/altair-data"))
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--no-forward", action="store_true", help="TEST and DESIGN days only")
     ap.add_argument("--report-only", action="store_true", help="tests and report from results/engine_replay.csv")
+    ap.add_argument("--flow", action="store_true", help="the order-flow test (one run, at the 40th session)")
     a = ap.parse_args(argv)
     data = Path(a.data)
+    if a.flow:
+        return flow_main(data, a.workers)
     RESULTS.mkdir(parents=True, exist_ok=True)
     rp_csv = RESULTS / "engine_replay.csv"
     if a.report_only:
