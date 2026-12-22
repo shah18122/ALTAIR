@@ -1,0 +1,93 @@
+# Option-selling trade ideas for the OI live tab: pre-registration
+
+Written 2026-12-22, committed and pushed BEFORE `study_trades.py` is run. Asked by Smit on
+2026-12-22: "merge all these things, and make it simplified, can you suggest trade too, only option
+trading but, do backtest also", then "use this ema only if its profitable, because i consider its a
+technical parameter".
+
+Sell only: no option is ever bought to open (standing rule). NIFTY weekly, BANKNIFTY monthly. One lot
+(NIFTY 65, BANKNIFTY 30, today's sizes in every year). Gross (no costs) and net are both reported;
+pass or fail is judged on net.
+
+## Data
+- NSE daily F&O files (allowed "if needed" since 2026-12-10; FYERS serves no expired options), the
+  git-ignored cache of `fetch_nse.py`, 2019-01-01 .. 2026-12-22: open, high, low, close, settle,
+  contracts and OI of every NIFTY / BANKNIFTY index option and future.
+- FYERS index daily (altair-data merged/spot + candles/): the index open of the entry session, and the
+  daily closes the EMA is computed on.
+
+## The trade (as HYPOTHESES_TIMEFRAMES.md variant B unless said here)
+- **Decided on the evening of t, sold at the open of t+1.** Contract: the nearest expiry after t
+  (NIFTY: option expiry, weekly; BANKNIFTY: index-future expiry, monthly); a contract NSE re-dates is
+  followed under its new date (option_paths.py redated / follow).
+- **Strikes, picked at the open of t+1** among the contract's listed strikes:
+  - `straddle`: ATM call + put, ATM = the listed strike nearest the index open.
+  - `strangle`: the call strike above the open nearest open x e^(+m) and the put strike below it
+    nearest open x e^(-m), m = s x sqrt(T), s = the ATM straddle's Black-76 implied vol at the close of
+    t, T = sessions from t to expiry / 252 (about one standard deviation to expiry).
+  - `OI walls` (new): the call strike above the open with the largest call OI at the close of t, and
+    the put strike below the open with the largest put OI at the close of t (same contract; a tie goes
+    to the strike nearer the open).
+  - `EMA side` (new, Smit's rule): the ATM put when EMA 9 > EMA 21 of the index's daily closes up to
+    and including t, else the ATM call; no trade when they are equal. EMA = pandas ewm(span, adjust
+    False), as research/oi/engine.py.
+  - `put`, `call`: the ATM put, the ATM call, every day (the plain legs the EMA side is compared with).
+  - `straddle IV>=RV`, `strangle IV>=RV`: the straddle / strangle only on evenings when s >= the HAR
+    forecast of realized vol over the hold (research/s1_straddle: futures_rv, har_forecasts; horizon 1
+    session for hold 1, sessions to expiry, capped at 30, for hold E; annualized). Smit's standing
+    "sell when IV >= RV" rule.
+- **Entry**: each leg's open at t+1. A leg with no trade at t+1 means no trade that day (listed).
+- **Holds**: `1` = bought back at the close of t+1 (same day); `E` = held to expiry, settled at the
+  intrinsic value on the final settlement price. A leg with no trade on a day is valued at its settle.
+- **Stop** (new): `none`, or per leg at `2x` its entry price. On every session of the hold: a leg that
+  opens at or above its stop (sessions after the entry) is bought back at that open; else a leg whose
+  high reaches the stop is bought back at the stop. The other leg stays on. A leg with no trade that
+  day cannot be stopped. The daily high does not say when it came, so a touched stop is filled at its
+  price, plus the usual slippage.
+- **One position at a time per rule**: a rule enters again only on a session after its last exit.
+- **Costs** (research/oi/timeframes.py charges(), 2026 rates): slippage 0.25% of the price (at least
+  0.10 point) each side traded, STT 0.15% of the sell premium, exchange 0.03503% each side, SEBI Rs
+  10/crore, stamp 0.003% on buys, Rs 20 an order, GST 18% on brokerage, exchange and SEBI. A leg that
+  settles at expiry has no exit charges; a leg bought back at its stop pays them at the stop price.
+  Stress: 2x slippage, reported.
+
+## Trials
+8 structures (straddle, strangle, OI walls, EMA side, put, call, straddle IV>=RV, strangle IV>=RV) x 2
+stops (none, 2x) x 2 holds (1, E) x 2 indices = **64 trials**. Evenings 2019-02-01 .. the last evening
+with an entry session in the files.
+
+## Pick on dev, judge on the holdout
+- Dev = evenings 2019-02-01 .. 2022-12-31. Holdout = evenings 2023-01-01 on.
+- Daily series per rule as study_timeframes.py: each trade's net points / F on its exit day, 0 on
+  other days.
+- **The pick, per index** = the rule with the highest dev Sharpe among the rules with net > 0 in dev
+  and at least 40 dev trades. Chosen before the holdout is computed.
+- **The pick PASSES** only if: holdout net > 0; its holdout Newey-West t (5 lags) gives a one-sided p
+  below 0.05 after Holm over the two picks; and PBO (CSCV, 16 blocks, the 64 full-period series) < 0.5.
+  Also reported for every trial: gross, costs, net, dev / holdout, win rate, trades, worst trade, max
+  drawdown, 2x slippage, Deflated Sharpe over the 64 trials, and every trade.
+- **The OI live tab suggests a pick that PASSES**, in the words of its rule, with its holdout numbers.
+  An index whose pick fails shows "no trade suggested" with the reason.
+
+## Does the EMA earn its place (Smit: only if profitable)
+For each index, hold and stop: the EMA side's holdout net per trade minus the mean of the plain put's
+and call's (same index, hold, stop); Welch t; Holm over these 8. **The EMA stays in ALTAIR's OI screen
+and trade ideas only if** the EMA side's holdout net is > 0 **and** it beats the plain legs at Holm p <
+0.05 in at least one of the 8. Otherwise it is removed from the screen and from every trade idea.
+
+## Do OI walls or IV>=RV add value (reported)
+- OI walls minus strangle, holdout net per trade, same index / hold / stop; Welch t; Holm over 8.
+- Straddle IV>=RV minus straddle, strangle IV>=RV minus strangle; Welch t; Holm over 16.
+- With a 2x stop minus without, every structure; reported only.
+
+## Already seen
+The straddle and the 1-sd strangle at the open, without a stop or a gate, were run on these same years
+(variant B of HYPOTHESES_TIMEFRAMES.md; NIFTY same day +Rs 8.2 L and +Rs 6.2 L net per lot
+2019-26), and the IV>=RV gate on straddles in research/s1_straddle. Their holdout numbers are known,
+so for them this holdout is not fresh. New here: the OI-wall strikes, the EMA side, the stop and
+picking on dev only. **The real out-of-sample is forward**: from 2026-12-23 the OI live tab logs each
+day's suggestion and its result (data/research/oi/live/trade_ideas.csv, pushed to altair-data).
+
+## What would not count
+Changing a rule, the stop level, the split or the pick after seeing results; picking on the holdout;
+dropping years. The full table is published whatever it shows.
