@@ -2,6 +2,8 @@
 // desktop/oi_live_panel.hpp, the only OI view since the nightly OI tab was removed 2026-12-22).
 #pragma once
 
+#include "theme.hpp"
+
 #include <QColor>
 #include <QJsonValue>
 #include <QLatin1String>
@@ -21,9 +23,13 @@ inline QString signed_num(const QJsonValue& v) {
     const double x = v.toDouble();
     return (x > 0 ? QStringLiteral("+") : QString()) + QLocale(QLocale::English).toString(x, 'f', 0);
 }
+inline QColor plain() { return {QLatin1String(theme_token::kText)}; }
+inline QColor good() { return {QLatin1String(theme_token::kUp)}; }
+inline QColor bad() { return {QLatin1String(theme_token::kDown)}; }
+/// Green above zero, red below, plain for zero or no number.
 inline QColor tone(double x) {
-    if (!std::isfinite(x) || x == 0) return {0xD0, 0xD6, 0xDE};
-    return x > 0 ? QColor(0x5D, 0xC9, 0x8A) : QColor(0xE0, 0x6C, 0x6C);
+    if (!std::isfinite(x) || x == 0) return plain();
+    return x > 0 ? good() : bad();
 }
 /// What a build-up class says about the INDEX: +1 bullish, -1 bearish, 0 none. On a future or a
 /// call the premium moves with the index; on a put it moves against it, so put long build-up
@@ -38,9 +44,7 @@ inline int build_direction(const QString& b, bool put = false) {
 /// Green for a class that leans bullish for the index, red for bearish (puts inverted).
 inline QColor build_tone(const QString& b, bool put = false) {
     const int d = build_direction(b, put);
-    if (d > 0) return {0x5D, 0xC9, 0x8A};
-    if (d < 0) return {0xE0, 0x6C, 0x6C};
-    return {0xD0, 0xD6, 0xDE};
+    return d > 0 ? good() : d < 0 ? bad() : plain();
 }
 inline QString crore(const QJsonValue& v) {
     return v.isDouble() ? QLocale(QLocale::English).toString(v.toDouble() / 1e7, 'f', 1) + QStringLiteral(" cr") : QStringLiteral("—");

@@ -1,5 +1,5 @@
-// Acceptance tests for desktop/oi_engine_view.hpp: the market engine's sections in the OI live
-// tab, and its C++ rules against research/oi/fixtures/engine_formulas.json (the same file pins
+// Acceptance tests for desktop/oi_engine_view.hpp: the OI live tab's Details (OI analysis, order flow,
+// options analytics), and its C++ rules against research/oi/fixtures/engine_formulas.json (the same file pins
 // research/oi/engine.py in ops/linux/tests/test_engine.py).
 //
 // No check description here may contain the substring "F" "AIL" joined.
@@ -124,25 +124,23 @@ int main(int argc, char** argv) {
         check(q_ok, "fixture: price x OI quadrant as positioning.build_up()");
     }
     using altair::ui::OiEngineView;
-    auto* part = new QWidget;
-    OiEngineView v(part);
-    check(v.count() == 6 && v.tabText(OiEngineView::Participants) == QStringLiteral("Participants"), "six sections, Participants third");
-    check(v.tabText(0) == QStringLiteral("Market overview") && v.tabText(5) == QStringLiteral("Final intelligence"), "section names");
-    check(v.overview_text().contains(QStringLiteral("No engine reading")) && v.parts()->rowCount() == 0, "no engine key: says so, empty tables");
+    OiEngineView v;
+    check(v.count() == 3 && v.tabText(OiEngineView::OiAnalysis) == QStringLiteral("OI analysis")
+              && v.tabText(OiEngineView::OrderFlow) == QStringLiteral("Order flow")
+              && v.tabText(OiEngineView::OptionsAnalytics) == QStringLiteral("Options analytics"),
+          "three sections: no trend, levels or score");
+    check(v.oi_text().contains(QStringLiteral("Nothing yet")) && v.contracts()->rowCount() == 0 && v.snapshot_text().isEmpty() && v.warning().isEmpty(),
+          "no engine key: says so, empty tables");
     v.set_engine(QJsonDocument::fromJson(kSample).object());
-    // Market overview.
-    const QString ov = v.overview_text();
-    check(ov.contains(QStringLiteral("Snapshot 10:16")) && ov.contains(QStringLiteral("feed 0.2 min old")), "overview: snapshot time and feed age");
+    // The snapshot's quality and market numbers.
+    const QString ov = v.snapshot_text();
+    check(ov.contains(QStringLiteral("Snapshot 10:16")) && ov.contains(QStringLiteral("feed 0.2 min old")) && v.warning().isEmpty(),
+          "snapshot: time and feed age, nothing to warn of");
     check(ov.contains(QStringLiteral("1 contract stale (NIFTY26D2225700CE 7m)")) && ov.contains(QStringLiteral("1 with no trade today")),
-          "overview: stale with age, missing counted, never shown as 0");
-    check(ov.contains(QStringLiteral("Forward 25,640.0")) && ov.contains(QStringLiteral("put-call parity, 5 strikes")), "overview: forward and its source");
-    check(ov.contains(QStringLiteral("forward − spot +29.0")) && !ov.contains(QStringLiteral("carry")),
-          "overview: forward over spot in points (an annual carry rate misleads near expiry)");
-    check(ov.contains(QStringLiteral("pullback in a 60m downtrend")), "overview: the trend reading");
-    check(v.trend()->rowCount() == 3 && cell(v.trend(), 2, 2).contains(QStringLiteral("unknown (3 bars, needs 15)")), "trend: every timeframe, unknown says why");
-    check(cell(v.trend(), 1, 5) == QStringLiteral("lower highs and lows") && cell(v.trend(), 0, 4) == QStringLiteral("9 above 21"), "trend: EMA and swings");
-    check(v.levels()->rowCount() == 2 && cell(v.levels(), 1, 3) == QStringLiteral("flipped 10:05"), "levels: flipped with its time");
-    check(fg(v.levels(), 1, 0) == od::green() && fg(v.levels(), 0, 0) == od::red(), "levels: support green, resistance red");
+          "snapshot: stale with age, missing counted, never shown as 0");
+    check(ov.contains(QStringLiteral("Forward 25,640.0")) && ov.contains(QStringLiteral("put-call parity, 5 strikes")), "snapshot: forward and its source");
+    check(!ov.contains(QStringLiteral("EMA")) && !ov.contains(QStringLiteral("trend")) && !ov.contains(QStringLiteral("VWAP")),
+          "snapshot: no price-trend indicators");
     // OI analysis at the pass.
     check(v.live_atm() == 25650.0, "OI: live ATM from the forward (no tick yet: the pass's)");
     check(near(v.live_pcr().pcr, 4500.0 / 4000.0) && v.live_pcr().strikes == 2, "OI: PCR only over strikes with both sides");
@@ -151,7 +149,7 @@ int main(int argc, char** argv) {
     check(cell(v.contracts(), 1, 6) == QStringLiteral("+500") && cell(v.contracts(), 1, 7) == QStringLiteral("+1,000*"),
           "OI: change vs 15m and the open (* = open from the NSE close)");
     check(ov.contains(QStringLiteral("open: 1 from the NSE close of 2026-12-18 (*), 0 unknown")),
-          "overview: where the open snapshot came from, and which close");
+          "snapshot: where the open came from, and which close");
     check(cell(v.contracts(), 1, 8) == QStringLiteral("short build-up") && fg(v.contracts(), 1, 8) == od::green(),
           "OI: put writing reads green (bullish for the index)");
     check(cell(v.contracts(), 0, 8) == QStringLiteral("long build-up?") && fg(v.contracts(), 0, 8) == od::grey(), "OI: an uncertain class is marked and grey");
@@ -164,19 +162,12 @@ int main(int argc, char** argv) {
     check(cell(v.buckets(), 4, 4) == QStringLiteral("+1,000") && cell(v.buckets(), 4, 7) == QStringLiteral("5,000"), "buckets: 15m change, pass volume");
     check(cell(v.buckets(), 5, 1) == QStringLiteral("—"), "buckets: OTM puts with no known OI show no number, not 0");
     check(v.oi_text().contains(QStringLiteral("bullish accumulation")) && v.oi_text().contains(QStringLiteral("ATM to OTM")), "OI: accumulation and shift");
-    // Order flow, options analytics, final intelligence.
+    // Order flow and options analytics.
     check(v.flow()->rowCount() == 2 && v.flow_text().contains(QStringLiteral("aggressive buying")), "flow: book and trades, two windows");
     check(cell(v.flow(), 0, 6) == QStringLiteral("+0.30") && cell(v.flow(), 0, 3) == QStringLiteral("+0.20"), "flow: trades vs book apart");
     check(v.options_text().contains(QStringLiteral("assumes dealers are short every option")), "options: gamma states its assumption");
     check(v.parity()->rowCount() == 2 && cell(v.parity(), 1, 4).startsWith(QStringLiteral("off parity: spread assumed")), "options: parity flag and why");
     check(cell(v.pcr(), 5, 1).contains(QStringLiteral("3 sessions")), "options: percentile needs history, says how much");
-    const QString sc = v.score_text();
-    check(sc.contains(QStringLiteral("+0.21")) && sc.contains(QStringLiteral("mildly bullish")) && sc.contains(QStringLiteral("pass 10:16")),
-          "score: value, band and time");
-    check(sc.contains(QStringLiteral("Left out (no data): Order flow")) && sc.contains(QStringLiteral("half weight")), "score: missing part and near expiry");
-    check(v.parts()->rowCount() == 3 && cell(v.parts(), 1, 2) == QStringLiteral("no data") && cell(v.parts(), 1, 3) == QStringLiteral("—"),
-          "parts: a missing part shows no data, not 0");
-    check(cell(v.parts(), 2, 5) == QStringLiteral("+0.250") && cell(v.parts(), 2, 4) == QStringLiteral("10.0"), "parts: weight and contribution");
     // Ticks: OI, its changes, the quadrant of the last tick, buckets and PCR move; the forward follows the future.
     v.live(QStringLiteral("NSE:NIFTY26D2225600PE"), 2600, 38);
     v.paint_live();
@@ -195,6 +186,12 @@ int main(int argc, char** argv) {
     check(cell(v.contracts(), 0, 2) == QStringLiteral("1.0 L"), "tick: a future tick without OI keeps the pass's OI");
     v.live(QStringLiteral("NSE:NIFTY99"), 1, 1);
     check(v.symbols().size() == 7, "a symbol it does not follow is ignored; follows the chain and the future");
+    QJsonObject bad = QJsonDocument::fromJson(kSample).object();
+    bad.insert(QStringLiteral("integrity"), QJsonObject{{"feed_stale", true}, {"feed_age_min", 6.0}, {"unsynchronized", true},
+                                                        {"why", "future 4 min behind"}});
+    v.set_engine(bad);
+    check(v.warning() == QStringLiteral("Feed stale: last tick 6 min ago · Prices from different minutes: future 4 min behind"),
+          "a stale or unsynchronized pass has a warning for the page");
     v.set_engine({});
     check(v.contracts()->rowCount() == 0 && v.symbols().isEmpty(), "a pass without the engine clears it");
     std::printf("%s\n", failures == 0 ? "all oi engine checks passed" : "oi engine checks did not pass");

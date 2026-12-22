@@ -1,7 +1,7 @@
-// desktop/oi_engine_view.hpp -- the market engine's sections inside the OI live tab: Market
-// overview, OI analysis, Participants (the tab's groups and strikes), Order flow, Options
-// analytics and Final intelligence. Reads each index's "engine" key of live.json
-// (research/oi/engine.py through ops/linux/oi_live.py, a pass every minute in market hours).
+// desktop/oi_engine_view.hpp -- the OI live tab's Details: OI analysis, Order flow and Options analytics
+// from each index's "engine" key of live.json (research/oi/engine.py through ops/linux/oi_live.py, a pass
+// every minute in market hours). The engine's trend (EMA 9/21), levels and score are not shown: the EMA
+// earned nothing (research/oi/RESULTS_TRADES.md) and the score predicts nothing (RESULTS_ENGINE.md).
 //
 // TICK BY TICK BETWEEN PASSES. The OI analysis moves with the price stream: every contract's OI
 // against the previous tick, the previous minute, 5 and 15 minutes back and the open (yesterday's
@@ -9,14 +9,14 @@
 // pass's parity forward moved by the future since), the bucket sums and the PCR over strikes
 // with both sides known. Those rules are oi_engine_detail below, the same as engine.py's
 // bucket(), pcr_from() and positioning.build_up(): research/oi/fixtures/engine_formulas.json pins
-// both sides. Who pushed (the OI class), the trend, the levels and the score move with the passes.
+// both sides. Who pushed (the OI class) moves with the passes.
 //
-// Every number says when it is from; a stale or missing contract is marked, never shown as 0.
-// The score is descriptive (not tested to work, never traded) and says so. Reads only.
+// Every number says when it is from; a stale or missing contract is marked, never shown as 0. Reads only.
 #pragma once
 
 #include "live_market.hpp"
 #include "oi_common.hpp"
+#include "theme.hpp"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -129,45 +129,14 @@ inline QString contract_name(const QJsonObject& c) {
     if (r.isEmpty()) return QStringLiteral("FUT");
     return num(d(c, "strike")) + QLatin1Char(' ') + r;
 }
-inline QColor grey() { return {0x8A, 0x93, 0x9E}; }
-inline QColor plain() { return {0xD0, 0xD6, 0xDE}; }
-inline QColor red() { return {0xE0, 0x6C, 0x6C}; }
-inline QColor green() { return {0x5D, 0xC9, 0x8A}; }
+inline QColor grey() { return {QLatin1String(theme_token::kTextMuted)}; }
+using oi_detail::plain;
+inline QColor red() { return oi_detail::bad(); }
+inline QColor green() { return oi_detail::good(); }
+inline QColor amber() { return {QLatin1String(theme_token::kWarn)}; }
 inline QString span(const QColor& c, const QString& t) {
     return QStringLiteral("<span style='color:%1'>%2</span>").arg(c.name(), t);
 }
-inline QString part_title(const QString& name) {
-    static const QHash<QString, QString> t{{QStringLiteral("structure"), QStringLiteral("Trend structure")},
-                                           {QStringLiteral("oi"), QStringLiteral("OI build-up")},
-                                           {QStringLiteral("flow"), QStringLiteral("Order flow")},
-                                           {QStringLiteral("delta"), QStringLiteral("Delta-weighted OI")},
-                                           {QStringLiteral("volume_premium"), QStringLiteral("Premium (skew)")},
-                                           {QStringLiteral("sr"), QStringLiteral("Support / resistance")},
-                                           {QStringLiteral("pcr"), QStringLiteral("PCR")}};
-    return t.value(name, name);
-}
-/// A part's raw value, short: "key 1.23 · key text".
-inline QString raw_text(const QJsonValue& v) {
-    if (v.isDouble()) return num(v.toDouble(), 4);
-    if (v.isString()) return v.toString();
-    if (!v.isObject()) return QStringLiteral("—");
-    QStringList out;
-    const QJsonObject o = v.toObject();
-    for (auto it = o.begin(); it != o.end(); ++it) {
-        const QJsonValue x = it.value();
-        QString t;
-        if (x.isDouble()) t = num(x.toDouble(), std::abs(x.toDouble()) >= 100 ? 0 : 3);
-        else if (x.isString()) t = x.toString();
-        else if (x.isArray()) {
-            QStringList a;
-            for (const auto& y : x.toArray()) a << (y.isDouble() ? num(y.toDouble(), 1) : y.toString());
-            t = a.join(QLatin1Char('/'));
-        } else continue;
-        if (!t.isEmpty()) out << it.key() + QLatin1Char(' ') + t;
-    }
-    return out.isEmpty() ? QStringLiteral("—") : out.join(QStringLiteral(" · "));
-}
-
 /// The snapshots the engine compares with: previous minute, 5 and 15 minutes back, the open.
 inline constexpr std::array<const char*, 4> kWindows{"prev", "5m", "15m", "open"};
 
@@ -175,37 +144,11 @@ inline constexpr std::array<const char*, 4> kWindows{"prev", "5m", "15m", "open"
 
 class OiEngineView final : public QTabWidget {
 public:
-    enum Tab { Overview = 0, OiAnalysis, Participants, OrderFlow, OptionsAnalytics, FinalIntelligence };
+    enum Tab { OiAnalysis = 0, OrderFlow, OptionsAnalytics };
 
-    /// `participants`: the OI live tab's groups and strikes, shown as the Participants section.
-    explicit OiEngineView(QWidget* participants, QWidget* parent = nullptr) : QTabWidget(parent) {
+    explicit OiEngineView(QWidget* parent = nullptr) : QTabWidget(parent) {
         setObjectName(QStringLiteral("oiEngine"));
         setDocumentMode(true);
-        // Market overview.
-        auto* ov = new QWidget(this);
-        auto* ovl = new QVBoxLayout(ov);
-        ovl->setContentsMargins(0, 4, 0, 0);
-        overview_ = rich(ov);
-        ovl->addWidget(overview_);
-        auto* ovs = new QSplitter(Qt::Vertical, ov);
-        trend_ = make_live_table(7, {QStringLiteral("Timeframe"), QStringLiteral("Score"), QStringLiteral("Reading"),
-                                     QStringLiteral("Close vs EMA21 (ATR)"), QStringLiteral("EMA 9 vs 21"), QStringLiteral("Swings"),
-                                     QStringLiteral("Last bar ends")},
-                                 ovs);
-        trend_->setToolTip(QStringLiteral("The tested classifier (research/mtf) on COMPLETED bars of the near future: "
-                                          "0.4 x position vs EMA21 in ATRs + 0.3 x EMA9/21 + 0.3 x swing structure. "
-                                          "None of these beat always-up/down out of sample."));
-        levels_ = make_live_table(9, {QStringLiteral("Level"), QStringLiteral("Role"), QStringLiteral("Zone"), QStringLiteral("State"),
-                                      QStringLiteral("Strength"), QStringLiteral("Sources"), QStringLiteral("First seen"),
-                                      QStringLiteral("Last touch"), QStringLiteral("Distance")},
-                                  ovs);
-        levels_->setToolTip(QStringLiteral("Index points. Swings (5m/15m), yesterday's high/low/close, the future's VWAP less "
-                                           "basis, OI walls; zones merge within 0.25 x ATR(15m). Broken: two 5m closes beyond; "
-                                           "flipped: retested from the other side and held."));
-        ovs->addWidget(trend_);
-        ovs->addWidget(levels_);
-        ovl->addWidget(ovs, 1);
-        addTab(ov, QStringLiteral("Market overview"));
         // OI analysis.
         auto* oi = new QWidget(this);
         auto* oil = new QVBoxLayout(oi);
@@ -245,7 +188,6 @@ public:
         ois->setStretchFactor(1, 35);
         oil->addWidget(ois, 1);
         addTab(oi, QStringLiteral("OI analysis"));
-        if (participants != nullptr) addTab(participants, QStringLiteral("Participants"));
         // Order flow.
         auto* of = new QWidget(this);
         auto* ofl = new QVBoxLayout(of);
@@ -279,25 +221,6 @@ public:
         oas->addWidget(parity_);
         oal->addWidget(oas, 1);
         addTab(oa, QStringLiteral("Options analytics"));
-        // Final intelligence.
-        auto* fi = new QWidget(this);
-        auto* fil = new QVBoxLayout(fi);
-        fil->setContentsMargins(0, 4, 0, 0);
-        score_ = rich(fi);
-        fil->addWidget(score_);
-        parts_ = make_live_table(9, {QStringLiteral("Part"), QStringLiteral("Raw"), QStringLiteral("Direction"), QStringLiteral("Score"),
-                                     QStringLiteral("Weight"), QStringLiteral("Contribution"), QStringLiteral("Confidence"),
-                                     QStringLiteral("As of"), QStringLiteral("Why")},
-                                 fi);
-        parts_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        parts_->horizontalHeader()->setStretchLastSection(true);
-        parts_->setToolTip(QStringLiteral("Contribution = weight x score / sum of the weights of the parts that have data "
-                                          "(config/market_engine.json)"));
-        fil->addWidget(parts_, 1);
-        foot_ = new QLabel(fi);
-        foot_->setWordWrap(true);
-        fil->addWidget(foot_);
-        addTab(fi, QStringLiteral("Final intelligence"));
         QObject::connect(window_, &QComboBox::currentIndexChanged, this, [this] { paint_contracts(); });
         set_engine({});
     }
@@ -309,11 +232,8 @@ public:
         legs_.clear();
         leg_of_.clear();
         if (e.isEmpty()) {
-            const QString none = QStringLiteral("No engine reading in this file yet (the monitor writes one every minute in "
-                                                "market hours, ops/linux/oi_live.py from 2026-12-22).");
-            for (QLabel* l : {overview_, oi_head_, flow_head_, opt_head_, score_}) l->setText(none);
-            for (QTableWidget* t : {trend_, levels_, contracts_, buckets_, flow_, pcr_, parity_, parts_}) t->setRowCount(0);
-            foot_->clear();
+            for (QLabel* l : {oi_head_, flow_head_, opt_head_}) l->setText(QStringLiteral("Nothing yet: the monitor writes it every minute in market hours."));
+            for (QTableWidget* t : {contracts_, buckets_, flow_, pcr_, parity_}) t->setRowCount(0);
             return;
         }
         const QJsonObject oi = e.value(QStringLiteral("oi")).toObject();
@@ -360,10 +280,8 @@ public:
             fut_sym_ = L.sym;
             add_leg(std::move(L));
         }
-        paint_overview();
         paint_flow();
         paint_options();
-        paint_score();
         paint_live();
     }
 
@@ -420,20 +338,63 @@ public:
     }
     [[nodiscard]] double live_atm() const noexcept { return atm_live_; }
     [[nodiscard]] oi_engine_detail::Pcr live_pcr() const noexcept { return pcr_live_; }
-    [[nodiscard]] QString overview_text() const { return overview_->text(); }
     [[nodiscard]] QString oi_text() const { return oi_head_->text(); }
     [[nodiscard]] QString flow_text() const { return flow_head_->text(); }
     [[nodiscard]] QString options_text() const { return opt_head_->text(); }
-    [[nodiscard]] QString score_text() const { return score_->text(); }
-    [[nodiscard]] QTableWidget* trend() const noexcept { return trend_; }
-    [[nodiscard]] QTableWidget* levels() const noexcept { return levels_; }
     [[nodiscard]] QTableWidget* contracts() const noexcept { return contracts_; }
     [[nodiscard]] QTableWidget* buckets() const noexcept { return buckets_; }
     [[nodiscard]] QTableWidget* flow() const noexcept { return flow_; }
     [[nodiscard]] QTableWidget* pcr() const noexcept { return pcr_; }
     [[nodiscard]] QTableWidget* parity() const noexcept { return parity_; }
-    [[nodiscard]] QTableWidget* parts() const noexcept { return parts_; }
     void set_window(int i) { window_->setCurrentIndex(i); }
+
+    /// Why this pass should not be trusted ("" = nothing wrong): a stale feed, or index, future and options
+    /// from different minutes.
+    [[nodiscard]] QString warning() const {
+        using namespace oi_engine_detail;
+        const QJsonObject in = e_.value(QStringLiteral("integrity")).toObject();
+        QStringList w;
+        if (in.value(QStringLiteral("feed_stale")).toBool())
+            w << QStringLiteral("Feed stale: last tick %1 min ago").arg(num(d(in, "feed_age_min"), 0));
+        if (in.value(QStringLiteral("unsynchronized")).toBool()) w << QStringLiteral("Prices from different minutes: ") + s(in, "why");
+        return w.join(QStringLiteral(" · "));
+    }
+
+    /// The pass's data quality and its market numbers, two lines of rich text ("" = no reading).
+    [[nodiscard]] QString snapshot_text() const {
+        using namespace oi_engine_detail;
+        if (e_.isEmpty()) return {};
+        const QJsonObject in = e_.value(QStringLiteral("integrity")).toObject();
+        const QJsonObject ov = e_.value(QStringLiteral("overview")).toObject();
+        QStringList l1{QStringLiteral("Snapshot %1").arg(as_of()),
+                       QStringLiteral("index %1 · future %2").arg(s(in, "index_at"), s(in, "future_at"))};
+        if (std::isfinite(d(in, "feed_age_min"))) l1 << QStringLiteral("feed %1 min old").arg(num(d(in, "feed_age_min"), 1));
+        const int ns = in.value(QStringLiteral("stale_n")).toInt();
+        if (ns > 0) {
+            QStringList top;
+            const QJsonArray st = in.value(QStringLiteral("stale")).toArray();
+            for (int i = 0; i < std::min<int>(3, static_cast<int>(st.size())); ++i)
+                top << s(st[i].toObject(), "sym").section(QLatin1Char(':'), -1) + QLatin1Char(' ')
+                           + num(d(st[i].toObject(), "age_min"), 0) + QStringLiteral("m");
+            l1 << QStringLiteral("%1 contract%2 stale (%3)").arg(ns).arg(QLatin1String(ns == 1 ? "" : "s")).arg(top.join(QStringLiteral(", ")));
+        }
+        if (!missing_.isEmpty()) l1 << QStringLiteral("%1 with no trade today").arg(missing_.size());
+        const int from_nse = in.value(QStringLiteral("open_from_nse")).toInt();
+        const qsizetype unknown = in.value(QStringLiteral("open_unknown")).toArray().size();
+        if (from_nse > 0 || unknown > 0)
+            l1 << QStringLiteral("open: %1 from the NSE close%2 (*), %3 unknown")
+                      .arg(from_nse)
+                      .arg(in.value(QStringLiteral("open_nse_day")).isString()
+                               ? QStringLiteral(" of ") + in.value(QStringLiteral("open_nse_day")).toString()
+                               : QString())
+                      .arg(unknown);
+        const QStringList l2{
+            QStringLiteral("Future %1 (basis %2)").arg(num(d(ov, "future"), 1), signed_num(d(ov, "basis"), 1)),
+            QStringLiteral("Forward %1 (%2)").arg(num(d(ov, "forward"), 1), s(ov, "forward_source").toHtmlEscaped()),
+            QStringLiteral("VIX %1 · ATM IV %2 · RV 15m %3").arg(num(d(ov, "vix"), 2), pct(d(ov, "atm_iv"), 1), pct(d(ov, "rv_15m"), 1)),
+            QStringLiteral("expiry %1 (%2 d) · ATM %3").arg(s(ov, "expiry"), num(d(ov, "days_to_expiry"), 1), num(d(ov, "atm")))};
+        return l1.join(QStringLiteral(" · ")) + QStringLiteral("<br>") + l2.join(QStringLiteral(" · "));
+    }
 
 private:
     struct Leg {
@@ -466,115 +427,18 @@ private:
     }
     [[nodiscard]] QString as_of() const { return e_.value(QStringLiteral("as_of")).toString(); }
 
-    void paint_overview() {
-        using namespace oi_engine_detail;
-        const QJsonObject in = e_.value(QStringLiteral("integrity")).toObject();
-        const QJsonObject ov = e_.value(QStringLiteral("overview")).toObject();
-        const QJsonObject tr = e_.value(QStringLiteral("trend")).toObject();
-        QStringList l1{QStringLiteral("<b>Snapshot %1</b>").arg(as_of()),
-                       QStringLiteral("index %1 · future %2").arg(s(in, "index_at"), s(in, "future_at"))};
-        if (std::isfinite(d(in, "feed_age_min"))) l1 << QStringLiteral("feed %1 min old").arg(num(d(in, "feed_age_min"), 1));
-        if (in.value(QStringLiteral("feed_stale")).toBool()) l1 << span(red(), QStringLiteral("<b>FEED STALE</b>"));
-        if (in.value(QStringLiteral("unsynchronized")).toBool())
-            l1 << span(red(), QStringLiteral("<b>UNSYNCHRONIZED</b> (%1)").arg(s(in, "why").toHtmlEscaped()));
-        const int ns = in.value(QStringLiteral("stale_n")).toInt();
-        if (ns > 0) {
-            QStringList top;
-            const QJsonArray st = in.value(QStringLiteral("stale")).toArray();
-            for (int i = 0; i < std::min<int>(3, static_cast<int>(st.size())); ++i)
-                top << s(st[i].toObject(), "sym").section(QLatin1Char(':'), -1) + QLatin1Char(' ')
-                           + num(d(st[i].toObject(), "age_min"), 0) + QStringLiteral("m");
-            l1 << span(grey(), QStringLiteral("%1 contract%2 stale (%3)").arg(ns).arg(QLatin1String(ns == 1 ? "" : "s")).arg(top.join(QStringLiteral(", "))));
-        }
-        if (!missing_.isEmpty()) l1 << span(grey(), QStringLiteral("%1 with no trade today").arg(missing_.size()));
-        const int from_nse = in.value(QStringLiteral("open_from_nse")).toInt();
-        const qsizetype unknown = in.value(QStringLiteral("open_unknown")).toArray().size();
-        if (from_nse > 0 || unknown > 0)
-            l1 << span(grey(), QStringLiteral("open: %1 from the NSE close%2 (*), %3 unknown")
-                                   .arg(from_nse)
-                                   .arg(in.value(QStringLiteral("open_nse_day")).isString()
-                                            ? QStringLiteral(" of ") + in.value(QStringLiteral("open_nse_day")).toString()
-                                            : QString())
-                                   .arg(unknown));
-        const QJsonObject pv = ov.value(QStringLiteral("prev")).toObject();
-        const double chg = d(ov, "change_open");
-        QStringList l2{QStringLiteral("Spot <b>%1</b> %2").arg(num(d(ov, "spot"), 1), span(oi_detail::tone(chg), signed_num(chg, 1))),
-                       QStringLiteral("Future %1 (basis %2)").arg(num(d(ov, "future"), 1), signed_num(d(ov, "basis"), 1)),
-                       QStringLiteral("Forward %1 <span style='color:#8A939E'>(%2)</span>")
-                           .arg(num(d(ov, "forward"), 1), s(ov, "forward_source").toHtmlEscaped()),
-                       QStringLiteral("forward − spot %1").arg(signed_num(d(ov, "forward") - d(ov, "spot"), 1)),
-                       QStringLiteral("VIX %1 · ATM IV %2 · RV 15m %3").arg(num(d(ov, "vix"), 2), pct(d(ov, "atm_iv"), 1), pct(d(ov, "rv_15m"), 1)),
-                       QStringLiteral("expiry %1 (%2 d) · ATM %3 · VWAP %4")
-                           .arg(s(ov, "expiry"), num(d(ov, "days_to_expiry"), 1), num(d(ov, "atm")), num(d(ov, "vwap"), 1))};
-        if (!pv.isEmpty())
-            l2 << QStringLiteral("yesterday H %1 L %2 C %3").arg(num(d(pv, "high"), 1), num(d(pv, "low"), 1), num(d(pv, "close"), 1));
-        const QString state = s(tr, "state");
-        const QColor tc = state == QLatin1String("structure break") ? red() : state == QLatin1String("pullback") ? QColor(0xE0, 0xB0, 0x4C)
-                                                                                                                  : QColor(0xD0, 0xD6, 0xDE);
-        overview_->setText(l1.join(QStringLiteral(" · ")) + QStringLiteral("<br>") + l2.join(QStringLiteral(" · "))
-                           + QStringLiteral("<br>Trend: ") + span(tc, s(tr, "reading").toHtmlEscaped()));
-        const QJsonArray tfs = tr.value(QStringLiteral("tfs")).toArray();
-        trend_->setRowCount(static_cast<int>(tfs.size()));
-        for (int i = 0; i < tfs.size(); ++i) {
-            const QJsonObject t = tfs[i].toObject();
-            const double sc = d(t, "score");
-            live_set(trend_, i, 0, s(t, "tf"));
-            live_set(trend_, i, 1, signed_num(sc, 2), oi_detail::tone(sc));
-            live_set(trend_, i, 2, s(t, "label") + (s(t, "why").isEmpty() ? QString() : QStringLiteral(" (") + s(t, "why") + QLatin1Char(')')),
-                     oi_detail::tone(sc));
-            live_set(trend_, i, 3, signed_num(d(t, "pos"), 2));
-            const double em = d(t, "ema");
-            live_set(trend_, i, 4, !std::isfinite(em) ? QStringLiteral("—") : em > 0 ? QStringLiteral("9 above 21") : em < 0 ? QStringLiteral("9 below 21") : QStringLiteral("equal"));
-            const double st = d(t, "structure");
-            live_set(trend_, i, 5, !std::isfinite(st) ? QStringLiteral("—") : st > 0 ? QStringLiteral("higher highs and lows")
-                                                                          : st < 0 ? QStringLiteral("lower highs and lows") : QStringLiteral("mixed"));
-            live_set(trend_, i, 6, s(t, "bar_end").isEmpty() ? QStringLiteral("—") : s(t, "bar_end"));
-        }
-        const QJsonObject lv = e_.value(QStringLiteral("levels")).toObject();
-        std::vector<std::pair<QJsonObject, QString>> zs;
-        for (const char* k : {"resistance", "support", "broken"})
-            for (const auto& z : lv.value(QLatin1String(k)).toArray()) zs.emplace_back(z.toObject(), QLatin1String(k));
-        levels_->setRowCount(static_cast<int>(zs.size()));
-        for (int i = 0; i < static_cast<int>(zs.size()); ++i) {
-            const auto& [z, kind] = zs[static_cast<std::size_t>(i)];
-            const QString st = s(z, "state");
-            const QColor c = kind == QLatin1String("broken") ? grey() : s(z, "role") == QLatin1String("support") ? green() : red();
-            const QJsonArray zone = z.value(QStringLiteral("zone")).toArray();
-            QStringList src;
-            for (const auto& x : z.value(QStringLiteral("sources")).toArray()) src << x.toString();
-            live_set(levels_, i, 0, num(d(z, "level"), 1), c);
-            live_set(levels_, i, 1, kind == QLatin1String("broken") ? QStringLiteral("broken") : s(z, "role"), c);
-            live_set(levels_, i, 2, zone.size() == 2 ? num(zone[0].toDouble(oi_engine_detail::kNaN), 1) + QStringLiteral("–") + num(zone[1].toDouble(oi_engine_detail::kNaN), 1)
-                                                     : QStringLiteral("—"));
-            QString stt = st;
-            if (st == QLatin1String("flipped") && !s(z, "flipped_at").isEmpty()) stt += QLatin1Char(' ') + s(z, "flipped_at");
-            if (st == QLatin1String("broken") && !s(z, "broken_at").isEmpty()) stt += QLatin1Char(' ') + s(z, "broken_at");
-            live_set(levels_, i, 3, stt, c);
-            live_set(levels_, i, 4, num(d(z, "strength"), 1));
-            live_set(levels_, i, 5, src.join(QStringLiteral(", ")));
-            live_set(levels_, i, 6, s(z, "first_seen"));
-            live_set(levels_, i, 7, s(z, "last_touched").isEmpty() ? QStringLiteral("—") : s(z, "last_touched"));
-            live_set(levels_, i, 8, signed_num(d(z, "distance"), 1));
-        }
-        if (zs.empty() && !s(lv, "why").isEmpty()) {
-            levels_->setRowCount(1);
-            live_set(levels_, 0, 0, s(lv, "why"), grey());
-        }
-    }
-
     void paint_head() {
         using namespace oi_engine_detail;
         const QJsonObject oi = e_.value(QStringLiteral("oi")).toObject();
         const QJsonObject acc = oi.value(QStringLiteral("accumulation")).toObject();
         const QString st = s(acc, "state");
         const QColor c = st.startsWith(QLatin1String("bullish")) ? green() : st.startsWith(QLatin1String("bearish")) ? red() : grey();
-        QString t = QStringLiteral("Near ATM, 15m (pass %1): %2 · bull %3 / bear %4 of the confident OI change · %5 confident of %6 · score %7")
+        QString t = QStringLiteral("Near ATM, 15m (pass %1): %2 · bull %3 / bear %4 of the confident OI change · %5 confident of %6")
                         .arg(as_of(), span(c, QStringLiteral("<b>%1</b>").arg(st.toHtmlEscaped())), pct(d(acc, "bull")), pct(d(acc, "bear")))
                         .arg(acc.value(QStringLiteral("contracts")).toInt())
-                        .arg(acc.value(QStringLiteral("contracts_known")).toInt())
-                        .arg(signed_num(d(acc, "score"), 2));
+                        .arg(acc.value(QStringLiteral("contracts_known")).toInt());
         const QJsonObject sh = oi.value(QStringLiteral("shift")).toObject();
-        if (!s(sh, "flag").isEmpty()) t += QStringLiteral("<br>") + span(QColor(0xE0, 0xB0, 0x4C), s(sh, "flag").toHtmlEscaped());
+        if (!s(sh, "flag").isEmpty()) t += QStringLiteral("<br>") + span(amber(), s(sh, "flag").toHtmlEscaped());
         t += QStringLiteral("<br>Live: forward %1 · ATM %2 · PCR %3 over %4 strikes with both sides (ITM %5 · ATM %6 · OTM %7)")
                  .arg(num(fwd_live_, 1), num(atm_live_), num(pcr_live_.pcr, 2))
                  .arg(pcr_live_.strikes)
@@ -679,8 +543,8 @@ private:
         if (st == QLatin1String("no book or trade-side data"))
             t += QStringLiteral("<br>") + span(grey(), QStringLiteral("This pass had no depth_1m / flow_1m (the decoder writes them from "
                                                                      "2026-12-22): order flow is left out of the score, not counted as 0."));
-        t += QStringLiteral("<br><span style='color:#8A939E'>Book = resting liquidity; trades = executed volume. A big bid that "
-                            "does not trade is not buying.</span>");
+        t += QStringLiteral("<br>") + span(grey(), QStringLiteral("Book = resting liquidity; trades = executed volume. A big bid that "
+                                                                 "does not trade is not buying."));
         flow_head_->setText(t);
         flow_->setRowCount(0);
         for (const char* w : {"5m", "15m"}) {
@@ -712,14 +576,13 @@ private:
         for (const auto& k : gm.value(QStringLiteral("top_strikes")).toArray()) top << num(k.toDouble(oi_engine_detail::kNaN));
         opt_head_->setText(
             QStringLiteral("Pass %1 · Delta-weighted OI (Black-76): calls %2 · puts %3 · net %4 · 15m: positions %5, delta drift %6 · "
-                           "directional 15m %7 (inferred)<br>Dealer gamma: %8 index units per 1% move (top %9) "
-                           "<span style='color:#8A939E'>(%10)</span><br>Forward %11 <span style='color:#8A939E'>(%12; strikes "
-                           "spread ±%13)</span>")
+                           "directional 15m %7 (inferred)<br>Dealer gamma: %8 index units per 1% move (top %9) %10<br>Forward %11 %12")
                 .arg(as_of(), units(d(now, "calls"), true), units(d(now, "puts"), true), units(d(now, "net"), true),
                      units(d(m15, "from_positions"), true), units(d(m15, "from_market"), true), signed_num(d(dw, "directional_15m"), 2),
                      units(d(gm, "hedge_per_1pct"), true), top.join(QStringLiteral(", ")))
-                .arg(s(gm, "note").toHtmlEscaped(), num(d(par, "forward"), 1), s(par, "forward_source").toHtmlEscaped(),
-                     num(d(par, "forward_spread"), 2)));
+                .arg(span(grey(), QStringLiteral("(%1)").arg(s(gm, "note").toHtmlEscaped())), num(d(par, "forward"), 1),
+                     span(grey(), QStringLiteral("(%1; strikes spread ±%2)")
+                                      .arg(s(par, "forward_source").toHtmlEscaped(), num(d(par, "forward_spread"), 2)))));
         const QJsonObject pc = e_.value(QStringLiteral("pcr")).toObject();
         const QJsonObject pn = pc.value(QStringLiteral("now")).toObject();
         const std::vector<std::pair<QString, QString>> rows{
@@ -741,7 +604,7 @@ private:
         }
         if (!s(pc, "extreme").isEmpty()) {
             live_set(pcr_, static_cast<int>(rows.size()), 0, QStringLiteral("Extreme"));
-            live_set(pcr_, static_cast<int>(rows.size()), 1, s(pc, "extreme"), QColor(0xE0, 0xB0, 0x4C));
+            live_set(pcr_, static_cast<int>(rows.size()), 1, s(pc, "extreme"), amber());
         }
         // Strikes: PCR and parity, by strike.
         std::map<double, std::pair<double, QJsonObject>> by;
@@ -770,71 +633,15 @@ private:
         }
     }
 
-    void paint_score() {
-        using namespace oi_engine_detail;
-        const QJsonObject sc = e_.value(QStringLiteral("score")).toObject();
-        const double v = d(sc, "value");
-        const QString label = s(sc, "label");
-        const QColor c = sc.value(QStringLiteral("uncertain")).toBool() || sc.value(QStringLiteral("conflicting")).toBool()
-                             ? QColor(0xE0, 0xB0, 0x4C) : oi_detail::tone(std::abs(v) >= 0.15 ? v : 0.0);
-        QStringList sup, ag, miss;
-        for (const auto& x : sc.value(QStringLiteral("supporting")).toArray()) sup << part_title(x.toString());
-        for (const auto& x : sc.value(QStringLiteral("against")).toArray()) ag << part_title(x.toString());
-        for (const auto& x : sc.value(QStringLiteral("missing")).toArray()) miss << part_title(x.toString());
-        QString t = QStringLiteral("<span style='font-size:15pt'><b>%1</b> %2</span> · pass %3")
-                        .arg(signed_num(v, 2), span(c, QStringLiteral("<b>%1</b>").arg(label.toHtmlEscaped())), as_of());
-        if (sc.value(QStringLiteral("conflicting")).toBool())
-            t += QStringLiteral(" · parts pull both ways: +%1 / −%2").arg(num(d(sc, "positive"), 2), num(d(sc, "negative"), 2));
-        if (sc.value(QStringLiteral("uncertain")).toBool())
-            t += QStringLiteral(" · RV 15m %1 at or above its 60-session p90 %2").arg(pct(d(sc, "rv_15m"), 1), pct(d(sc, "rv_cut"), 1));
-        t += QStringLiteral("<br>For: %1 · Against: %2").arg(sup.isEmpty() ? QStringLiteral("—") : sup.join(QStringLiteral(", ")),
-                                                             ag.isEmpty() ? QStringLiteral("—") : ag.join(QStringLiteral(", ")));
-        if (!miss.isEmpty()) t += QStringLiteral(" · Left out (no data): ") + miss.join(QStringLiteral(", "));
-        if (sc.value(QStringLiteral("near_expiry")).toBool())
-            t += QStringLiteral("<br><span style='color:#8A939E'>Within 2 days of expiry: OI, delta and PCR at half weight.</span>");
-        score_->setText(t);
-        const QJsonArray ps = sc.value(QStringLiteral("parts")).toArray();
-        parts_->setRowCount(static_cast<int>(ps.size()));
-        for (int i = 0; i < ps.size(); ++i) {
-            const QJsonObject p = ps[i].toObject();
-            const double scv = d(p, "score"), con = d(p, "contribution");
-            const int dir = p.value(QStringLiteral("direction")).toInt();
-            const bool have = std::isfinite(scv);
-            live_set(parts_, i, 0, part_title(s(p, "name")), have ? plain() : grey());
-            live_set(parts_, i, 1, raw_text(p.value(QStringLiteral("raw"))));
-            live_set(parts_, i, 2, !have ? QStringLiteral("no data") : dir > 0 ? QStringLiteral("▲ bullish") : dir < 0 ? QStringLiteral("▼ bearish") : QStringLiteral("— neutral"),
-                     have ? oi_detail::tone(dir) : grey());
-            live_set(parts_, i, 3, signed_num(scv, 2), oi_detail::tone(scv));
-            live_set(parts_, i, 4, num(d(p, "weight"), 1));
-            live_set(parts_, i, 5, signed_num(con, 3), oi_detail::tone(con));
-            live_set(parts_, i, 6, pct(d(p, "confidence")));
-            live_set(parts_, i, 7, s(p, "as_of").isEmpty() ? QStringLiteral("—") : s(p, "as_of"));
-            live_set(parts_, i, 8, s(p, "why"));
-            if (auto* item = parts_->item(i, 8)) {
-                item->setToolTip(s(p, "why"));
-                item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-            }
-            if (auto* item = parts_->item(i, 1)) item->setToolTip(raw_text(p.value(QStringLiteral("raw"))));
-        }
-        parts_->resizeColumnsToContents();
-        foot_->setText(QStringLiteral("<span style='color:#8A939E'>%1</span>").arg(s(sc, "status").toHtmlEscaped()));
-    }
-
-    QLabel* overview_ = nullptr;
     QLabel* oi_head_ = nullptr;
     QLabel* flow_head_ = nullptr;
     QLabel* opt_head_ = nullptr;
-    QLabel* score_ = nullptr;
-    QLabel* foot_ = nullptr;
     QComboBox* window_ = nullptr;
-    QTableWidget* trend_ = nullptr;
-    QTableWidget* levels_ = nullptr;
     QTableWidget* contracts_ = nullptr;
     QTableWidget* buckets_ = nullptr;
     QTableWidget* flow_ = nullptr;
     QTableWidget* pcr_ = nullptr;
     QTableWidget* parity_ = nullptr;
-    QTableWidget* parts_ = nullptr;
     QJsonObject e_;
     std::vector<Leg> legs_;
     QHash<QString, int> leg_of_;

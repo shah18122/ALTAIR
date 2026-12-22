@@ -781,6 +781,7 @@ if(ALTAIR_BUILD_TESTS)
         qt_add_executable(altair_oi_live_test
             tests/test_oi_live.cpp
             oi_live_panel.hpp
+            oi_trade_card.hpp
             oi_engine_view.hpp
             oi_common.hpp
             live_market.hpp

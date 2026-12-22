@@ -9,7 +9,7 @@ the nearest expiry still listed. The recorded days already used are left out of 
 are compared instead.
 
     python3 research/oi/study_live_fyers.py --data <altair-data> [--oi data/store/fyers_oi]
-        -> results/live_fyers_calls.csv, results/live_fyers_test.csv, RESULTS_LIVE_FYERS.md
+        -> results/live_fyers_calls.csv.gz, live_fyers_test.csv, live_fyers_sales.csv, RESULTS_LIVE_FYERS.md
 """
 from __future__ import annotations
 

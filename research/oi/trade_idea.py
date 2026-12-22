@@ -148,7 +148,7 @@ def idea(day: dt.date, underlying: str, m: pd.DataFrame, eod_rows: pd.DataFrame 
     if not out["suggest"]:
         out["why"] = "no option-selling rule makes money at real fills"
         return out
-    out.update(rule=pick["rule"], structure=pick["structure"], stop=pick["stop"],
+    out.update(name=tr.NAMES[pick["structure"]], rule=pick["rule"], structure=pick["structure"], stop=pick["stop"],
                backtest={k: pick.get(k) for k in BACKTEST})
     if eod_rows is None or eod_day is None:
         out.update(state="no data", why="no NSE close of the last session to pick the strikes from")
