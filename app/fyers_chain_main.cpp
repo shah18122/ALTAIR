@@ -239,8 +239,15 @@ int main(int argc, char** argv) {
                 std::printf("  %s: HTTP %u%s%s\n", symbol.c_str(), r->status, message ? ": " : "", message ? message->c_str() : "");
                 return Fetch::Failed;
             }
-            const auto parsed = altair::fyers_history::parse(r->body);
-            if (!parsed) { return Fetch::Failed; }
+            // One impossible or repeated candle (FYERS sends a few) must not cost the whole day's chain.
+            std::size_t bad = 0;
+            const auto parsed = altair::fyers_history::parse(r->body, &bad);
+            if (!parsed) {
+                const auto message = json_string(r->body, "message");
+                if (!oi) { std::printf("  %s: response refused%s%s\n", symbol.c_str(), message ? ": " : "", message ? message->c_str() : ""); }
+                return Fetch::Failed;        // a contract's refusal is counted below, an index's costs the day
+            }
+            if (bad > 0) { std::printf("  %s: %zu impossible or out-of-order candle(s) left out\n", symbol.c_str(), bad); }
             for (const auto& c : *parsed) {
                 if (!bars.empty() && c.ts_ns <= bars.back().ts_ns) { continue; }
                 bars.push_back({c.ts_ns, c.open, c.high, c.low, c.close, c.volume, c.oi_known ? c.oi : -1.0});
