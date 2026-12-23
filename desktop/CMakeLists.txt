@@ -783,6 +783,7 @@ if(ALTAIR_BUILD_TESTS)
             tests/test_oi_live.cpp
             oi_live_panel.hpp
             oi_trade_card.hpp
+            oi_uses_table.hpp
             oi_engine_view.hpp
             oi_common.hpp
             live_market.hpp

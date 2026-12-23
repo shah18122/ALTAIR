@@ -174,7 +174,7 @@ if(ALTAIR_HAVE_NET)
             --symbols NSE:SBIN-EQ,NSE:NIFTY50-INDEX --depth --seconds 5)
         add_test(NAME fyers_quotes_dry_run COMMAND altair_fyers_quotes
             --symbols-file ${CMAKE_SOURCE_DIR}/config/market_watch.txt
-            --symbols NSE:NIFTY26SEP25000CE)
+            --symbols NSE:NIFTY26SEP25000CE --option-chain NSE:NIFTY50-INDEX,NSE:NIFTYBANK-INDEX)
         add_test(NAME dataset_update_dry_run COMMAND altair_dataset_update)
         add_test(NAME fyers_history_dry_run COMMAND altair_fyers_history
             --symbol NSE:SBIN-EQ --from 2026-09-01 --to 2026-09-02

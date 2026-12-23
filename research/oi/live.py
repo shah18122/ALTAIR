@@ -24,24 +24,17 @@ group below is INFERRED from how OI, price, IV and volume moved, minute by minut
                      volume.
   before today       OI open at yesterday's close, at the writers' average entry that
                      positioning.TrappedBook keeps from the NSE files (else yesterday's close).
-  straddle sellers   both legs of one strike within a step of ATM gain OI in the same 15
-                     minutes while the legs' IV falls (rises: straddle buyers; IV unknown: the
-                     pair's premium decides). Both legs losing OI: sellers covering when IV
-                     rises, buyers leaving when it falls, then the other side. Sellers leaving
-                     one strike and adding at another in the same 15 minutes: a roll (25,600 ->
-                     25,650 after spot moved up).
-  strangle sellers   the same for an OTM call and the OTM put the same steps from ATM (1-5).
-  hedgers            in the same 15 minutes, in delta units: futures longs added while the OTM
-                     puts were net bought (buyers' new OI above writers': protected longs),
-                     futures shorts while OTM calls were net bought (protected shorts), futures
-                     longs while OTM calls were net written (covered calls). Each future once.
+  straddle rolls     both legs of one strike within a step of ATM gain OI in the same 15 minutes
+                     while the legs' IV falls (sellers; rises: buyers; IV unknown: the pair's premium
+                     decides). Sellers leaving one strike and adding at another in the same 15
+                     minutes: a roll (25,600 -> 25,650 after spot moved up).
   intraday traders   volume that did not change OI: 1 - |OI change| / volume, today and over
                      the last 15 minutes.
   trapped            every group whose mark to market is below zero at the live price.
 
 Mark to market is in rupees: units x (live - entry) for buyers and longs, (entry - live) for
 writers and shorts. Options are marked at the mid of their last quote (else the last trade).
-Groups overlap (a straddle seller is also a call writer and a put writer).
+How much of the OI is straddles, strangles, hedges with futures or naked: research/oi/uses.py.
 
 The direction forecast is the rule pre-registered in research/oi/HYPOTHESES_LIVE.md, nothing
 else; research/oi/study_live.py tests it on the recorded sessions.
@@ -59,8 +52,7 @@ import positioning as pz
 
 INDEX_OF = {"NIFTY": "NSE:NIFTY50-INDEX", "BANKNIFTY": "NSE:NIFTYBANK-INDEX"}
 VIX = "NSE:INDIAVIX-INDEX"
-WINDOW = 15          # minutes: pairs, rolls, hedges and the "last 15 minutes" columns
-STRANGLE_STEPS = 5
+WINDOW = 15          # minutes: straddle rolls and the "last 15 minutes" columns
 FORECAST_LOOKBACK = 30
 FORECAST_STRIKES = 5
 FORECAST_TIMES = [dt.time(9, 45), dt.time(10, 15), dt.time(10, 45), dt.time(11, 15), dt.time(11, 45),
@@ -382,14 +374,11 @@ class LiveDay:
         px = s["px"][i0:i1]
         tot = float(np.nansum(add))
         vw = float(np.nansum(px * add) / tot) if tot > 0 else float(np.nanmean(s["close"][i0:i1]))
-        dl = s["delta"][i0:i1]
         iv0 = float(s["iv"][i0 - 1]) if i0 > 0 else c.s.get("iv0", math.nan)
         return {"doi": float(s["oi"][i1 - 1] - self.oi_at(sym, t0)), "p0": self.px_at(sym, t0), "p1": float(s["close"][i1 - 1]),
                 "div": float(s["iv"][i1 - 1]) - iv0 if np.isfinite(iv0) and np.isfinite(s["iv"][i1 - 1]) else math.nan,
-                "vwap": vw, "add_w": float(np.nansum(s["add_w"][i0:i1])), "add_b": float(np.nansum(s["add_b"][i0:i1])),
-                "volume": float(np.nansum(s["volume"][i0:i1])), "fresh": float(np.nansum(s["fresh"][i0:i1])),
-                "squared": float(np.nansum(s["squared"][i0:i1])),
-                "delta": float(np.nanmean(dl)) if np.isfinite(dl).any() else math.nan}
+                "vwap": vw, "volume": float(np.nansum(s["volume"][i0:i1])), "fresh": float(np.nansum(s["fresh"][i0:i1])),
+                "squared": float(np.nansum(s["squared"][i0:i1]))}
 
     # -- one index
     def contracts(self, underlying: str) -> tuple[list[Contract], list[Contract], str | None]:
@@ -421,12 +410,8 @@ class LiveDay:
                      "vix": float(vix["close"][-1]) if vix is not None and len(vix["t"]) else None, "expiry": exp, "step": step,
                      "atm": float(round(spot / step) * step) if np.isfinite(spot) and np.isfinite(step) else None}
         out["future"] = self._future_view(futs, end)
-        groups = self._groups(opts, futs)
-        pairs = self._pairs(opts, step, underlying)
-        hedge = self._hedgers(opts, futs, step, underlying)
-        out["groups"] = groups + pairs["groups"] + hedge["groups"]
-        out["straddle"] = pairs["straddle"]
-        out["hedgers"] = hedge["summary"]
+        out["groups"] = self._groups(opts, futs)
+        out["straddle"] = self._straddles(opts, step, underlying)
         out["intraday"] = self._intraday(opts, futs, end)
         out["flows"] = self._flows(opts, futs, end, out["atm"], step)
         out["strikes"] = self._strikes(opts, end)
@@ -514,23 +499,17 @@ class LiveDay:
                     grp("Futures shorts before today", [(f, f.before_short)], -1, "carried")]
         return out
 
-    # -- 15-minute windows: straddles, strangles, rolls
-    def _pairs(self, opts: list[Contract], step: float, underlying: str) -> dict:
+    # -- 15-minute windows: where straddles are written, and rolls
+    def _straddles(self, opts: list[Contract], step: float, underlying: str) -> dict:
         by = {(c.strike, c.kind): c for c in opts}
-        books = {"ss": {}, "sb": {}, "gs": {}, "gb": {}}   # straddle sellers/buyers, strangle sellers/buyers
+        sellers, buyers = {}, {}                           # strike -> Book of pairs
         rolls, centres, latest = [], [], None
-        empty = {"straddle": {"centre": None, "centre_first": None, "latest": None, "centres": [], "rolls": []}, "groups": []}
-        if not np.isfinite(step) or not opts:
-            return empty | {"groups": self._pair_groups(books, by)}
 
-        def legs_of(key, strangle: bool):
-            return (by.get((key[1], "call")), by.get((key[0], "put"))) if strangle else (by.get((key, "call")), by.get((key, "put")))
-
-        def pair_step(key, strangle: bool, may_add: bool, t0, t1) -> tuple[float, float]:
-            ce, pe = legs_of(key, strangle)
-            if ce is None or pe is None:
-                return 0.0, 0.0
-            a, b = self.window(ce.sym, t0, t1), self.window(pe.sym, t0, t1)
+        def pair_step(k, may_add: bool, t0, t1) -> tuple[float, float]:
+            """(pairs sellers added, pairs sellers closed) at strike k in [t0, t1)."""
+            ce, pe = by.get((k, "call")), by.get((k, "put"))
+            a = self.window(ce.sym, t0, t1) if ce is not None and pe is not None else None
+            b = self.window(pe.sym, t0, t1) if a is not None else None
             if a is None or b is None:
                 return 0.0, 0.0
             # IV of the two legs fell = sellers, rose = buyers (a big move lifts a pair's premium
@@ -543,30 +522,29 @@ class LiveDay:
                 if not (np.isfinite(prem0) and np.isfinite(prem1)):
                     return 0.0, 0.0
                 down = prem1 <= prem0
-            sell, buy = (books["gs"], books["gb"]) if strangle else (books["ss"], books["sb"])
             if may_add and a["doi"] > 0 and b["doi"] > 0:
                 n = min(a["doi"], b["doi"])
-                (sell if down else buy).setdefault(key, Book()).add(n, a["vwap"] + b["vwap"])
+                (sellers if down else buyers).setdefault(k, Book()).add(n, a["vwap"] + b["vwap"])
                 return (n if down else 0.0), 0.0
             if a["doi"] < 0 and b["doi"] < 0:
                 # IV up: sellers covering; IV down: buyers leaving. Each side's book first, then the other.
                 n = min(-a["doi"], -b["doi"])
-                first, second = (buy, sell) if down else (sell, buy)
-                got1 = first[key].take(n) if key in first else 0.0
-                got2 = second[key].take(n - got1) if key in second else 0.0
-                return 0.0, (got1 if first is sell else got2)
+                first, second = (buyers, sellers) if down else (sellers, buyers)
+                got1 = first[k].take(n) if k in first else 0.0
+                got2 = second[k].take(n - got1) if k in second else 0.0
+                return 0.0, (got1 if first is sellers else got2)
             return 0.0, 0.0
 
-        for t0, t1 in self.windows():
+        for t0, t1 in self.windows() if np.isfinite(step) and opts else []:
             s0 = self.spot_at(underlying, t0)
             if not np.isfinite(s0):
                 continue
             atm = round(s0 / step) * step
             near = [atm - step, atm, atm + step]
-            keys = sorted(set(near) | {k for k, bk in books["ss"].items() if bk.units > 0} | {k for k, bk in books["sb"].items() if bk.units > 0})
+            keys = sorted(set(near) | {k for book in (sellers, buyers) for k, bk in book.items() if bk.units > 0})
             added_at, removed_at = {}, {}
             for k in keys:
-                a, r = pair_step(k, False, k in near, t0, t1)
+                a, r = pair_step(k, k in near, t0, t1)
                 if a > 0:
                     added_at[k] = a
                 if r > 0:
@@ -578,102 +556,11 @@ class LiveDay:
                 if ko != kn:
                     rolls.append({"time": min(t1, self.now + MIN).strftime("%H:%M"), "from": ko, "to": kn,
                                   "units": min(removed_at[ko], added_at[kn]), "spot": s0})
-            sym_keys = [(atm - j * step, atm + j * step) for j in range(1, STRANGLE_STEPS + 1)]
-            gkeys = list(dict.fromkeys(sym_keys + [k for k, bk in books["gs"].items() if bk.units > 0]
-                                       + [k for k, bk in books["gb"].items() if bk.units > 0]))
-            for k in gkeys:
-                pair_step(k, True, k in sym_keys, t0, t1)
-            live = {k: bk.units for k, bk in books["ss"].items() if bk.units > 0}
+            live = {k: bk.units for k, bk in sellers.items() if bk.units > 0}
             if live:
                 centres.append({"time": min(t1, self.now + MIN).strftime("%H:%M"), "strike": max(live, key=live.get)})
-        return {"straddle": {"centre": centres[-1]["strike"] if centres else None,
-                             "centre_first": centres[0]["strike"] if centres else None, "latest": latest,
-                             "centres": centres, "rolls": rolls},
-                "groups": self._pair_groups(books, by)}
-
-    @staticmethod
-    def _pair_groups(books: dict, by: dict) -> list[dict]:
-        def mtm(name: str, bk: dict, sign: int, strangle: bool) -> dict:
-            units = entry = nowv = val = 0.0
-            where = []
-            d: dict = {}
-            for key, x in bk.items():
-                ce, pe = (by.get((key[1], "call")), by.get((key[0], "put"))) if strangle else (by.get((key, "call")), by.get((key, "put")))
-                if x.units <= 0 or ce is None or pe is None or not (np.isfinite(ce.last) and np.isfinite(pe.last)):
-                    continue
-                prem = ce.last + pe.last
-                units += x.units
-                entry += x.units * x.avg
-                nowv += x.units * prem
-                val += sign * x.units * (prem - x.avg)
-                for leg in (ce, pe):
-                    d.setdefault(leg.sym, [0.0, 0.0])
-                    d[leg.sym][0] += sign * x.units
-                    d[leg.sym][1] += x.units
-                where.append({"strike": f"{key[0]:.0f}/{key[1]:.0f}" if strangle else key, "units": x.units, "entry": x.avg,
-                              "now": prem, "mtm": sign * x.units * (prem - x.avg)})
-            where.sort(key=lambda w: -w["units"])
-            d = {k: [v[0], v[1] / units] for k, v in d.items()} if units else {}
-            return {"name": name, "kind": "pairs", "units": units, "entry": entry / units if units else None,
-                    "now": nowv / units if units else None, "mtm": val, "where": where[:4], "d": d}
-        return [mtm("Straddle sellers", books["ss"], -1, False), mtm("Straddle buyers", books["sb"], 1, False),
-                mtm("Strangle sellers", books["gs"], -1, True), mtm("Strangle buyers", books["gb"], 1, True)]
-
-    def _hedgers(self, opts: list[Contract], futs: list[Contract], step: float, underlying: str) -> dict:
-        names = {"protected_longs": "Hedged longs (fut + puts bought)", "protected_shorts": "Hedged shorts (fut + calls bought)",
-                 "covered_calls": "Covered calls (fut + calls written)"}
-        recs = {k: [] for k in names}
-        gross = {"fut": 0.0}
-        f = futs[0] if futs else None
-        if f is not None and opts and np.isfinite(step):
-            for t0, t1 in self.windows():
-                fw = self.window(f.sym, t0, t1)
-                s0 = self.spot_at(underlying, t0)
-                if fw is None or not np.isfinite(s0):
-                    continue
-                atm = round(s0 / step) * step
-                # Net new flow on the OTM side, in delta units: buyers' new OI minus writers'.
-                legs = {"put": [], "call": []}
-                for c in opts:
-                    if not ((c.kind == "put" and c.strike < atm) or (c.kind == "call" and c.strike > atm)):
-                        continue
-                    lw = self.window(c.sym, t0, t1)
-                    if lw is None or not np.isfinite(lw["delta"]):
-                        continue
-                    legs[c.kind].append((c, lw["add_b"] - lw["add_w"], abs(lw["delta"]), lw["vwap"]))
-                net = {k: sum(n * d for _, n, d, _ in v) for k, v in legs.items()}
-                free = {"long": fw["add_b"], "short": fw["add_w"]}     # each future unit counted once
-                gross["fut"] += fw["add_b"] + fw["add_w"]
-                for key, side, leg, want, fsign in (("protected_longs", "long", "put", 1, 1), ("protected_shorts", "short", "call", 1, -1),
-                                                    ("covered_calls", "long", "call", -1, 1)):
-                    dl = want * net[leg]               # > 0: the OTM side was net bought (want 1) / written (want -1)
-                    h = min(free[side], dl)
-                    if h <= 0:
-                        continue
-                    free[side] -= h
-                    k = h / dl
-                    recs[key].append({"units": h, "fut_entry": fw["vwap"], "fsign": fsign,
-                                      "legs": [(c, abs(n) * k, px, want) for c, n, _, px in legs[leg] if np.sign(n) == want]})
-        groups, summary = [], {}
-        for key, name in names.items():
-            units = sum(r["units"] for r in recs[key])
-            val = 0.0
-            d: dict = {}
-            if f is not None:
-                for r in recs[key]:
-                    val += r["fsign"] * r["units"] * (f.last - r["fut_entry"])
-                    val += sum(sg * n * (c.last - px) for c, n, px, sg in r["legs"] if np.isfinite(c.last))
-                    d.setdefault(f.sym, [0.0, 1.0])[0] += r["fsign"] * r["units"]
-                    for c, n, px, sg in r["legs"]:
-                        if np.isfinite(c.last):
-                            d.setdefault(c.sym, [0.0, 0.0])[0] += sg * n
-            groups.append({"name": name, "kind": "hedgers", "units": units,
-                           "entry": sum(r["units"] * r["fut_entry"] for r in recs[key]) / units if units else None,
-                           "now": f.last if units and f is not None else None, "mtm": val if units else 0.0, "where": [],
-                           "d": d if units else {}})
-            summary[key] = units
-        summary["share_of_new_futures"] = sum(summary[k] for k in names) / gross["fut"] if gross["fut"] > 0 else None
-        return {"summary": summary, "groups": groups}
+        return {"centre": centres[-1]["strike"] if centres else None, "centre_first": centres[0]["strike"] if centres else None,
+                "latest": latest, "centres": centres, "rolls": rolls}
 
     def _intraday(self, opts: list[Contract], futs: list[Contract], end) -> dict:
         out = {}

@@ -6,8 +6,9 @@
 #
 # The service reads the recorder's tape (altair_store decode into /dev/shm, nice 19) and writes
 # data/live/oi_monitor/live.json for the desktop's OI live tab: today's trade ideas already at 09:14, the
-# rest from 09:15. A trade idea's strike outside the recorder's symbols is priced from FYERS minute history
-# (altair_fyers_history, one request a minute per strike). It never touches the feed and orders nothing.
+# rest from 09:15. Outside the recorder's symbols it asks FYERS: minute history for a trade idea's strike
+# (altair_fyers_history, one request a minute per strike) and the option chain for the other strikes' OI
+# (altair_fyers_quotes, one an index and minute). It never touches the feed and orders nothing.
 # Undo:  systemctl --user disable --now altair-oi-live.timer altair-oi-live.service
 #        rm ~/.config/systemd/user/altair-oi-live.{service,timer}
 set -euo pipefail

@@ -2,26 +2,28 @@
 // data/live/oi_monitor/live.json (ops/linux/oi_live.py, every minute 09:15-15:31 IST from the recorder's
 // tape, the trade ideas already at 09:14), top to bottom:
 //   1. today's option-selling trade idea for NIFTY and BANKNIFTY, with its live result (oi_trade_card.hpp);
-//   2. the market in three lines: spot and OI walls, the 30-minute direction call with its record
+//   2. what the OI is used for, both indices: straddles, strangles, hedges, naked (oi_uses_table.hpp);
+//   3. the market in three lines: spot and OI walls, the 30-minute direction call with its record
 //      (research/oi/HYPOTHESES_LIVE.md), and who is doing what;
-//   3. who holds what: each group's position, entry and Rs mark to market;
-//   4. OI by strike.
+//   4. who holds what: each group's position, entry and Rs mark to market;
+//   5. OI by strike.
 // "Details" adds the rest: closed / booked and fresh / squared columns, intraday share, straddle rolls, and
 // the engine's OI analysis, order flow and options analytics (oi_engine_view.hpp). Every group is inferred:
 // OI is anonymous.
 //
 // TICK BY TICK BETWEEN PASSES. With the Terminal's price stream (set_stream) every tick moves
 // what follows the feed: each trade idea's result, each strike's price, OI, OI change and fresh/squared
-// units, the spot and each group's "now" and MTM. The base is the feed as it stood
-// when the monitor read the tape (live.json "as_of", from the ticks this tab kept), so a new
-// pass lands where the ticks already were. Who holds what (units, entry, closed) moves only with
-// the passes. Reads a file and the stream; places nothing.
+// units, the spot, each group's "now" and MTM, and the sellers' profit or loss of each use of the OI. The
+// base is the feed as it stood when the monitor read the tape (live.json "as_of", from the ticks this tab
+// kept), so a new pass lands where the ticks already were. Units, entries and closed positions move only
+// with the passes. Reads a file and the stream; places nothing.
 #pragma once
 
 #include "live_market.hpp"
 #include "oi_common.hpp"
 #include "oi_engine_view.hpp"
 #include "oi_trade_card.hpp"
+#include "oi_uses_table.hpp"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -131,7 +133,10 @@ public:
             ideas->addWidget(cards_[i], 1);
         }
         v->addLayout(ideas);
-        // 2. The market of one index.
+        // 2. What the OI is used for, both indices.
+        uses_ = new OiUsesTable(kIndices, this);
+        v->addWidget(uses_);
+        // 3. The market of one index.
         auto* bar = new QHBoxLayout;
         index_ = new QComboBox(this);
         for (const char* u : kIndices) index_->addItem(QLatin1String(u));
@@ -152,7 +157,7 @@ public:
         right->addWidget(stamp_label_, 0, Qt::AlignRight);
         bar->addLayout(right);
         v->addLayout(bar);
-        // 3 and 4. Who holds what, and OI by strike.
+        // 4 and 5. Who holds what, and OI by strike.
         auto* split = new QSplitter(Qt::Vertical, this);
         groups_ = make_live_table(8, {QStringLiteral("Who (inferred)"), QStringLiteral("Units"), QStringLiteral("Entry"),
                                       QStringLiteral("Now"), QStringLiteral("MTM ₹"), QStringLiteral("Closed"),
@@ -160,7 +165,7 @@ public:
                                   split);
         groups_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         groups_->setToolTip(QStringLiteral("Writers/buyers: new OI while IV fell / rose. Closed: units the group closed today "
-                                           "(OI that fell), Realized: what that booked. Groups overlap. Red = losing (trapped). "
+                                           "(OI that fell), Realized: what that booked. Red = losing (trapped). "
                                            "Now and MTM move every tick."));
         split->addWidget(groups_);
         strikes_ = make_live_table(15, {QStringLiteral("CE 15m"), QStringLiteral("CE today"), QStringLiteral("CE fresh/sq"),
@@ -267,6 +272,7 @@ public:
     [[nodiscard]] OiEngineView* engine() const noexcept { return engine_; }
     [[nodiscard]] QTableWidget* strikes() const noexcept { return strikes_; }
     [[nodiscard]] const OiTradeCard* card(int i) const { return cards_[static_cast<std::size_t>(i)]; }
+    [[nodiscard]] const OiUsesTable* uses() const noexcept { return uses_; }
     [[nodiscard]] QString market() const { return market_->text(); }
     [[nodiscard]] QString detail() const { return detail_->text(); }
     /// Details on: every column and the engine's sections.
@@ -407,15 +413,16 @@ private:
         watched_.clear();
         eng_tok_.clear();
         card_tok_.clear();
+        uses_tok_.clear();
         shown_on_ = today();
         status_->setText(doc_.isEmpty() ? QString()
                                         : QStringLiteral("Who holds what is inferred from OI, volume and IV. Trade ideas are paper: nothing is ordered."));
         for (std::size_t i = 0; i < kIndices.size(); ++i) {
-            QJsonObject t;
-            for (const auto& x : doc_.value(QStringLiteral("indices")).toArray())
-                if (x.toObject().value(QStringLiteral("symbol")).toString() == QLatin1String(kIndices[i]))
-                    t = x.toObject().value(QStringLiteral("trade")).toObject();
-            cards_[i]->set_trade(t, doc_.value(QStringLiteral("day")).toString(), shown_on_);
+            QJsonObject x;
+            for (const auto& o : doc_.value(QStringLiteral("indices")).toArray())
+                if (o.toObject().value(QStringLiteral("symbol")).toString() == QLatin1String(kIndices[i])) x = o.toObject();
+            cards_[i]->set_trade(x.value(QStringLiteral("trade")).toObject(), doc_.value(QStringLiteral("day")).toString(), shown_on_);
+            uses_->set_uses(i, x.value(QStringLiteral("uses")).toObject(), x.value(QStringLiteral("px")).toObject());
         }
         engine_->set_engine(s.value(QStringLiteral("engine")).toObject());
         if (s.isEmpty()) {
@@ -554,6 +561,11 @@ private:
                     card_tok_.insert(t, {i, sym});
                     watched_.insert(t);
                 }
+        for (const QString& sym : uses_->symbols())
+            if (const quint32 t = token_of_.value(sym, 0u); t != 0) {
+                uses_tok_.insert(t, sym);
+                watched_.insert(t);
+            }
         px_.clear();
         const QJsonObject px = s.value(QStringLiteral("px")).toObject();
         for (auto it = px.begin(); it != px.end(); ++it)
@@ -582,7 +594,8 @@ private:
         using namespace oi_detail;
         using namespace oi_live_detail;
         paint_pending_ = false;
-        if ((!force && !isVisible()) || (legs_.empty() && eng_tok_.isEmpty() && card_tok_.isEmpty()) || cur_.isEmpty()) return;
+        if ((!force && !isVisible()) || (legs_.empty() && eng_tok_.isEmpty() && card_tok_.isEmpty() && uses_tok_.isEmpty()) || cur_.isEmpty())
+            return;
         const QColor red = bad(), plain = oi_detail::plain();
         double cf = 0, cq = 0, pf = 0, pq = 0, ff = 0, fq = 0;   // since the pass: calls, puts, future
         std::int64_t newest = 0;
@@ -593,6 +606,10 @@ private:
             cards_[it.value().first]->live(it.value().second, static_cast<double>(p->last_paise) / 100.0);
         }
         for (OiTradeCard* c : cards_) c->paint();
+        for (auto it = uses_tok_.cbegin(); it != uses_tok_.cend(); ++it)
+            if (const LivePrice* p = live_price(it.key()); p != nullptr && p->last_paise > 0)
+                uses_->live(it.value(), static_cast<double>(p->last_paise) / 100.0);
+        uses_->paint();
         for (auto& L : legs_) {
             const LivePrice* p = live_price(L.token);
             if (p == nullptr) continue;
@@ -676,6 +693,7 @@ private:
 
     QString root_;
     std::array<OiTradeCard*, kIndices.size()> cards_{};
+    OiUsesTable* uses_ = nullptr;
     QComboBox* index_ = nullptr;
     QPushButton* details_ = nullptr;
     QLabel* stamp_label_ = nullptr;
@@ -705,6 +723,7 @@ private:
     QSet<quint32> watched_;
     QHash<quint32, QString> eng_tok_;   ///< the engine's contracts on the feed
     QHash<quint32, std::pair<std::size_t, QString>> card_tok_;   ///< the trade ideas' legs on the feed: card, symbol
+    QHash<quint32, QString> uses_tok_;  ///< the contracts that move a profit or loss in uses_
     quint32 spot_token_ = 0;
     bool paint_pending_ = false;
     qint64 last_paint_ms_ = 0;
