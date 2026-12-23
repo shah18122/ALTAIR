@@ -5,7 +5,7 @@
 //     read every few seconds from the files the feed, the engine and the LIVE
 //     switch write (data/live/feed_status.json, data/live/engine_state.json,
 //     data/live_trading.json, data/kill_request.json, data/live/ops_alerts.json).
-//   * Go to: the ten main screens, one click each.
+//   * Go to: ten of the main screens, in the sidebar's order, one click each.
 //   * Right now: the same state in one line each.
 //
 // Reads files; places nothing.
@@ -248,15 +248,15 @@ public:
         struct Go { int page; const char* label; const char* line; };
         static const Go go[] = {
             {2, "Terminal", "Watch, depth, orders"},
-            {45, "Option Chain", "Live chain and IV"},
+            {45, "Option Chain", "Chain, IV, surface"},
             {42, "Order Book", "OBI and the tape"},
+            {48, "OI Live", "OI and today's ideas"},
             {47, "Live Models", "What each model holds"},
             {32, "Scoreboard", "Which models pass"},
+            {46, "Simulator", "Replay a recorded day"},
             {39, "Trades", "Every trade and why"},
-            {13, "Vol Forecasts", "IV vs RV"},
             {15, "Risk", "Exposure and limits"},
             {44, "Data & Recorder", "Feed, recorder, jobs"},
-            {34, "Broker", "FYERS session"},
         };
         int i = 0;
         for (const Go& g : go) {

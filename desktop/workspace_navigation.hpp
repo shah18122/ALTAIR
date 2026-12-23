@@ -20,7 +20,7 @@
 namespace altair::ui {
 /// The rail's icon for a sidebar group (kNavigationGroups order).
 [[nodiscard]] inline QString nav_group_icon_name(int group) {
-    static const char* const k[] = {"today", "terminal", "score", "risk", "data", "lab"};
+    static const char* const k[] = {"today", "terminal", "live", "trades", "data", "archive"};
     return group >= 0 && group < 6 ? QString::fromLatin1(k[group]) : QStringLiteral("page");
 }
 class WorkspaceNavigation final : public QWidget {
@@ -132,7 +132,7 @@ public:
         tree_->setIndentation(0);
         tree_->setRootIsDecorated(false);
         tree_->setAnimated(true);
-        tree_->setUniformRowHeights(true);
+        tree_->setUniformRowHeights(false);   // Home's header is a thin gap
         tree_->setExpandsOnDoubleClick(false);
         tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         tree_->setIconSize(QSize(18, 18));
@@ -406,9 +406,16 @@ private:
             item->setToolTip(0, nav_page_id(index));
             pages_[static_cast<std::size_t>(index)] = item;
         }
-        // The Lab is collapsed: say how much is inside.
-        if (auto* lab = groups_[kLabGroup]; lab != nullptr && lab->childCount() > 0)
-            lab->setText(0, QStringLiteral("  LAB  \u00B7  %1 pages").arg(lab->childCount()));
+        // The Archive is collapsed: say how much is inside, and what it is.
+        if (auto* lab = groups_[kLabGroup]; lab != nullptr && lab->childCount() > 0) {
+            lab->setText(0, QStringLiteral("  ARCHIVE  \u00B7  %1").arg(lab->childCount()));
+            lab->setToolTip(0, QStringLiteral("Tested and failed, or retired. Kept for reference; nothing here trades."));
+        }
+        // Home holds one screen: its header would only repeat it, so it is a thin gap.
+        if (auto* home = groups_[0]; home != nullptr) {
+            home->setText(0, QString{});
+            home->setSizeHint(0, QSize(0, 6));
+        }
         applying_ = false;
         select_page(state_.page);
     }

@@ -18,7 +18,7 @@ market may move.
 | `timeframes.py` | The option-selling trade by holding period, shared by the study and the Simulator's `oi_options` |
 | `HYPOTHESES_TIMEFRAMES.md`, `study_timeframes.py` -> `RESULTS_TIMEFRAMES.md`, `results/timeframes_trials.csv` | Option selling across holding periods, with and without OI: gross, net, every trade |
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
-| `../../desktop/oi_live_panel.hpp`, `oi_trade_card.hpp`, `oi_engine_view.hpp` | Models > Vol Forecasts > **OI live** tab: one page, tick by tick between the monitor's passes |
+| `../../desktop/oi_live_panel.hpp`, `oi_trade_card.hpp`, `oi_engine_view.hpp` | Market > **OI Live** screen: one page, tick by tick between the monitor's passes |
 | `trades.py`, `trade_idea.py` | The option-selling trade ideas: the rules' maths, and today's idea per index with its live result (run by `oi_live.py`) |
 | `HYPOTHESES_TRADES.md`, `study_trades.py` -> `RESULTS_TRADES.md`, `results/trades_trials.csv`, `results/trade_picks.json` | Which option-selling rule each index shows: 64 rules on 2019-26, real fills on FYERS minutes, and whether the EMA pays |
 | `engine.py`, `../../config/market_engine.json` | The unified market engine inside each live pass: integrity, trend per timeframe, dynamic levels, OI classes with evidence and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, parity check, order flow, weighted score (descriptive) |
