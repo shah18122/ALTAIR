@@ -3,9 +3,12 @@
 // Feeds the GETS screens in the desktop Terminal: underlying spot and option
 // LTPs for the Greek market watch, and change / OHLC / previous close for the
 // top-movers and index-information tabs. One GET per 50 symbols on
-// /data/quotes; no order, socket or account endpoint is present in this
-// binary. The desktop launches it and reads what it wrote, the same boundary
-// as every other broker helper (desktop/ may not link broker/).
+// /data/quotes. --option-chain adds one GET per underlying for its nearest
+// expiry's chain with OI (/data/options-chain-v3): ops/linux/oi_live.py reads
+// the strikes the feed does not carry from it. No order, socket or account
+// endpoint is present in this binary. The desktop launches it and reads what
+// it wrote, the same boundary as every other broker helper (desktop/ may not
+// link broker/).
 //
 // OUTPUT (data/fyers_quotes.json):
 //   { "schema_version": 1, "broker": "FYERS", "fetched_at_unix": N,
@@ -32,6 +35,7 @@ namespace {
 
 /// Refuse rather than quietly drop symbols past this (ten requests).
 constexpr std::size_t kMaxSymbols = 10 * altair::fyers::kQuotesMaxSymbols;
+constexpr std::size_t kMaxChains = 10;
 
 struct QuoteSession {
     std::string client_id;
@@ -187,13 +191,15 @@ void add_list(std::vector<std::string>& out, std::string_view list) {
 void usage(const char* executable) {
     std::printf(
         "  Snapshot READ-ONLY FYERS market quotes.\n\n"
-        "    %s [--symbols A,B,...] [--symbols-file PATH] [--out PATH] [--go]\n\n"
+        "    %s [--symbols A,B,...] [--symbols-file PATH] [--option-chain A,B,...]\n"
+        "        [--out PATH] [--go]\n\n"
         "    --symbols LIST       comma-separated FYERS tickers (repeatable)\n"
         "    --symbols-file PATH  one ticker per line, '#' comments\n"
         "                         (the desktop passes config/market_watch.txt)\n"
+        "    --option-chain LIST  underlyings whose nearest option chain to fetch\n"
         "    --out PATH           output (default data/fyers_quotes.json)\n"
         "    --go                 perform the GET requests; otherwise dry-run\n\n"
-        "  One /data/quotes request per 50 symbols, at most %zu symbols.\n",
+        "  One /data/quotes request per 50 symbols, at most %zu symbols; one per option chain.\n",
         executable, kMaxSymbols);
 }
 
@@ -201,13 +207,14 @@ void usage(const char* executable) {
 
 int main(int argc, char** argv) {
     std::string output = source_path("data/fyers_quotes.json");
-    std::vector<std::string> symbols;
+    std::vector<std::string> symbols, chains;
     bool go = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--help") == 0) { usage(argv[0]); return 0; }
         if (std::strcmp(argv[i], "--go") == 0) { go = true; continue; }
         if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) { output = argv[++i]; continue; }
         if (std::strcmp(argv[i], "--symbols") == 0 && i + 1 < argc) { add_list(symbols, argv[++i]); continue; }
+        if (std::strcmp(argv[i], "--option-chain") == 0 && i + 1 < argc) { add_list(chains, argv[++i]); continue; }
         if (std::strcmp(argv[i], "--symbols-file") == 0 && i + 1 < argc) {
             const std::string path = argv[++i];
             if (!add_file(symbols, path)) {
@@ -220,13 +227,14 @@ int main(int argc, char** argv) {
         usage(argv[0]);
         return 2;
     }
-    if (symbols.empty()) {
-        std::printf("  no symbols: pass --symbols or --symbols-file\n");
+    if (symbols.empty() && chains.empty()) {
+        std::printf("  no symbols: pass --symbols, --symbols-file or --option-chain\n");
         return 2;
     }
-    if (symbols.size() > kMaxSymbols) {
-        std::printf("  %zu symbols requested; the limit is %zu. Nothing was sent.\n",
-                    symbols.size(), kMaxSymbols);
+    if (symbols.size() > kMaxSymbols || chains.size() > kMaxChains) {
+        std::printf("  %zu symbols and %zu option chains requested; the limits are %zu and %zu."
+                    " Nothing was sent.\n",
+                    symbols.size(), chains.size(), kMaxSymbols, kMaxChains);
         return 2;
     }
 
@@ -244,9 +252,17 @@ int main(int argc, char** argv) {
         }
         targets.push_back(*target);
     }
+    for (const auto& underlying : chains) {
+        const auto target = altair::fyers::option_chain_target(underlying);
+        if (!target) {
+            std::printf("  %s cannot form an option-chain request; nothing was sent.\n", underlying.c_str());
+            return 2;
+        }
+        targets.push_back(*target);
+    }
 
-    std::printf("  FYERS quotes -> %s\n\n  %zu symbols in %zu request(s)\n",
-                output.c_str(), symbols.size(), targets.size());
+    std::printf("  FYERS quotes -> %s\n\n  %zu symbols and %zu option chains in %zu request(s)\n",
+                output.c_str(), symbols.size(), chains.size(), targets.size());
     for (const auto& t : targets)
         std::printf("    GET https://api-t1.fyers.in%.*s%s\n",
                     static_cast<int>(t.size() > 96 ? 96 : t.size()), t.c_str(),
@@ -282,7 +298,7 @@ int main(int argc, char** argv) {
         if (embeddable(r)) ++ok;
         responses.push_back(std::move(r));
     }
-    if (!write_quotes(output, std::time(nullptr), symbols.size(), responses)) {
+    if (!write_quotes(output, std::time(nullptr), symbols.size() + chains.size(), responses)) {
         std::printf("\n  could not replace %s.\n", output.c_str());
         return 1;
     }

@@ -15,7 +15,9 @@ and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, put-call par
 weighted score with every part shown, under each index's "engine" key. Then today's option-selling
 trade idea (research/oi/trade_idea.py: the rule that passed research/oi/HYPOTHESES_TRADES.md), its
 stops and its live result, under "trade"; before 09:15 the idea alone, so its strikes are on screen
-ahead of the 09:16 sale.
+ahead of the 09:16 sale. And what the OI is used for (research/oi/uses.py: straddles, strangles, hedges with
+futures, naked; opened today or carried), under "uses", on every strike: the feed carries the ones near the
+money, FYERS's option chain the rest (one request an index and pass).
 
     ops/linux/oi_live.py                      # dry run: what it would read and write
     ops/linux/oi_live.py --go                 # loop 09:15-15:31 IST, then exit (the user timer)
@@ -32,14 +34,17 @@ WRITES
                                                 engine's 60-session percentiles), added at the close
     data/research/oi/live/trade_ideas.csv       each day's finished trade idea and its result, one lot
                                                 after costs (the forward record of the backtest)
+    data/research/oi/live/uses.json             the split of the open OI at the last close, rolled each morning
+                                                over the days altair_fyers_chain has saved since
 
 Between passes the tab moves every number that follows the price feed by itself, tick by tick
 (desktop/oi_live_panel.hpp): live.json names each contract's feed symbol ("sym_ce", "sym_pe",
 future "fyers", "spot_fyers"), the prices it was marked at ("px"), each group's MTM per rupee of
 each leg ("d": {symbol: [mtm per rupee, weight in "now"]}) and "as_of", when the tape was read.
 
-No orders and no connection to the price service. It reads files; the one thing it asks FYERS for is the
-day's minutes of a trade idea's leg whose strike the feed does not carry (altair_fyers_history, read-only).
+No orders and no connection to the price service. It reads files; it asks FYERS, read-only, for what the feed
+does not carry: the day's minutes of a trade idea's leg (altair_fyers_history) and the OI of the strikes further
+from the money (altair_fyers_quotes --option-chain).
 """
 from __future__ import annotations
 
@@ -69,6 +74,7 @@ import engine  # noqa: E402
 import live  # noqa: E402
 import positioning as pz  # noqa: E402
 import trade_idea  # noqa: E402
+import uses  # noqa: E402
 
 LIVE_JSON = ROOT / "data" / "live" / "oi_monitor" / "live.json"
 OUT = ROOT / "data" / "research" / "oi" / "live"
@@ -79,6 +85,9 @@ FC_COLS = ["day", "symbol", "t", "made", "F", "W", "D", "spot", "spot_after", "m
 ENGINE_HISTORY = OUT / "engine_history.csv"
 TRADE_LOG = OUT / "trade_ideas.csv"
 MASTER = ROOT / "data" / "live" / "fyers_masters" / "NSE_FO.csv"
+USES = OUT / "uses.json"
+# FYERS minutes with OI, a folder a day: the daily save, and the history fetched on 2026-12-22.
+CHAINS = [ROOT / "data" / "store" / "fyers_chain", ROOT / "data" / "store" / "fyers_oi" / "chain"]
 HIST_COLS = ["day", "underlying", "pcr_close", "pcr_strikes", "rv15_mean", "rv15_p90"]
 # Prior sessions' 1m / 1d candles for the engine's trend and levels: the FYERS store, the decoded
 # tape bars, then the altair-data clone (the first root that has a day wins).
@@ -272,6 +281,97 @@ def trade_ideas(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timest
             v["trade"] = None
 
 
+def carried_split(day: dt.date) -> dict[str, dict[str, uses.State]] | None:
+    """{index: {expiry: how the OI open at the last close before `day` is split}}: the saved split, taken over
+    every session since that FYERS's minutes are saved for. None when it is not known."""
+    old = json.loads(USES.read_text()) if USES.is_file() else {"through": "", "books": {u: {} for u in live.INDEX_OF}}
+    if old["through"] >= day.isoformat():
+        return None                           # a replay of an earlier day
+    through, books = old["through"], old["books"]
+    days = sorted({p.name for root in CHAINS if root.is_dir() for p in root.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]")})
+    for d in (d for d in days if through < d < day.isoformat()):
+        got = {u: next((g for root in CHAINS if (g := uses.read_day(root / d, u)) is not None), None) for u in books}
+        if None in got.values():
+            continue
+        for u, g in got.items():
+            uses.roll_day(books[u], dt.date.fromisoformat(d), *g)
+        through = d
+    if through != old["through"]:
+        USES.parent.mkdir(parents=True, exist_ok=True)
+        tmp = USES.with_suffix(".part")
+        tmp.write_text(json.dumps({"through": through, "books": books}))
+        tmp.replace(USES)
+        log("oi_live", "INFO", f"OI uses: split of the OI open at the close of {through}")
+    return books if through else None
+
+
+_far_ok = True
+
+
+def far_strikes(day: dt.date, minute: int) -> pd.DataFrame | None:
+    """OI and price of every strike within 50 of the money, nearest expiry, at each pass so far: FYERS's option
+    chain now, added to the day's file in the scratch folder (a restart keeps the earlier passes)."""
+    global _far_ok
+    path, got = scratch() / f"far_{day}.csv", scratch() / "option_chain.json"
+    if day != ist_now().date():               # the chain is today's
+        return pd.read_csv(path) if path.is_file() else None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for old in set(path.parent.glob("far_*.csv")) - {path}:
+        old.unlink()
+    try:
+        r = subprocess.run([str(tool("altair_fyers_quotes")), "--option-chain", ",".join(live.INDEX_OF.values()), "--out", str(got),
+                            "--go"], cwd=ROOT, capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            raise RuntimeError((r.stdout + r.stderr).strip()[-200:])
+        rows = chain_rows(json.loads(got.read_text()), minute)
+        rows.to_csv(path, mode="a", header=not path.is_file(), index=False)
+        _far_ok = True
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as e:
+        if _far_ok:                           # once, not every minute
+            log_line("option chain (strikes beyond the feed)", e)
+        _far_ok = False
+    return pd.read_csv(path) if path.is_file() else None
+
+
+def chain_rows(j: dict, minute: int) -> pd.DataFrame:
+    """The option rows of altair_fyers_quotes --option-chain's file, one response an index in INDEX_OF's order."""
+    rows = []
+    for u, r in zip(live.INDEX_OF, j["responses"]):
+        for o in ((r.get("body") or {}).get("data") or {}).get("optionsChain") or []:
+            if o.get("option_type") in ("CE", "PE") and o.get("oi") is not None:
+                rows.append({"minute": minute, "underlying": u, "symbol": o["symbol"], "right": o["option_type"],
+                             "strike": float(o["strike_price"]), "oi": float(o["oi"]), "prev_oi": o.get("prev_oi"),
+                             "px": o.get("ltp"), "prev_close": (o.get("ltp") or 0) - (o.get("ltpch") or 0)})
+    if not rows:
+        raise ValueError("no option rows")
+    return pd.DataFrame(rows)
+
+
+def split_or_none(day: dt.date) -> dict | None:
+    try:
+        return carried_split(day)
+    except Exception as e:  # noqa: BLE001
+        log_line("carried OI split", e)
+        return None
+
+
+def oi_uses(views: list[dict], ld: live.LiveDay, split: dict | None, far: pd.DataFrame | None) -> None:
+    """What each index's OI is used for, under its view's "uses" key; its failure must not cost the pass."""
+    for v in views:
+        u, exp = v["symbol"], v.get("expiry")
+        try:
+            more = {}
+            for sym, g in (far[far.underlying == u].groupby("symbol") if far is not None else ()):
+                r = g.iloc[0]
+                if sym == option_symbol(u, exp, r.right, r.strike):
+                    more[uses.key(r.right, r.strike)] = uses.Far(float(r.prev_oi), float(r.prev_close), list(g.minute), list(g.oi),
+                                                                 list(g.px))
+            v["uses"] = uses.view(ld, u, (split[u].get(exp, {}) if split is not None else None), more)
+        except Exception as e:  # noqa: BLE001
+            log_line(f"OI uses {u}", e)
+            v["uses"] = None
+
+
 def log_line(what: str, e: Exception) -> None:
     log("oi_live", "WARN", f"{what}: {type(e).__name__}: {e}")
 
@@ -382,7 +482,8 @@ def clean(x):
     return x
 
 
-def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool, final: bool = False) -> dict | None:
+def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool, final: bool = False,
+             split: dict | None = None) -> dict | None:
     """One minute's view. A replay (bars given) writes data/research/oi/live/replay/<day>.json and
     leaves live.json and the live forecast log alone."""
     replay = bars is not None
@@ -437,6 +538,8 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
             v["engine"] = None
     trade_ideas(views, day, m, wall, made, log=go and not replay,
                 fetch=None if replay else functools.partial(fyers_minutes, day))
+    minute = int((ld.now - pd.Timestamp(day)) / live.MIN) - (9 * 60 + 15)
+    oi_uses(views, ld, split, far_strikes(day, minute) if go and not replay else None)
     if go and hrows:
         add_history(hrows)
     out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(),
@@ -498,7 +601,7 @@ def main(argv=None) -> int:
         return 0
     book = None if a.no_book else nse_book(day)
     if bars is not None or a.once:
-        out = one_pass(day, book, bars, chain, True)
+        out = one_pass(day, book, bars, chain, True, split=split_or_none(day))
         if out is None:
             log("oi_live", "WARN", f"{day}: no tape or bars yet")
             return 1
@@ -513,13 +616,14 @@ def main(argv=None) -> int:
                 log("oi_live", "INFO", "OI live before the open: " + summary_line(out))
         except Exception as e:  # noqa: BLE001
             log_line("pre-open pass", e)
+    split = split_or_none(day)
     while True:
         now = ist_now()
         if now.date() != day or now.time() > STOP:
             break
         if now.time() >= START:
             try:
-                out = one_pass(day, book, None, None, True, final=ist_now().time() >= dt.time(15, 30, 30))
+                out = one_pass(day, book, None, None, True, final=ist_now().time() >= dt.time(15, 30, 30), split=split)
                 if out is not None and time.time() - last_log > 900:
                     log("oi_live", "INFO", "OI live " + summary_line(out))
                     last_log = time.time()
@@ -531,7 +635,7 @@ def main(argv=None) -> int:
             nxt = dt.datetime.combine(day, START, tzinfo=IST)
         time.sleep(max(1.0, (nxt - ist_now()).total_seconds()))
     try:
-        one_pass(day, book, None, None, True, final=True)
+        one_pass(day, book, None, None, True, final=True, split=split)
     except Exception as e:  # noqa: BLE001
         log("oi_live", "WARN", f"final pass failed: {type(e).__name__}: {e}")
     log("oi_live", "INFO", f"OI live {day}: done")

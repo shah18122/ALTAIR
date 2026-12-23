@@ -47,6 +47,14 @@ int main(int argc, char** argv) {
             "puts":{"fresh":4500,"squared":5500,"fresh_15m":450,"squared_15m":550},
             "futures":{"fresh":700,"squared":300,"fresh_15m":0,"squared_15m":0}},
    "trapped_rs":7.1e8,"reading":"put writers adding; straddles rolled 25550->25600",
+   "uses":{"expiry":"2026-12-22","strikes":162,"far":120,"today":4000000,"carried":20000000,"rows":[
+     {"name":"Short straddles","today":1000000,"carried":2000000,"mtm":2.5e7,"d":{}},
+     {"name":"Short strangles","today":600000,"carried":8000000,"mtm":-1.2e7,"d":{}},
+     {"name":"Hedged with futures","today":0,"carried":2000000,"mtm":0,"d":{}},
+     {"name":"Naked calls","today":1800000,"carried":5000000,"mtm":-3.0e6,"d":{}},
+     {"name":"Naked puts","today":600000,"carried":2000000,"mtm":0,"d":{}},
+     {"name":"Naked futures","today":0,"carried":900000,"mtm":null,"d":{}},
+     {"name":"Older, not split","today":0,"carried":100000,"mtm":null,"d":{}}]},
    "trade":{"suggest":true,"state":"open","name":"ATM straddle","rule":"Sell the ATM straddle","expiry":"2026-12-22","lot":65,"costs":198.0,
             "legs":[{"right":"CE","strike":25550,"sym":"NSE:NIFTY26D2225550CE","feed":true,"entry":100.0,"entry_t":"09:16","stop":200.0,
                      "now":120.0,"exit":null,"exit_t":null,"how":null},
@@ -59,7 +67,7 @@ int main(int argc, char** argv) {
              {"name":"Put writers today","units":3666227,"entry":89.31,"now":52.79,"mtm":1.339e9,"where":[{"strike":25500}]},
              {"name":"Call buyers today","units":0,"entry":null,"now":null,"mtm":0,"closed":0,"realized":0,"where":[]},
              {"name":"Put buyers today","units":0,"entry":null,"now":null,"mtm":0,"closed":50000,"realized":1.0e6,"where":[]},
-             {"name":"Strangle sellers","units":69875,"entry":105.15,"now":104.82,"mtm":23000,"where":[{"strike":"25400/25800"}]}],
+             {"name":"Futures longs today","units":69875,"entry":25600.5,"now":25600.8,"mtm":23000,"where":[]}],
    "strikes":[{"strike":25550,"oi_ce":1000,"doi_ce":200,"price_ce":120,"avg_ce":100,"under_ce":true,"build_ce":"short build-up",
                "fresh15_ce":1200,"squared15_ce":1000,
                "build15_ce":"flat","oi_pe":800,"doi_pe":-50,"price_pe":40,"avg_pe":60,"under_pe":false,"build_pe":"long unwinding",
@@ -67,6 +75,11 @@ int main(int argc, char** argv) {
               {"strike":25600,"oi_ce":500,"doi_ce":null,"price_ce":80,"build_ce":"flat","oi_pe":300,"doi_pe":10,"price_pe":70,
                "build_pe":"short build-up"}]},
   {"symbol":"BANKNIFTY","time":"10:16","spot":63228,"groups":[],"strikes":[],"forecast":{},
+   "uses":{"expiry":"2026-12-29","strikes":51,"far":0,"today":80000,"carried":12000000,"rows":[
+     {"name":"Short straddles","today":80000,"carried":0,"mtm":0,"d":{}},{"name":"Short strangles","today":0,"carried":0,"mtm":0,"d":{}},
+     {"name":"Hedged with futures","today":0,"carried":0,"mtm":0,"d":{}},{"name":"Naked calls","today":0,"carried":0,"mtm":0,"d":{}},
+     {"name":"Naked puts","today":0,"carried":0,"mtm":0,"d":{}},{"name":"Naked futures","today":0,"carried":0,"mtm":null,"d":{}},
+     {"name":"Older, not split","today":0,"carried":12000000,"mtm":null,"d":{}}]},
    "trade":{"suggest":true,"state":"done","name":"1-sd strangle","rule":"Sell the 1-sd strangle","expiry":"2026-12-29","lot":30,"costs":150.0,
             "legs":[{"right":"CE","strike":65400,"sym":"NSE:X","feed":false,"entry":170.0,"entry_t":"09:16","stop":340.0,"now":350.0,
                      "exit":340.0,"exit_t":"11:02","how":"stop"},
@@ -101,6 +114,20 @@ int main(int argc, char** argv) {
     check(p.card(0)->text().contains(QStringLiteral("<b>21 Dec: Open since 09:16</b>")), "card: the next day, yesterday's idea carries its date");
     at = that_day;
     p.refresh();
+    // 2. What the OI is used for, both indices whatever index is picked below.
+    {
+        const QTableWidget* u = p.uses()->table();
+        const auto at_ = [u](int r, int c) { return u->item(r, c) != nullptr ? u->item(r, c)->text() : QString(); };
+        check(u->rowCount() == 8 && at_(0, 0) == QStringLiteral("Short straddles") && at_(5, 0) == QStringLiteral("Naked futures"), "uses: one row a use");
+        check(at_(0, 1) == QStringLiteral("10.0 L · 25%") && at_(0, 2) == QStringLiteral("20.0 L · 10%") && at_(0, 3) == QStringLiteral("+2.5 cr"),
+              "uses: opened today, carried and the sellers' profit");
+        check(at_(1, 3) == QStringLiteral("-1.2 cr") && u->item(1, 3)->foreground().color() == red && at_(5, 3) == QStringLiteral("—"),
+              "uses: a loss in red, a future has no seller");
+        check(at_(0, 4) == QStringLiteral("80,000 · 100%") && at_(0, 5) == QStringLiteral("—"), "uses: BANKNIFTY beside NIFTY");
+        check(at_(6, 0) == QStringLiteral("Older, not split") && at_(6, 5) == QStringLiteral("120.0 L · 100%"), "uses: OI from before the history says so");
+        check(at_(7, 1) == QStringLiteral("40.0 L") && at_(7, 2) == QStringLiteral("200.0 L") && at_(7, 3) == QStringLiteral("+1.0 cr"), "uses: everything open");
+        check(p.uses()->title().contains(QStringLiteral("only the strikes near the money")), "uses: says when the strikes beyond the feed are missing");
+    }
     // Details are off until asked for.
     check(p.engine()->count() == 3 && !p.engine()->isVisibleTo(&p), "details: hidden at first");
     check(p.strikes()->isColumnHidden(1) && p.strikes()->isColumnHidden(5) && !p.strikes()->isColumnHidden(4) && p.groups()->isColumnHidden(5),
@@ -113,8 +140,7 @@ int main(int argc, char** argv) {
     check(p.groups()->item(0, 4)->text() == QStringLiteral("-70.9 cr"), "MTM in crore, signed");
     check(p.groups()->item(0, 0)->foreground().color() == red, "group under water in red");
     check(p.groups()->item(1, 4)->text() == QStringLiteral("+133.9 cr"), "group in profit");
-    check(p.groups()->item(3, 4)->text() == QStringLiteral("+0.2 L") && p.groups()->item(3, 7)->text() == QStringLiteral("25400/25800"),
-          "small MTM in lakh, strangle strikes");
+    check(p.groups()->item(3, 4)->text() == QStringLiteral("+0.2 L") && p.groups()->item(3, 7)->text().isEmpty(), "small MTM in lakh, a future has no strikes");
     check(p.groups()->item(0, 7)->text() == QStringLiteral("25,700 · 25,800"), "where: top strikes");
     check(p.groups()->item(0, 5)->text() == QStringLiteral("12.0 L") && p.groups()->item(0, 6)->text() == QStringLiteral("-2.5 cr"),
           "closed today and what it booked");
@@ -171,6 +197,7 @@ int main(int argc, char** argv) {
         check(t.contains(QStringLiteral("<b>Sell at 09:16</b>")) && t.contains(QStringLiteral("25,600 CE")) && t.contains(QStringLiteral("25,600 PE"))
                   && t.contains(QStringLiteral("2x")) && std::isnan(q.card(0)->net()),
               "before the open: what to sell at 09:16, no result yet");
+        check(!q.uses()->isVisibleTo(&q), "before the open: no split of the OI yet");
         check(q.card(1)->text().contains(QStringLiteral("<b>No trade</b>")) && q.card(1)->text().contains(QStringLiteral("no NSE close")),
               "an index with no idea says why");
         check(q.market() == QStringLiteral("The market's numbers start at 09:15."), "before the open: no market numbers yet");
@@ -230,6 +257,10 @@ int main(int argc, char** argv) {
               "d":{"NSE:NIFTY26D2225600CE":[-100000,1.0]}},
              {"name":"Futures longs today","units":50000,"entry":25500,"now":25600,"mtm":5000000,"closed":0,"realized":0,"where":[],
               "d":{"NSE:NIFTY26DECFUT":[50000,1.0]}}],
+   "uses":{"strikes":2,"far":3,"today":300000,"carried":0,"rows":[
+     {"name":"Short straddles","today":200000,"carried":0,"mtm":600000,
+      "d":{"NSE:NIFTY26D2225600CE":[-100000,0],"NSE:NIFTY26D2225600PE":[-100000,0],"NSE:NOT-ON-THE-FEED":[-9000000,0]}},
+     {"name":"Older, not split","today":100000,"carried":0,"mtm":null,"d":{}}]},
    "strikes":[{"strike":25600,"sym_ce":"NSE:NIFTY26D2225600CE","sym_pe":"NSE:NIFTY26D2225600PE",
                "oi_ce":5000,"doi_ce":400,"price_ce":100,"avg_ce":101,"fresh15_ce":1200,"squared15_ce":1000,
                "oi_pe":6000,"doi_pe":-200,"price_pe":80,"avg_pe":90,"fresh15_pe":300,"squared15_pe":500}],
@@ -266,6 +297,9 @@ int main(int argc, char** argv) {
         check(t.groups()->item(0, 4)->text() == QStringLiteral("+18.0 L") && t.groups()->item(0, 3)->text() == QStringLiteral("102.0"),
               "tick: writers' MTM and now follow the price");
         check(t.groups()->item(1, 4)->text() == QStringLiteral("+55.0 L"), "tick: futures longs' MTM follows the future");
+        check(t.uses()->table()->item(0, 3)->text() == QStringLiteral("+5.0 L") && t.uses()->table()->item(1, 3)->text() == QStringLiteral("+5.0 L")
+                  && !t.uses()->title().contains(QStringLiteral("near the money")),
+              "tick: straddle sellers lose 2 on the call and gain 1 on the put");
         check(t.market().contains(QStringLiteral("Spot <b>25,560.0</b>")), "tick: spot");
         check(t.detail().contains(QStringLiteral("Fresh/squared 15m: calls 61/39 · puts 50/50 · futures 60/40 (today 50/50 · 50/50 · 70/30)")),
               "tick: fresh/squared line");

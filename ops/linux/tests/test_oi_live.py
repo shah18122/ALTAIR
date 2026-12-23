@@ -206,11 +206,8 @@ class Views(unittest.TestCase):
             t.bar(hh, mm, "NSE:NIFTY26DECFUT", "future", "NIFTY", "", 25600.0 + i, 50_000 + 100 * i, expiry="2026-12-29")
         return t
 
-    def test_straddle_sellers_and_roll(self):
+    def test_straddle_centre_and_roll(self):
         v = self.straddle_tape().day().view("NIFTY")
-        g = {x["name"]: x for x in v["groups"]}
-        self.assertGreater(g["Straddle sellers"]["units"], 0)
-        self.assertGreater(g["Straddle sellers"]["mtm"], 0)          # premium fell after they sold
         self.assertEqual(v["straddle"]["centre_first"], 25600)
         self.assertEqual(v["straddle"]["centre"], 25650)
         self.assertTrue(any(r["from"] == 25600 and r["to"] == 25650 for r in v["straddle"]["rolls"]))
@@ -256,7 +253,7 @@ class Views(unittest.TestCase):
             dn = sum(w * bump[s] for s, (_, w) in g0["d"].items())
             self.assertAlmostEqual(g1["mtm"], g0["mtm"] + dm, places=6, msg=g0["name"])
             self.assertAlmostEqual(g1["now"], g0["now"] + dn, places=6, msg=g0["name"])
-        self.assertGreaterEqual(seen, 4)   # writers, futures longs, straddle sellers...
+        self.assertGreaterEqual(seen, 4)   # writers and futures longs, today's and before
 
     def test_forecast_rule(self):
         d = self.straddle_tape().day()

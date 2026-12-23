@@ -186,31 +186,27 @@ research/oi/study/timeframes_trades.csv.gz.
 `ops/linux/oi_live.py` decodes the day's tape every minute (it reads the file; the feed is not
 touched) and runs `live.py` on the 100 recorded contracts (NIFTY weekly and BANKNIFTY monthly
 strikes near ATM, the futures, the indices), with yesterday's book from the NSE files for the
-entry price of the OI open before today. Every group is inferred (OI is anonymous) and they
-overlap.
+entry price of the OI open before today. Every group is inferred: OI is anonymous.
 
 The OI live tab is one page: today's option trade idea for NIFTY and for BANKNIFTY (next
-section), the market in three lines with the 30-minute call and its record, who holds what with
-its mark to market, and OI by strike. "Details" adds the other columns and the engine's OI
-analysis, order flow and options analytics.
+section), what the OI is used for (the section after it), the market in three lines with the
+30-minute call and its record, who holds what with its mark to market, and OI by strike.
+"Details" adds the other columns and the engine's OI analysis, order flow and options analytics.
 
 Between passes the OI live tab moves by itself on every tick of the Terminal's price stream:
 each strike's price, OI, OI change and fresh/squared units, the fresh/squared line, the spot,
-and each group's "now" and MTM (`live.json` gives each contract's feed symbol, the prices of the
-pass and each group's MTM per rupee of each leg, `d`). The base is the feed as it stood when the
-pass read the tape (`as_of`), so the next pass lands where the ticks already were. Who holds what
-(units, entry, closed) moves with the passes: about a minute late in the day, when the whole
-day's tape (~2 GB) takes that long to read.
+each group's "now" and MTM, and the sellers' profit or loss of each use (`live.json` gives each
+contract's feed symbol, the prices of the pass and each row's MTM per rupee of each leg, `d`). The
+base is the feed as it stood when the pass read the tape (`as_of`), so the next pass lands where
+the ticks already were. Units, entries and closed positions move with the passes: about a minute
+late in the day, when the whole day's tape (~2 GB) takes that long to read.
 
 | Group | How it is spotted |
 |---|---|
 | Call/put writers, buyers today | New OI in a minute the option's IV fell (writers) or rose (buyers); IV flat: its price move |
 | Writers before today | OI open at yesterday's close, at the writers' average from the NSE book |
 | Futures longs/shorts | New OI on up/down minutes; before today from the NSE book |
-| Straddle sellers/buyers | Both legs of a strike within a step of ATM gain OI in the same 15 minutes while IV falls/rises |
-| Straddle rolls | Sellers leave one strike and write another in the same 15 minutes (spot moved) |
-| Strangle sellers/buyers | The same for an OTM call and the OTM put the same steps away |
-| Hedged longs/shorts, covered calls | Futures longs/shorts added while OTM puts/calls were net bought, or calls net written (delta units) |
+| Straddle centre and rolls | Both legs of a strike within a step of ATM gain OI in the same 15 minutes while IV falls; they leave one strike and gain another in the same 15 minutes (spot moved) |
 | Intraday | Volume that did not change OI, today and the last 15 minutes |
 | Fresh / squared | Exact from volume and OI change: fresh = (volume + OI change) / 2 units opened, squared = (volume - OI change) / 2 units closed, per strike, calls, puts and the future, today and the last 15 minutes |
 | Closed, realized | Units each group closed today (OI that fell, taken from that side's book, today's first) and the profit or loss they booked against the group's average entry |
@@ -257,6 +253,30 @@ finished day goes to `data/research/oi/live/trade_ideas.csv` (pushed to altair-d
 nothing is ordered.
 
     python3 research/oi/study_trades.py        # needs the NSE cache; -> RESULTS_TRADES.md and results/
+
+## What the OI is used for (2026-12-23, RESULTS_USES.md)
+
+Smit: "how much OI is used for hedging, straddle and strangle shorters (intraday and above), and
+naked new build-up". The tab's table splits every open unit once, NIFTY next to BANKNIFTY: opened
+today and still open, carried from earlier days, and the sellers' mark to market.
+
+| Use | What counts |
+|---|---|
+| Short straddles | A call and a put of one strike, within a step of ATM, whose OI rose in the same 15 minutes |
+| Short strangles | What is left: calls at or above ATM with puts at or below it |
+| Hedged with futures | What is left of that against the future's new OI, in delta units |
+| Naked calls, puts, futures | What rose alone, also spreads and hedges of shares |
+
+**A definition, not a detection.** On the recorded days no straddle seller, spread or hedger can be
+told from the trades, so straddles, strangles and hedges are the most they can be and naked the
+least. The IV rule behind "writers / buyers today" agrees with the traded side only 49-52 % of the time.
+
+`uses.py` keeps the split at each close: `oi_live.py` replays FYERS's saved minutes
+(`data/store/fyers_chain`, `fyers_oi/chain`) into `data/research/oi/live/uses.json`, all of them the
+first time (30 s), one session a morning after that. The strikes beyond the recorder's 100 symbols
+(half of BANKNIFTY's new OI) come from FYERS's option chain, one request an index and minute
+(`altair_fyers_quotes --option-chain`); without it the title says that "opened today" has only the
+strikes near the money.
 
 ## Any call right 80% of the time? (2026-12-21, RESULTS_HIT80.md)
 

@@ -98,6 +98,11 @@ int main() {
           "more than 50 symbols in one quote request is refused");
     check(!quotes_target(std::array<std::string, 1>{"NSE:A,B"}).has_value(),
           "a symbol containing a comma is refused");
+    const auto chain = option_chain_target("NSE:NIFTY50-INDEX");
+    check(chain && *chain == "/data/options-chain-v3?symbol=NSE%3ANIFTY50-INDEX&strikecount=50&timestamp=",
+          "the option chain is the nearest expiry's, 50 strikes each side");
+    check(!option_chain_target("").has_value() && !option_chain_target("NSE:A,NSE:B").has_value(),
+          "an option chain is asked for one underlying at a time");
 
     std::printf("FYERS auth: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

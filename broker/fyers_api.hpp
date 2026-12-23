@@ -58,39 +58,55 @@ inline constexpr std::size_t kQuotesTargetMax = 8192;
 
 enum class QuotesError : unsigned char { Empty, TooMany, BadSymbol, TooLong };
 
-/// "/data/quotes?symbols=NSE%3ASBIN-EQ%2CNSE%3AM%26M-EQ". Every byte outside
-/// the URL-unreserved set is percent-encoded, so '&' in "M&M" cannot end the
-/// query early. Refuses an empty list, more than kQuotesMaxSymbols symbols,
-/// an empty or comma-bearing symbol, or a target longer than kQuotesTargetMax.
+/// Every byte outside the URL-unreserved set is percent-encoded, so '&' in
+/// "M&M" cannot end the query early.
+inline void append_query_value(std::string& out, std::string_view value) {
+    constexpr char kHex[] = "0123456789ABCDEF";
+    for (const char ch : value) {
+        const auto c = static_cast<unsigned char>(ch);
+        const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+        if (unreserved) {
+            out += ch;
+        } else {
+            out += '%';
+            out += kHex[c >> 4];
+            out += kHex[c & 0x0F];
+        }
+    }
+}
+
+/// "/data/quotes?symbols=NSE%3ASBIN-EQ%2CNSE%3AM%26M-EQ". Refuses an empty
+/// list, more than kQuotesMaxSymbols symbols, an empty or comma-bearing
+/// symbol, or a target longer than kQuotesTargetMax.
 template <typename Range>
 [[nodiscard]] inline std::expected<std::string, QuotesError>
 quotes_target(const Range& symbols) {
     std::string out{kQuotesPath};
     out += "?symbols=";
     std::size_t count = 0;
-    constexpr char kHex[] = "0123456789ABCDEF";
     for (const auto& symbol : symbols) {
         const std::string_view sv{symbol};
         if (sv.empty() || sv.find(',') != std::string_view::npos)
             return std::unexpected(QuotesError::BadSymbol);
         if (++count > kQuotesMaxSymbols) return std::unexpected(QuotesError::TooMany);
         if (count > 1) out += "%2C";
-        for (const char ch : sv) {
-            const auto c = static_cast<unsigned char>(ch);
-            const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-                || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
-            if (unreserved) {
-                out += ch;
-            } else {
-                out += '%';
-                out += kHex[c >> 4];
-                out += kHex[c & 0x0F];
-            }
-        }
+        append_query_value(out, sv);
         if (out.size() > kQuotesTargetMax) return std::unexpected(QuotesError::TooLong);
     }
     if (count == 0) return std::unexpected(QuotesError::Empty);
     return out;
+}
+
+/// An underlying's option chain, nearest expiry: OI, the last close's OI, LTP,
+/// bid/ask and volume of the ATM strike and the 50 each side (FYERS's most),
+/// calls and puts, on the data host. Read-only.
+[[nodiscard]] inline std::expected<std::string, QuotesError> option_chain_target(std::string_view symbol) {
+    if (symbol.empty() || symbol.find(',') != std::string_view::npos || symbol.size() > 64)
+        return std::unexpected(QuotesError::BadSymbol);
+    std::string out{"/data/options-chain-v3?symbol="};
+    append_query_value(out, symbol);
+    return out + "&strikecount=50&timestamp=";
 }
 
 inline constexpr std::size_t kClientIdMax = 128;
