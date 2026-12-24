@@ -23,7 +23,9 @@ The rule behind "writers / buyers today" (IV falls = sold, rises = bought), agai
 | Futures, by the minute's price | 64 % | 65 % |
 
 For options that is a coin flip. So the split does not use the side: every open option has one seller, and a
-row's profit or loss is its sellers'.
+row's profit or loss is its sellers'. "Writers / buyers today" and the futures' longs and shorts go by the traded
+side since 2026-12-24: each new unit of OI is shared as the trades that made it were sold into the bid or bought at
+the ask, each closed one likewise.
 
 ## 2. Do straddle sellers show up?
 

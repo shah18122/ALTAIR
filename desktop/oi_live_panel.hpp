@@ -164,7 +164,7 @@ public:
                                       QStringLiteral("Realized ₹"), QStringLiteral("Where")},
                                   split);
         groups_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        groups_->setToolTip(QStringLiteral("Writers/buyers: new OI while IV fell / rose. Closed: units the group closed today "
+        groups_->setToolTip(QStringLiteral("Writers/buyers: new OI by its trades, sold into the bid / bought at the ask. Closed: units the group closed today "
                                            "(OI that fell), Realized: what that booked. Red = losing (trapped). "
                                            "Now and MTM move every tick."));
         split->addWidget(groups_);

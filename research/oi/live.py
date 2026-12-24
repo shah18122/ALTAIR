@@ -1,21 +1,23 @@
 """research/oi/live.py -- live OI positioning: who is building what right now, marked to market.
 
 Input: the day's 1-minute bars and chain IV that `altair_store decode` makes from the recorder's
-tape (bars_1m.csv, chain_iv_1m.csv) and, optionally, yesterday's book (positioning.TrappedBook
-built from the NSE end-of-day files). ops/linux/oi_live.py runs it every minute in market hours
-and writes data/live/oi_monitor/live.json for the desktop's "OI live" tab.
+tape (bars_1m.csv, chain_iv_1m.csv, and each minute's volume bought and sold: flow_1m.csv) and,
+optionally, yesterday's book (positioning.TrappedBook built from the NSE end-of-day files).
+ops/linux/oi_live.py runs it every minute in market hours and writes data/live/oi_monitor/live.json
+for the desktop's "OI live" tab.
 
 OI is anonymous: every contract has one buyer and one writer and nobody says who opened it. Every
-group below is INFERRED from how OI, price, IV and volume moved, minute by minute:
+group below is INFERRED from how OI, trades, price and volume moved, minute by minute:
 
-  writers / buyers   options: new OI in a minute the option's IV fell = writers selling (they
-                     took a lower price), IV rose = buyers paying up; IV flat or unknown: the
-                     option's price move decides; still flat: "unclassified". Futures: new OI
-                     on an up minute = new longs, on a down minute = new shorts.
-  exits              OI that falls in an IV-up (price-up) minute = writers buying back
-                     (covering), IV-down = buyers selling (unwinding): taken from that side's
-                     book first, today's before older; each unit closed books its profit or
-                     loss against the group's average entry (realized).
+  writers / buyers   new OI is shared as the trades since the last OI change went: sold into the
+                     bid = writers (futures: shorts), bought at the ask = buyers (longs). Without
+                     the trades' side: IV fell = writers, rose = buyers; IV flat or unknown (and
+                     futures): the price move decides; still flat: "unclassified". (IV names the
+                     trades' side only half the time: RESULTS_USES.md.)
+  exits              OI that falls is shared the same way: bought = writers buying back
+                     (covering), sold = buyers selling (unwinding), taken from that side's book
+                     first, today's before older; each unit closed books its profit or loss
+                     against the group's average entry (realized).
   fresh / squared    volume splits exactly into units opened and units closed: fresh =
                      (volume + OI change) / 2, squared = (volume - OI change) / 2 (every traded
                      unit has a buyer and a seller, each opening or closing), per strike, per
@@ -149,10 +151,10 @@ def _f(x) -> float:
 
 # ---- inputs ----------------------------------------------------------------------------------
 
-def load_minutes(bars: pd.DataFrame, chain: pd.DataFrame | None, day: dt.date) -> pd.DataFrame:
-    """bars_1m.csv (+ chain_iv_1m.csv) -> one row per instrument and minute, bar START times in
-    IST (chain rows are stamped at the END of their minute: moved back one minute). Keeps the
-    decoder's pre-open snapshot rows (dated the session before) for the baseline."""
+def load_minutes(bars: pd.DataFrame, chain: pd.DataFrame | None, day: dt.date, flow: pd.DataFrame | None = None) -> pd.DataFrame:
+    """bars_1m.csv (+ chain_iv_1m.csv, flow_1m.csv) -> one row per instrument and minute, bar START
+    times in IST (chain rows are stamped at the END of their minute: moved back one minute). Keeps
+    the decoder's pre-open snapshot rows (dated the session before) for the baseline."""
     keep = bars["underlying"].isin(list(INDEX_OF)) | bars["fyers"].isin(list(INDEX_OF.values()) + [VIX])
     b = bars[keep].copy()                       # NIFTY and BANKNIFTY only
     b["t"] = pd.to_datetime(b["time"].astype(str).str.slice(0, 19), errors="coerce")
@@ -173,6 +175,10 @@ def load_minutes(bars: pd.DataFrame, chain: pd.DataFrame | None, day: dt.date) -
     else:
         for k in ("price", "iv", "delta"):
             b[k] = np.nan
+    if flow is not None and len(flow):
+        f = pd.DataFrame({"t": pd.to_datetime(flow["time"].astype(str).str.slice(0, 19), errors="coerce"), "fyers": flow["fyers"],
+                          "bought": pd.to_numeric(flow["buy_vol"], errors="coerce"), "sold": pd.to_numeric(flow["sell_vol"], errors="coerce")})
+        b = b.merge(f.drop_duplicates(["t", "fyers"], keep="last"), on=["t", "fyers"], how="left")
     return b.sort_values(["fyers", "t"]).reset_index(drop=True)
 
 
@@ -272,6 +278,8 @@ class LiveDay:
         oi0, px0, iv0 = c.oi, c.close, c.iv
         o, h, lo, cl, vo, oiv = (g[k].values.astype(float) for k in ("open", "high", "low", "close", "volume", "oi"))
         pr, ivs, de = (g[k].values.astype(float) for k in ("price", "iv", "delta"))
+        hit = [np.nan_to_num(g[k].values.astype(float)) if k in g else np.zeros(n) for k in ("bought", "sold")]
+        bought = sold = 0.0                               # at the ask and into the bid since the OI last moved
         for i in range(n):
             oi = oiv[i] if np.isfinite(oiv[i]) else oi0
             close = cl[i] if np.isfinite(cl[i]) else px0
@@ -283,24 +291,19 @@ class LiveDay:
             elif np.isfinite(close) and np.isfinite(px0) and close != px0:
                 side = 1 if close > px0 else -1
             px = (h[i] + lo[i] + cl[i]) / 3 if np.isfinite(h[i]) and np.isfinite(lo[i]) and np.isfinite(cl[i]) and lo[i] > 0 else close
+            bought, sold = bought + hit[0][i], sold + hit[1][i]
+            up = bought / (bought + sold) if bought + sold > 0 else {1: 1.0, -1: 0.0, 0: math.nan}[side]   # buyers' share
             aw = ab = au = rem = 0.0
             if d > 0:
-                (c.b if side > 0 else c.w if side < 0 else c.u).add(d, px)
-                aw, ab, au = (d if side < 0 else 0.0), (d if side > 0 else 0.0), (d if side == 0 else 0.0)
+                aw, ab, au = (d * (1 - up), d * up, 0.0) if np.isfinite(up) else (0.0, 0.0, d)
+                for bk, units in ((c.w, aw), (c.b, ab), (c.u, au)):
+                    bk.add(units, px)
             elif d < 0:
                 rem = -d
-                if c.kind == "future":
-                    order = ((c.w, c.before_short, c.u, c.b, c.before) if side > 0 else
-                             (c.b, c.before, c.u, c.w, c.before_short) if side < 0 else
-                             (c.u, c.before, c.before_short, c.w, c.b))
-                else:
-                    order = ((c.w, c.before, c.u, c.b) if side > 0 else
-                             (c.b, c.before, c.u, c.w) if side < 0 else (c.u, c.before, c.w, c.b))
-                left = rem
-                for bk in order:
-                    left -= bk.take(left, px)
-                    if left <= 0:
-                        break
+                for part, by in ((rem * up, 1), (rem * (1 - up), -1)) if np.isfinite(up) else ((rem, 0),):
+                    self._close(c, part, px, by)
+            if d != 0:
+                bought = sold = 0.0
             vol = vo[i] if np.isfinite(vo[i]) else 0.0
             fresh, squared = fresh_squared(vol, d)
             c.volume += vol
@@ -326,6 +329,20 @@ class LiveDay:
             oi0 = oi if np.isfinite(oi) else oi0
             px0 = close if np.isfinite(close) else px0
         c.s = s
+
+    @staticmethod
+    def _close(c: Contract, units: float, px: float, by: int) -> None:
+        """OI that went away: by buying (1) the writers' (a future's shorts') books go first, by selling (-1)
+        the buyers' (longs')."""
+        if c.kind == "future":
+            order = {1: (c.w, c.before_short, c.u, c.b, c.before), -1: (c.b, c.before, c.u, c.w, c.before_short),
+                     0: (c.u, c.before, c.before_short, c.w, c.b)}[by]
+        else:
+            order = {1: (c.w, c.before, c.u, c.b), -1: (c.b, c.before, c.u, c.w), 0: (c.u, c.before, c.w, c.b)}[by]
+        for bk in order:
+            units -= bk.take(units, px)
+            if units <= 0:
+                break
 
     # -- values at a time
     @staticmethod
