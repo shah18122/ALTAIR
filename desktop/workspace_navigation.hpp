@@ -106,7 +106,7 @@ public:
         auto* close = chrome_button(QStringLiteral("\u2715"), QStringLiteral("navClose"), QStringLiteral("Close ALTAIR"));
         connect(minimise, &QPushButton::clicked, this, [this] { window()->showMinimized(); });
         connect(close, &QPushButton::clicked, this, [this] { window()->close(); });
-        auto* subheading = new QLabel(QStringLiteral("Gautam Global LLP"), brand);
+        auto* subheading = new QLabel(QStringLiteral("Smit Shah"), brand);
         subheading->setObjectName(QStringLiteral("navBrandSub"));
         brand_layout->addLayout(title_row);
         brand_layout->addWidget(subheading);

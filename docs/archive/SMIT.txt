@@ -952,7 +952,7 @@ option arbitrage on book imbalance; FYERS only; Windows pinning; tuning on
 FYERS ticks; full screen, F11+F12 halt, Atlas back/info, About, watchlists,
 Greek Watch, movers beside LIVE, Demo/Real reports, repaint only what shows.
 
-  Phase 1 (9b87eea)  title ALTAIR : GAUTAM GLOBAL LLP : SMIT SHAH, full
+  Phase 1 (9b87eea)  title ALTAIR : SMIT SHAH, full
                      screen, no toolbar; F11+F12 halts (again: Resume with a
                      reason); model pages off the navbar, Backspace back to
                      the Atlas, (i) what each model is for and was trained on;

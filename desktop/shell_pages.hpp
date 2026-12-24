@@ -1,6 +1,6 @@
 // desktop/shell_pages.hpp -- the full-screen shell's own pieces.
 //
-//   AboutPage            ALTAIR, Gautam Global LLP, the licence and the
+//   AboutPage            ALTAIR, the licence and the
 //                        third-party notices.
 //   LiveDataflowWidget   the path a tick takes TODAY: FYERS sockets -> price
 //                        service -> bus -> Terminal / models engine -> order
@@ -38,7 +38,7 @@
 
 namespace altair::ui {
 
-inline constexpr const char* kShellTitle = "ALTAIR : GAUTAM GLOBAL LLP : SMIT SHAH";
+inline constexpr const char* kShellTitle = "ALTAIR : SMIT SHAH";
 
 // ---- About -------------------------------------------------------------------
 
@@ -52,7 +52,6 @@ inline constexpr const char* kShellTitle = "ALTAIR : GAUTAM GLOBAL LLP : SMIT SH
         "<div style='font-size:30px;font-weight:800;letter-spacing:6px;color:#AEB0FF'>ALTAIR</div>"
         "<div style='font-size:13px;color:#9198A6;letter-spacing:2px'>TRADING WORKSTATION</div><br>"
         "<table cellspacing='0' cellpadding='5'>"
-        "<tr><td style='color:#9198A6'>Licensed to</td><td><b>GAUTAM GLOBAL LLP</b></td></tr>"
         "<tr><td style='color:#9198A6'>Licensee</td><td><b>SMIT SHAH</b></td></tr>"
         "<tr><td style='color:#9198A6'>Licence</td><td><b style='color:#5FD4A0'>LIFETIME</b> &nbsp;·&nbsp; perpetual, "
         "no renewal, no expiry date</td></tr>"
@@ -69,7 +68,7 @@ inline constexpr const char* kShellTitle = "ALTAIR : GAUTAM GLOBAL LLP : SMIT SH
         "<b>Third-party software</b> (each under its own licence):<br>"
         "&nbsp;&nbsp;Qt 6 — LGPL v3 &nbsp;·&nbsp; Boost (Asio, Beast) — Boost Software License 1.0 &nbsp;·&nbsp; "
         "OpenSSL — Apache 2.0 &nbsp;·&nbsp; toml++ — MIT<br><br>"
-        "<span style='color:#9198A6'>© GAUTAM GLOBAL LLP. All rights reserved.</span>"
+        "<span style='color:#9198A6'>© SMIT SHAH. All rights reserved.</span>"
         "</div>")
         .arg(QStringLiteral(ALTAIR_VERSION_TEXT), QStringLiteral(__DATE__));
 }
