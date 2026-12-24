@@ -326,6 +326,13 @@ class Runner(unittest.TestCase):
                 with open(Path(tmp) / "f.csv", newline="") as h:
                     self.assertEqual(len(list(csv.DictReader(h))), 1)
 
+    def test_a_market_holiday_keeps_the_last_session(self):
+        import oi_live
+        with mock.patch.object(oi_live, "decode") as decode, mock.patch.object(oi_live, "nse_book") as book:
+            self.assertEqual(oi_live.main(["--go", "--day", "2026-12-25"]), 0)     # Christmas, config/nse_holidays.csv
+            decode.assert_not_called()
+            book.assert_not_called()
+
     def test_replay_leaves_live_files_alone(self):
         import oi_live
         t = Views().straddle_tape()

@@ -599,6 +599,9 @@ def main(argv=None) -> int:
         print(f"would decode {ROOT}/data/store/tapes/{day} into {scratch()} each minute 09:15-15:31 IST "
               f"(or read {bars}), and write {LIVE_JSON}, {FORECASTS}, {OUT}/{day:%Y}/{day}.json")
         return 0
+    if bars is None and np.datetime64(day) in trade_idea.holidays():
+        log("oi_live", "INFO", f"OI live {day}: market holiday, the last session stays on the tab")
+        return 0
     book = None if a.no_book else nse_book(day)
     if bars is not None or a.once:
         out = one_pass(day, book, bars, chain, True, split=split_or_none(day))
