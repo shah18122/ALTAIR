@@ -594,7 +594,9 @@ the tape for replays). The plain straddle stays the control, without a stop.
   frame).
 - **The day ends itself.** At `--until` (15:35) on the feed's clock, or — since
   the market stops printing at the close and the feed's clock with it — after a
-  quiet minute past 15:30.
+  quiet minute past 15:30. With no feed at all it stops a minute after `--until`
+  on the machine's clock, and at midnight at the latest: its contracts and
+  forecasts are its own day's.
 - **A restart resumes.** The book is rebuilt from the journal; a strangle
   restarted after 09:20 takes up the legs it sold (its stop still watches
   them), and a late start is reported as such, never back-filled.

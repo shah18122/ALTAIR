@@ -278,6 +278,24 @@ int main() {
               "the BANKNIFTY leg was reopened short in the next future: the pair is still hedged");
     }
 
+    // An engine with no feed ends with its own day; a feed outage inside the session never ends it.
+    {
+        const std::int64_t day = 20811;   // 2026-12-24
+        const int until = 15 * 60 + 40;
+        const auto at = [](std::int64_t d, int h, int m, int s) {
+            return (d * 86400 - 19800 + h * 3600 + m * 60 + s) * 1'000'000'000LL;
+        };
+        check(!live_day_over(day, until, at(day, 11, 0, 0), false, 3600), "day over: an hour without a feed at 11:00 is waited out");
+        check(!live_day_over(day, until, at(day, 15, 45, 2), false, 0), "day over: started at 15:45 it looks for a feed first");
+        check(!live_day_over(day, until, at(day, 15, 46, 1), false, 59) && live_day_over(day, until, at(day, 15, 46, 2), false, 60),
+              "day over: past --until a minute without a feed ends it");
+        check(!live_day_over(day, until, at(day, 15, 46, 2), true, 60), "day over: while connected the feed's clock decides");
+        check(!live_day_over(day, until, at(day, 23, 59, 59), true, 0) && live_day_over(day, until, at(day + 1, 0, 0, 0), true, 0)
+                  && live_day_over(day, until, at(day + 4, 8, 50, 5), false, 0),
+              "day over: never into the next day, whatever the feed says");
+        check(!live_day_over(day, until, at(day - 1, 23, 59, 0), false, 600), "day over: a machine clock set back does not end it");
+    }
+
     // config/models_off.txt: a listed model is taken out of the session and never trades.
     {
         const std::string path = "models_off_test.txt";

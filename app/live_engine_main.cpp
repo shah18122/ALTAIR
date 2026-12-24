@@ -235,7 +235,8 @@ void usage(const char* exe) {
         "  The live models, paper-trading on altair_price_service's stream.\n\n"
         "    %s [--port 7421] [--until HH:MM] [--seconds N] [--root DIR] [--unverified-costs] [--date YYYY-MM-DD]\n\n"
         "    --port     the price service's loopback port (default 7421)\n"
-        "    --until    stop once the feed's own clock reaches this IST time (default 15:40)\n"
+        "    --until    stop once the feed's own clock reaches this IST time (default 15:40), or a minute\n"
+        "               without a feed after it; a live engine never runs into the next day\n"
         "    --seconds  stop after N seconds (tests)\n"
         "    --root     the tree holding dataset/, config/ and data/ (default: the source tree)\n"
         "    --history DIR  FYERS history laid out like dataset/ (default: the newest data/store/snapshots/<day>,\n"
@@ -393,6 +394,7 @@ int main(int argc, char** argv) {
     if (!date.empty() && lv::parse_day(date) == 0) { std::printf("--date must be YYYY-MM-DD\n"); return 2; }
     // History stops the day before the session being traded: today, or the
     // simulated day.
+    const bool dated = !date.empty();
     const std::int64_t today = date.empty() ? lv::ist_today(unix_now()) : lv::parse_day(date);
     if (date.empty()) date = lv::day_text(today);
     // A replay writes beside the live files, never over them, and starts from
@@ -1262,6 +1264,14 @@ int main(int argc, char** argv) {
             if (c > 0 && lv::live_minute_of_day(lv::live_ist_minute_index(c)) >= lv::kLiveCloseMinute
                 && now - last_frame > std::chrono::seconds(60)) {
                 std::printf("the market has closed and the feed has been quiet for a minute: stopping\n");
+                break;
+            }
+            // With no feed at all neither clock above moves: an engine left waiting ends with its day,
+            // and the desktop or systemd starts a fresh one when the feed is back.
+            if (!dated && !(connected && engine.simulated())
+                && lv::live_day_over(today, until, at, connected,
+                                     std::chrono::duration_cast<std::chrono::seconds>(now - last_frame).count())) {
+                std::printf("the day this engine was started for is over: stopping\n");
                 break;
             }
         }
