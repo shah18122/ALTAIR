@@ -286,7 +286,7 @@ int main(int argc, char** argv) {
         auto* stack = window.findChild<QStackedWidget*>(QStringLiteral("workspacePages"));
         check(nav && stack, "real shell owns navigation and pages");
         if (!nav || !stack) return 1;
-        check(window.windowTitle() == QStringLiteral("ALTAIR : GAUTAM GLOBAL LLP : SMIT SHAH"), "the title names the firm and the licensee");
+        check(window.windowTitle() == QStringLiteral("ALTAIR : SMIT SHAH"), "the title names the licensee");
         check(window.findChild<QToolBar*>(QStringLiteral("workspaceToolbar")) == nullptr && !window.menuBar()->isVisible()
                   && window.findChild<QLabel*>(QStringLiteral("tradingModeBadge")) == nullptr,
               "full screen: no workspace toolbar, menu bar or mode badge");

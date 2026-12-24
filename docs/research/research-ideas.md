@@ -1,6 +1,6 @@
 # Research ideas: what physics and mathematics say about an edge
 
-Written 2026-10-21 for Gautam Global LLP. Every idea below has:
+Written 2026-10-21. Every idea below has:
 - a source;
 - what ALTAIR already has for it;
 - how to test it here without fooling ourselves.
