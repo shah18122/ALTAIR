@@ -39,6 +39,17 @@ inline constexpr int kLiveCloseMinute = 15 * 60 + 30;  ///< 15:30 IST
     return (minute_index >= 0 ? minute_index : minute_index - 1439) / 1440;
 }
 
+/// Whether a live engine started on IST day `day` (days since epoch) has outlived that day, by the
+/// machine's clock. Its contracts, history and forecasts are the day's, and without a feed the feed's
+/// clock stands still: one left waiting overnight would trade the next session on them. Over: a later
+/// day has begun, or it is past `until` (IST minute of day) and no feed has been there for a minute.
+[[nodiscard]] constexpr bool live_day_over(std::int64_t day, int until, std::int64_t wall_ns, bool connected,
+                                           std::int64_t quiet_s) noexcept {
+    const std::int64_t m = live_ist_minute_index(wall_ns);
+    if (live_day_of(m) != day) return live_day_of(m) > day;
+    return !connected && quiet_s >= 60 && live_minute_of_day(m) >= until;
+}
+
 struct LiveBar {
     std::int64_t minute = 0;   ///< IST minute index of the bar's START
     double o = 0, h = 0, l = 0, c = 0;
