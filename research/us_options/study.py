@@ -303,16 +303,21 @@ def collect(name):
     split = split_day_from(day_table(load_underlying("SPY"))) if name != "SPY" else split_day_from(days)
     _, _, root, step, _ = UND[name]
     # same-day expiry exists? probe the ATM call (always trades on an expiry day; cached)
-    expiries = set()
-    for day, r in days.iterrows():
+    ep = OUT / f"expiries_{name}.json"
+    expiries = set(json.load(open(ep))) if ep.exists() else set()
+    for day, r in ([] if ep.exists() else days.iterrows()):
         K = round(r.spot / step) * step
         if fetch.option_day(fetch.occ(root, day, "C", K), day) is not None:
             expiries.add(day)
     json.dump(sorted(expiries), open(OUT / f"expiries_{name}.json", "w"))
-    z = zero_dte(name, days, expiries)
-    z, beta = gate_b(z, days, split)
-    z["holdout"] = z["day"] >= split
-    z.to_csv(OUT / f"zero_dte_{name}.csv", index=False)
+    zp = OUT / f"zero_dte_{name}.csv"
+    if zp.exists():
+        z = pd.read_csv(zp)
+    else:
+        z = zero_dte(name, days, expiries)
+        z, beta = gate_b(z, days, split)
+        z["holdout"] = z["day"] >= split
+        z.to_csv(zp, index=False)
     d = next_expiry_trades(name, days, expiries, split)
     if len(d):
         d["holdout"] = d["day"] >= split
@@ -418,3 +423,147 @@ if __name__ == "__main__":
             collect(n)
     elif sys.argv[1] == "report":
         report()
+
+
+# ----------------------------------------------------------------- ETF set (HYPOTHESES_ETF.md)
+
+ETFS = ["IWM", "DIA", "GLD", "SLV", "USO", "TLT", "EWJ", "EWG", "FXI", "EEM", "EWZ"]
+
+
+def _grid(S):
+    return [1.0, 0.5, 2.5, 5.0] if S >= 50 else [0.5, 1.0, 2.5]
+
+
+def _listed(root, expiry, day, S, side, target):
+    """Nearest listed strike to `target` (by trying the usual strike grids) and its bars on `day`."""
+    for step in _grid(S):
+        K = round(target / step) * step
+        if side == "C" and target > S:
+            K = math.ceil(target / step) * step
+        if side == "P" and target < S:
+            K = math.floor(target / step) * step
+        b = leg_bars(fetch.occ(root, expiry, side, K), day)
+        if b is not None:
+            return K, b
+    return None, None
+
+
+def _next_expiry(root, day, S, trading_days, cache):
+    """Nearest listed expiry after `day`: Fridays (Thursday if the Friday is not a
+    session), weekly first, up to 6 weeks out. Found by probing the ATM call."""
+    d0 = date.fromisoformat(day)
+    for w in range(6):
+        fri = d0 + timedelta(days=(4 - d0.weekday()) % 7 + 7 * w)
+        if fri <= d0:
+            fri += timedelta(days=7)
+        e = str(fri) if str(fri) in trading_days else str(fri - timedelta(days=1))
+        if e <= day or e not in trading_days:
+            continue
+        key = (day, e)
+        if key not in cache:
+            cache[key] = _listed(root, e, day, S, "C", S)
+        if cache[key][0] is not None:
+            return e, cache[key]
+    return None, (None, None)
+
+
+def etf_trades(name, split_day):
+    days = day_table(load_underlying_sym(name))
+    days.to_csv(OUT / f"days_{name}.csv")
+    dev = pd.Series(days.index < split_day, index=days.index)
+    f_rest, _ = har_fit(days["rv_rest"], dev)
+    f_day, _ = har_fit(days["var_day"], dev)
+    order = list(days.index)
+    tds = set(order)
+    root, cache, out = name, {}, []
+    flat_gated, flat_base = 0, 0  # index of first day each book may trade again
+    for i, day in enumerate(order):
+        if i < min(flat_gated, flat_base):
+            continue
+        r = days.loc[day]
+        S = r.spot
+        E, (K, cb) = _next_expiry(root, day, S, tds, cache)
+        if E is None:
+            continue
+        pK, pb = _listed(root, E, day, S, "P", K)
+        c0, p0 = price_at(cb, 600), price_at(pb, 600)
+        if c0 is None or p0 is None or pK != K:
+            continue
+        straddle = c0 + p0
+        implied = (straddle / STRADDLE_TO_SD / S) ** 2
+        n_full = order.index(E) - i
+        fc = f_rest.get(day, np.nan) + n_full * f_day.get(day, np.nan)
+        gate = bool(np.isfinite(fc) and implied >= fc)
+        SE = days.loc[E, "close"]
+        j_after = order.index(E) + 1
+
+        def book(tag, legs):
+            recv = sum(p - penalty(root, p) for _, p in legs)
+            settle = sum(max(0.0, SE - k) if cp == "C" else max(0.0, k - SE) for (cp, k), _ in legs)
+            entry = sum(p for _, p in legs)
+            out.append(dict(underlying=name, strategy=tag, day=day, expiry=E, spot=S,
+                            strikes="/".join(f"{cp}{k:g}" for (cp, k), _ in legs),
+                            entry=entry, implied_var=implied, forecast_var=fc, settle=settle,
+                            gross=(entry - settle) * MULT,
+                            net=(recv - settle) * MULT - COMMISSION * 2 * len(legs),
+                            holdout=day >= split_day))
+
+        if i >= flat_base:
+            book("G", [(("C", K), c0), (("P", K), p0)])
+            flat_base = j_after
+        if i >= flat_gated and gate:
+            book("E", [(("C", K), c0), (("P", K), p0)])
+            sd = straddle / STRADDLE_TO_SD
+            kc, scb = _listed(root, E, day, S, "C", S + sd)
+            kp, spb = _listed(root, E, day, S, "P", S - sd)
+            sc0, sp0 = price_at(scb, 600), price_at(spb, 600)
+            if sc0 is not None and sp0 is not None:
+                book("F", [(("C", kc), sc0), (("P", kp), sp0)])
+            flat_gated = j_after
+    t = pd.DataFrame(out)
+    t.to_csv(OUT / f"etf_{name}.csv", index=False)
+    print(name, "days", len(days), "trades", t.groupby("strategy").size().to_dict() if len(t) else 0,
+          "api calls", fetch.calls)
+    return t
+
+
+def load_underlying_sym(name):
+    UND.setdefault(name, ("us_stocks", name, name, 1.0, 0.0))
+    return load_underlying(name)
+
+
+def report_etf():
+    frames = [pd.read_csv(p) for p in sorted(OUT.glob("etf_*.csv")) if p.stat().st_size > 5]
+    if not frames:
+        return
+    t = pd.concat(frames)
+    groups = list(t.groupby(["underlying", "strategy"]))
+    srs = []
+    for _, g in groups:
+        h = g[g["holdout"]]["net"].to_numpy(float)
+        if len(h) > 2 and h.std(ddof=1) > 0:
+            srs.append(h.mean() / h.std(ddof=1))
+    with open(OUT / "RESULTS_ETF.md", "w") as f:
+        f.write("# US-listed ETF options short premium: results\n\n")
+        f.write(f"Trials N = {len(groups)} (pre-registered 33). USD per 1 contract, net of costs and fill penalty. "
+                "E = gated straddle to expiry, F = gated 1-sd strangle, G = ungated straddle (baseline).\n\n")
+        f.write("| Underlying | Strategy | Dev trades | Dev net | Hold trades | Hold gross | Hold net | "
+                "Hold Sharpe/trade | DSR | Hold max DD | Pass |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+        for (u, s), g in groups:
+            dv, ho = stats_of(g[~g["holdout"]]), stats_of(g[g["holdout"]])
+            x = g[g["holdout"]]["net"].to_numpy(float)
+            dsr = deflated_sharpe(x, srs) if len(x) > 2 and len(srs) > 1 else np.nan
+            ok = ho["net"] > 0 and np.isfinite(dsr) and dsr >= 0.95 and ho["n"] >= 60 and ho["mdd"] < 0.5 * ho["net"]
+            f.write(f"| {u} | {s} | {dv['n']} | {dv['net']:,.0f} | {ho['n']} | {ho['gross']:,.0f} | "
+                    f"{ho['net']:,.0f} | {ho['sr']:.3f} | {dsr:.2f} | {ho['mdd']:,.0f} | "
+                    f"{'PASS' if ok else 'fail'} |\n")
+    print(open(OUT / "RESULTS_ETF.md").read())
+
+
+if __name__ == "__main__" and sys.argv[1] == "etf":
+    OUT.mkdir(parents=True, exist_ok=True)
+    split = split_day_from(day_table(load_underlying("SPY")))
+    for n in sys.argv[2:] or ETFS:
+        if not (OUT / f"etf_{n}.csv").exists():
+            etf_trades(n, split)
+    report_etf()
