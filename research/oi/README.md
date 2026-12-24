@@ -203,9 +203,9 @@ late in the day, when the whole day's tape (~2 GB) takes that long to read.
 
 | Group | How it is spotted |
 |---|---|
-| Call/put writers, buyers today | New OI in a minute the option's IV fell (writers) or rose (buyers); IV flat: its price move |
+| Call/put writers, buyers today | New OI shared as the trades that made it went: sold into the bid (writers), bought at the ask (buyers). Until 2026-12-24 by the option's IV, which names the traded side only half the time (RESULTS_USES.md) |
 | Writers before today | OI open at yesterday's close, at the writers' average from the NSE book |
-| Futures longs/shorts | New OI on up/down minutes; before today from the NSE book |
+| Futures longs/shorts | New OI by the traded side too; before today from the NSE book |
 | Straddle centre and rolls | Both legs of a strike within a step of ATM gain OI in the same 15 minutes while IV falls; they leave one strike and gain another in the same 15 minutes (spot moved) |
 | Intraday | Volume that did not change OI, today and the last 15 minutes |
 | Fresh / squared | Exact from volume and OI change: fresh = (volume + OI change) / 2 units opened, squared = (volume - OI change) / 2 units closed, per strike, calls, puts and the future, today and the last 15 minutes |
@@ -269,7 +269,7 @@ today and still open, carried from earlier days, and the sellers' mark to market
 
 **A definition, not a detection.** On the recorded days no straddle seller, spread or hedger can be
 told from the trades, so straddles, strangles and hedges are the most they can be and naked the
-least. The IV rule behind "writers / buyers today" agrees with the traded side only 49-52 % of the time.
+least.
 
 `uses.py` keeps the split at each close: `oi_live.py` replays FYERS's saved minutes
 (`data/store/fyers_chain`, `fyers_oi/chain`) into `data/research/oi/live/uses.json`, all of them the

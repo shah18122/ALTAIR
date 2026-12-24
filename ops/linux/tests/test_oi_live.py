@@ -36,10 +36,11 @@ def stamp(hh: int, mm: int, day: dt.date = DAY) -> str:
 
 
 class Tape:
-    """Minute bars (bar START times) and chain IV rows (END of the minute), as altair_store decode writes."""
+    """Minute bars (bar START times), chain IV rows (END of the minute) and the volume bought at the ask and sold
+    into the bid (START), as altair_store decode writes."""
 
     def __init__(self):
-        self.bars, self.chain = [], []
+        self.bars, self.chain, self.flow = [], [], []
 
     def bar(self, hh, mm, sym, kind, und, strike, close, oi, vol=100.0, expiry=EXP, day=DAY, op=None):
         self.bars.append({"time": stamp(hh, mm, day), "fyers": sym, "kind": kind, "underlying": und, "expiry": expiry,
@@ -55,8 +56,12 @@ class Tape:
     def index(self, hh, mm, px, op=None):
         self.bar(hh, mm, "NSE:NIFTY50-INDEX", "index", "", "", px, "", vol="", expiry="", op=op)
 
+    def trades(self, hh, mm, sym, bought, sold):
+        self.flow.append({"time": stamp(hh, mm), "fyers": sym, "buy_vol": bought, "sell_vol": sold, "unclassified_vol": 0})
+
     def day(self, book=None) -> live.LiveDay:
-        m = live.load_minutes(pd.DataFrame(self.bars), pd.DataFrame(self.chain) if self.chain else None, DAY)
+        m = live.load_minutes(pd.DataFrame(self.bars), pd.DataFrame(self.chain) if self.chain else None, DAY,
+                              pd.DataFrame(self.flow) if self.flow else None)
         return live.LiveDay(DAY, book).run(m)
 
 
@@ -81,7 +86,7 @@ class Books(unittest.TestCase):
 
 
 class Classify(unittest.TestCase):
-    def tape(self, iv_path, oi_path, px_path):
+    def tape(self, iv_path, oi_path, px_path, trades=()):
         t = Tape()
         s = opt(25600, "CE")
         t.bar(15, 29, s, "call", "NIFTY", 25600, 100.0, 1000, day=dt.date(2026, 12, 18))   # yesterday's last print
@@ -90,6 +95,8 @@ class Classify(unittest.TestCase):
             t.bar(9, 15 + i, s, "call", "NIFTY", 25600, p, o)
             t.iv(9, 15 + i, s, p, v, 0.5)
             t.index(9, 15 + i, 25600.0)
+        for i, (bought, sold) in enumerate(trades):
+            t.trades(9, 15 + i, s, bought, sold)
         return t.day().c[s]
 
     def test_baseline_from_snapshot(self):
@@ -114,6 +121,28 @@ class Classify(unittest.TestCase):
         c = self.tape([float("nan"), float("nan")], [1200, 1300], [101.0, 100.0])
         self.assertEqual(c.b.units, 200)          # price up: buyers
         self.assertEqual(c.w.units, 100)          # price down: writers
+
+    def test_trades_share_the_oi_whatever_iv_does(self):
+        c = self.tape([0.14, 0.13], [1300, 1210], [100.0, 90.0], [(100, 200), (60, 30)])   # IV down in both minutes
+        self.assertAlmostEqual(c.w.units, 200 - 60)          # +300, a third of it bought; then -90, two thirds bought back
+        self.assertAlmostEqual(c.b.units, 100 - 30)
+        self.assertAlmostEqual(c.w.realized, 60 * 10.0)      # covered 10 lower
+        self.assertAlmostEqual(c.b.realized, -30 * 10.0)
+        self.assertEqual(c.before.units, 1000)
+
+    def test_a_futures_shorts_are_what_was_sold(self):
+        t, s = Tape(), "NSE:NIFTY26DECFUT"
+        for i, oi in enumerate((1000, 1200)):
+            t.bar(9, 15 + i, s, "future", "NIFTY", "", 25600.0 + i, oi)           # price up
+            t.trades(9, 15 + i, s, 50, 150)
+        c = t.day().c[s]
+        self.assertAlmostEqual(c.w.units, 150)
+        self.assertAlmostEqual(c.b.units, 50)
+
+    def test_trades_wait_for_the_next_oi_update(self):
+        c = self.tape([0.14, 0.13, 0.12], [1000, 1400, 1500], [100.0] * 3, [(300, 0), (0, 100), (0, 50)])
+        self.assertAlmostEqual(c.b.units, 300)               # minute 1 left the OI alone: its 300 bought count in minute 2
+        self.assertAlmostEqual(c.w.units, 100 + 100)         # and only once: minute 3 has its own trades alone
 
 
 class MissingSides(unittest.TestCase):
@@ -318,6 +347,18 @@ class Runner(unittest.TestCase):
                 self.assertIn("parts", eng["score"])
                 self.assertIsNone(eng["integrity"]["feed_age_min"])   # no wall clock in a replay
                 json.dumps(out)      # plain JSON: no numpy values left
+                self.assertGreater(self.units(out, "Call writers today"), 0)
+                for r in t.bars:     # the decoder's flow_1m.csv next to the bars: every trade at the ask
+                    if r["kind"] == "call":
+                        t.flow.append({"time": r["time"], "fyers": r["fyers"], "buy_vol": 100, "sell_vol": 0, "unclassified_vol": 0})
+                pd.DataFrame(t.flow).to_csv(tp / "flow_1m.csv", index=False)
+                out = oi_live.one_pass(DAY, None, tp / "bars.csv", tp / "chain.csv", False)
+                self.assertEqual(self.units(out, "Call writers today"), 0)
+                self.assertGreater(self.units(out, "Call buyers today"), 0)
+
+    @staticmethod
+    def units(out: dict, name: str) -> float:
+        return next(g["units"] for g in out["indices"][0]["groups"] if g["name"] == name)
 
 
 @unittest.skipIf(study_hit80 is None, "needs scipy")

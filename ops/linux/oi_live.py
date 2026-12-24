@@ -496,7 +496,8 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
         bars, chain = got
     b = pd.read_csv(bars, low_memory=False)
     c = pd.read_csv(chain, low_memory=False) if chain is not None and Path(chain).is_file() else None
-    m = live.load_minutes(b, c, day)
+    side = siblings(Path(bars))
+    m = live.load_minutes(b, c, day, side["flow"])
     ld = live.LiveDay(day, book).run(m)
     made = ist_now().isoformat(timespec="seconds")
     fc = []
@@ -518,7 +519,6 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
         v["forecast"]["tested"] = tst.get(v["symbol"])
         v["forecast"]["live"] = record(logged, v["symbol"], day.isoformat())
     # The unified engine on the same minutes (its own failure must not cost the pass).
-    side = siblings(Path(bars))
     history = engine.load_history(ENGINE_HISTORY)
     cfg = engine.load_config()
     wall = pd.Timestamp(as_of.replace(tzinfo=None)) if as_of is not None else None
@@ -545,7 +545,7 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
     out = clean({"day": day.isoformat(), "made": made, "data_to": ld.now.isoformat(),
                  "as_of": as_of.replace(tzinfo=None).isoformat(timespec="seconds") if as_of is not None else None,
                  "source": "tape",
-                 "nse_book": book is not None, "status": "Inferred from tick OI, volume and IV; information only.",
+                 "nse_book": book is not None, "status": "Inferred from tick OI, trades and IV; information only.",
                  "indices": views})
     if go and replay:
         dst = OUT / "replay" / f"{day.isoformat()}.json"

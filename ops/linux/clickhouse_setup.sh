@@ -15,6 +15,7 @@
 # merge threads, no profiling logs), and a systemd drop-in that nices it (10),
 # lowers its CPU and I/O weight, and caps its memory at 4 G. In market hours
 # ops/linux/cpuset.sh keeps it (system.slice) on the housekeeping cores 0,4.
+# And /etc/default/clickhouse: its updates ask no password.
 set -euo pipefail
 go=0; undo=0; user="${SUDO_USER:-ubuntu}"
 for a in "$@"; do case "$a" in --go) go=1 ;; --undo) undo=1 ;; -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -68,6 +69,9 @@ IOWeight=20
 MemoryHigh=3G
 MemoryMax=4G
 UNIT
+    # Every update asks for the default user's password again and hangs the Software Updater (2026-12-21,
+    # three days): the package script reads this file first. The user listens on 127.0.0.1 only.
+    printf 'DEBIAN_FRONTEND=noninteractive\nexport DEBIAN_FRONTEND\n' > /etc/default/clickhouse
     systemctl daemon-reload
     systemctl enable clickhouse-server
     systemctl restart clickhouse-server
