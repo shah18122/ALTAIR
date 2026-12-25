@@ -56,11 +56,11 @@ def penalty(root, price):
 
 # ----------------------------------------------------------------- underlying
 
-def load_underlying(name):
+def load_underlying(name, tf="1m"):
     market, sym, *_ = UND[name]
     frames = []
     for y in YEARS:
-        p = fetch.underlying(market, sym, y)
+        p = fetch.underlying(market, sym, y, tf)
         if p.stat().st_size > 0:
             frames.append(pd.read_csv(p))
     df = pd.concat(frames, ignore_index=True)
@@ -73,16 +73,16 @@ def load_underlying(name):
     return df[(df["day"] >= FIRST_DAY) & (df["day"] <= LAST_DAY)]
 
 
-def day_table(bars):
+def day_table(bars, bar_min=1):
     """One row per session: spot at 10:00, exit minute, rest-of-session RV,
     daily total variance, close."""
     rows = []
     prev_close = None
     for day, g in bars.groupby("day", sort=True):
-        if len(g) < 60:
+        if len(g) < 60 // bar_min:
             continue
         hm = g["hm"].to_numpy()
-        last = int(hm.max()) + 1          # session close (16:00 or 13:00 on half days)
+        last = int(hm.max()) + bar_min          # session close (16:00 or 13:00 on half days)
         exit_hm = last - 5
         at10 = g[g["hm"] >= 600]
         if at10.empty or at10["hm"].iloc[0] > 605:
@@ -468,7 +468,7 @@ def _next_expiry(root, day, S, trading_days, cache):
 
 
 def etf_trades(name, split_day):
-    days = day_table(load_underlying_sym(name))
+    days = day_table(load_underlying_sym(name), 5)  # 5-minute bars: free daily row cap
     days.to_csv(OUT / f"days_{name}.csv")
     dev = pd.Series(days.index < split_day, index=days.index)
     f_rest, _ = har_fit(days["rv_rest"], dev)
@@ -529,7 +529,7 @@ def etf_trades(name, split_day):
 
 def load_underlying_sym(name):
     UND.setdefault(name, ("us_stocks", name, name, 1.0, 0.0))
-    return load_underlying(name)
+    return load_underlying(name, "5m")
 
 
 def report_etf():

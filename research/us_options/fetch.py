@@ -74,15 +74,15 @@ def _write(path, rows):
     tmp.replace(path)
 
 
-def underlying(market, sym, year):
-    path = CACHE / "under" / f"{sym}_{year}.csv"
+def underlying(market, sym, year, tf="1m"):
+    path = CACHE / "under" / (f"{sym}_{year}.csv" if tf == "1m" else f"{sym}_{tf}_{year}.csv")
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         rows = []
         for a, b in ((f"{year}-01-01", f"{year}-06-30"), (f"{year}-07-01", f"{year}-12-31")):
             a, b = max(a, FIRST), min(b, LAST)
             if a <= b:
-                rows += _rows(market, sym, "1m", a, b)
+                rows += _rows(market, sym, tf, a, b)
         _write(path, rows)
     return path
 
