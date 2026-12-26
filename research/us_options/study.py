@@ -467,6 +467,18 @@ def _next_expiry(root, day, S, trading_days, cache):
     return None, (None, None)
 
 
+# The underlying feed is split-adjusted; listed option strikes are not. Divide the
+# adjusted price by this factor before the split date to get the traded price.
+SPLITS = {"USO": [("2020-04-29", 8.0)]}  # 1-for-8 reverse split
+
+
+def _raw(name, day, px):
+    for d, f in SPLITS.get(name, []):
+        if day < d:
+            px = px / f
+    return px
+
+
 def etf_trades(name, split_day):
     days = day_table(load_underlying_sym(name), 5)  # 5-minute bars: free daily row cap
     days.to_csv(OUT / f"days_{name}.csv")
@@ -481,7 +493,7 @@ def etf_trades(name, split_day):
         if i < min(flat_gated, flat_base):
             continue
         r = days.loc[day]
-        S = r.spot
+        S = _raw(name, day, r.spot)
         E, (K, cb) = _next_expiry(root, day, S, tds, cache)
         if E is None:
             continue
@@ -494,7 +506,7 @@ def etf_trades(name, split_day):
         n_full = order.index(E) - i
         fc = f_rest.get(day, np.nan) + n_full * f_day.get(day, np.nan)
         gate = bool(np.isfinite(fc) and implied >= fc)
-        SE = days.loc[E, "close"]
+        SE = _raw(name, E, days.loc[E, "close"])
         j_after = order.index(E) + 1
 
         def book(tag, legs):
