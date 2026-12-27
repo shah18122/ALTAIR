@@ -16,8 +16,14 @@ time limit, each to its own folder under data/store/runs/<day>/train_all/:
   vol_premium   altair_vol_premium on the saved FYERS chains
   tune          altair_tune: every event-driven strategy on the session tapes;
                 a setting passes its guard -> config/model_params/<key>.toml,
-                which the engine loads at its next start (--no-tune-write: dry run)
-  obi_select    altair_obi_select: today's OBI ranking (no --write)
+                which the engine loads at its next start (--no-tune-write: dry run).
+                HEAVY: skipped unless --heavy or --only tune. On this 2-vCPU
+                server one day's tape takes over 30 minutes for the 552
+                settings and every recorded day is replayed each night, so it
+                never finished inside its 3 hours (no result since 2026-12-08);
+                heavy training goes on Smit's PC (S:\tick_data)
+  obi_select    altair_obi_select: today's OBI ranking (no --write); skipped
+                while config/obi_underlyings.csv lists no stock
   paper_report  altair_paper_report: what the paper book earned, per model
   tick_forecast altair_tick_forecast on data/drive-ticks/ (source drive-ticks,
                 NOT FYERS; only when that folder exists)
@@ -57,6 +63,20 @@ def newest_snapshot(day: str) -> Path | None:
     return found[-1] if found else None
 
 
+def no_obi_stocks() -> str:
+    """Why obi_select has nothing to do, or "". It ranks NSE stocks, but with no
+    stock in config/obi_underlyings.csv (NIFTY and BANKNIFTY only: Smit,
+    2026-11-12 and 2026-12-17) the recorder streams no stock books (the FYERS
+    100-symbol limit goes to the two indices' futures and options), so every
+    run would score 0 stocks and fail."""
+    cfg = ROOT / "config" / "obi_underlyings.csv"
+    try:
+        rows = [ln for ln in cfg.read_text().splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    except OSError:
+        return "no config/obi_underlyings.csv"
+    return "" if len(rows) > 1 else "no stocks in config/obi_underlyings.csv (NIFTY and BANKNIFTY only)"
+
+
 def jobs(day: str, run: Path, snap: Path | None, tune_write: bool, ticks: Path) -> list[dict]:
     """Every job: name, tool, args, the inputs it needs, minutes it may take."""
     out = run / "train_all"
@@ -85,10 +105,10 @@ def jobs(day: str, run: Path, snap: Path | None, tune_write: bool, ticks: Path) 
              args=["--dataset", s, "--out", str(out)]),
         dict(name="vol_premium", tool="altair_vol_premium", minutes=30, needs=[STORE / "fyers_chain", snap],
              args=["--dataset", s, "--out", str(out / "vol_premium")]),
-        dict(name="tune", tool="altair_tune", minutes=180, needs=[STORE / "tapes"],
+        dict(name="tune", tool="altair_tune", minutes=180, needs=[STORE / "tapes"], heavy=True,
              args=["--strategy", "all"] + ([] if tune_write else ["--dry-run"])),
         dict(name="obi_select", tool="altair_obi_select", minutes=20, needs=[STORE / "tapes" / day],
-             args=["--day", day]),
+             args=["--day", day], skip=no_obi_stocks()),
         dict(name="paper_report", tool="altair_paper_report", minutes=20, needs=[ROOT / "data" / "live" / "paper"],
              args=["--out", str(out / "paper_report")]),
         dict(name="tick_forecast", tool="altair_tick_forecast", minutes=240, needs=[ticks],
@@ -107,6 +127,8 @@ def main() -> int:
     ap.add_argument("--day", default="")
     ap.add_argument("--only", default="", help="comma-separated job names (prefix match)")
     ap.add_argument("--force", action="store_true", help="run even in market hours")
+    ap.add_argument("--heavy", action="store_true",
+                    help="also run the heavy jobs (tune), which the nightly leaves to the PC; naming one in --only runs it too")
     ap.add_argument("--no-tune-write", action="store_true", help="altair_tune --dry-run: write no model_params")
     ap.add_argument("--ticks-dir", default=str(ROOT / "data" / "drive-ticks"), help="Drive tick CSVs (NOT FYERS)")
     ap.add_argument("--stop-at", default="05:30", help="IST, next morning: every job ends by this")
@@ -121,7 +143,14 @@ def main() -> int:
         keep = [k.strip() for k in a.only.split(",") if k.strip()]
         todo = [t for t in todo if any(t["name"].startswith(k) for k in keep)]
 
+    named = [k.strip() for k in a.only.split(",") if k.strip()]
+
     def missing(t: dict) -> str:
+        if t.get("heavy") and not a.heavy and not any(t["name"].startswith(k) for k in named):
+            return ("heavy: train it on the PC (2 vCPUs here; one day's tape takes over 30 min for its "
+                    "552 settings); --heavy or --only " + t["name"] + " runs it here")
+        if t.get("skip"):
+            return t["skip"]
         if not tool(t["tool"]).is_file():
             return f"{t['tool']} not built (ops/build.sh app)"
         for n in t["needs"]:
