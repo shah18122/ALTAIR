@@ -1,5 +1,6 @@
 """Tests for research/oi/trades.py, research/oi/trade_idea.py, the trade idea in ops/linux/oi_live.py and the
-first-minute measure of research/oi/study_trades_left.py, on a hand-made NSE file and hand-made minutes."""
+first-minute measures of research/oi/study_trades_left.py and study_trades_first.py, on a hand-made NSE file,
+hand-made minutes and hand-made quotes."""
 from __future__ import annotations
 
 import datetime as dt
@@ -20,7 +21,8 @@ try:
     import numpy as np
     import pandas as pd
 
-    import study_trades_left as sl  # needs scipy
+    import study_trades_first as sf  # needs scipy
+    import study_trades_left as sl
     import trade_idea as ti
 except ImportError:           # pragma: no cover
     raise unittest.SkipTest("needs pandas, numpy and scipy")
@@ -132,6 +134,48 @@ class FirstMinute(unittest.TestCase):
         self.assertEqual([round(x, 6) for x in b["cut"]], [0.1056, 0.0256])    # one near day: NIFTY's, plus its own spread
         self.assertEqual(b["from"], ["NIFTY", "BANKNIFTY"])
         self.assertAlmostEqual(n["stop"][0], 0.1)
+
+
+class FirstSeconds(unittest.TestCase):
+    """study_trades_first.py: what a machine sells into, seconds after the open."""
+
+    @staticmethod
+    def quotes(*rows):
+        return tuple(np.array(x, float) for x in zip(*rows))
+
+    def test_last_quote_by_then_or_the_first_after(self):
+        q = self.quotes((400, 99.0, 101.0, 1), (4900, 95.0, 95.4, 0), (5100, 90.0, 90.4, 1))
+        self.assertEqual(sf.quote_at(q, 5, 30), (4900.0, 95.0, 95.4, 0.0))
+        late = self.quotes((8000, 91.0, 91.2, 1), (9000, 90.0, 90.2, 1))
+        self.assertEqual(sf.quote_at(late, 5, 30)[:2], (8000.0, 91.0))
+        self.assertIsNone(sf.quote_at(self.quotes((31000, 91.0, 91.2, 1)), 5, 30))
+        self.assertIsNone(sf.quote_at(None, 5, 30))
+
+    def test_sold_at_the_bids_put_back_to_the_opening_level(self):
+        k, sd, f0, f1 = 25500.0, 0.012, 25500.0, 25540.0                 # the index ran 40 points before the sale
+        fair = {r: sl.b76(f1, k, sd, r) for r in ("CE", "PE")}
+        chain = {(k, r): self.quotes((900, p - 0.5, p + 0.5, 1)) for r, p in fair.items()}
+        x = sf.sold(chain, [("CE", k), ("PE", k)], 5, f0)
+        self.assertAlmostEqual(sf.forward_at(chain, 900), f1, places=6)
+        self.assertAlmostEqual(x["bid"], sum(fair.values()) - 1.0, places=6)
+        self.assertAlmostEqual(x["back"], sum(sl.b76(f0, k, sd, r) for r in ("CE", "PE")) - 1.0, delta=0.05)
+        self.assertTrue(x["lot"])
+        self.assertIsNone(sf.sold(chain, [("CE", k), ("PE", k - 50)], 5, f0))
+
+    def test_what_a_rule_is_charged(self):
+        old = {"cut": [0.07, 0.01], "plain": [0.04, 0.01], "stop": [0.03, 0.01]}
+        row = lambda s, g, i, loss: {"index": s, "structure": "straddle", "sec": 5, "day": f"d{i}", "group": g, "open": 100.0,  # noqa: E731
+                                     "back": 100.0 * (1 - loss), "bid": 100.0 * (1 - loss)}
+        d = pd.DataFrame([row("NIFTY", "0-1", i, x) for i, x in enumerate((0.00, 0.02, 0.04, 0.06, 0.08))]
+                         + [row("NIFTY", "2+", i, -0.01) for i in range(5)] + [row("BANKNIFTY", "0-1", 0, 0.5)])
+        n, b = sf.first_slips("NIFTY", "straddle", d, old), sf.first_slips("BANKNIFTY", "straddle", d, old)
+        se = float(np.std([0.0, 0.02, 0.04, 0.06, 0.08], ddof=1) / math.sqrt(5))
+        self.assertAlmostEqual(n["cut"][0], 0.0375)                      # the mean less the costs' own 0.25%
+        self.assertAlmostEqual(n["charged"][0], max(0.075, 0.0375 + se))
+        self.assertEqual((n["cut"][1], n["charged"][1]), (0.0, 0.0))     # dearer than the open is not credited
+        self.assertEqual((b["from"], b["days"]), (["NIFTY", "NIFTY"], [1, 0]))
+        nobody = sf.first_slips("NIFTY", "straddle", d[d.group == "2+"], old)
+        self.assertEqual((nobody["from"][0], nobody["cut"][0], nobody["charged"][0]), ("09:16", 0.07, 0.14))
 
 
 class Evening(unittest.TestCase):

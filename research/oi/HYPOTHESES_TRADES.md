@@ -190,3 +190,37 @@ evidence. The forward log is.
 Sharpe among the rules with net > 0 and 40+ trades in dev. It is shown on the tab only if its holdout after the same
 slips has net > 0 and a one-sided Newey-West p < 0.05. An index whose pick fails shows no trade; on a day the shown rule
 does not trade, the tab says so.
+
+## Addendum 4: a machine that sells 5 seconds after the open (2026-12-28, before the run)
+
+Most of the same-day premium is on expiry day and the day before (NIFTY straddle, 2023 on: +4.52 of +6.25 lakh), and a
+sale at 09:16 does not get it: by then the opening price has fallen. No person is faster, but ALTAIR's engine is: on paper it
+sells at the bid from 09:15:00 on. The question: how much of the official open does the bid 5 seconds in still pay, and
+does a rule that trades near expiry hold at that price.
+
+**Seen before this was written:** addendum 3, and two of the paper engine's own NIFTY straddle sales: 15 December (expiry
+day) 183.25 at 09:15:00, official open 180.15, 174.85 at 09:16; 28 December (the day before) 213.55 at 09:15:04, 195.7 at
+09:16. No other quote of the first minute.
+
+**Price.** From the recorder's ticks (server receive time), quotes from 09:15:00 on whose bid and ask are at most a tenth of
+their middle apart: a machine does not sell into a wider one. Each leg sells at the bid of its last such quote by 09:15:05,
+or else of its first by 09:15:30; still none, and the day does not count. Put back to the opening forward as in addendum 3,
+the forward at that moment by put-call parity from the middles at the strike where call and put are closest.
+- *Loss* of a day = 1 - (sum of the legs' bids put back) / (sum of their official opens), per structure of the 2x same-day
+  rule (one position a day). Days: every recorded session from 2026-11-04 to 2026-12-29.
+- *Slip* per index, structure and group (0-1, 2 or more sessions left) = the mean loss less the 0.25% half-spread the
+  costs already take, floored at 0. *Charged* = the larger of twice the slip and the slip plus one standard error of the
+  mean loss: with this few days near expiry, twice a small number is no safety. Stops: twice the slips of addendum 3.
+- Fewer than 5 days: the other index's same structure and group; there too: the 09:16 slip of addendum 3.
+
+**Rules and bar:** the 48 rules of addendum 3 per index, picked again on dev (best Sharpe, net > 0, 40+ trades, no EMA). A
+pick holds if its holdout at the charged slips has net > 0 and a one-sided Newey-West p < 0.05.
+
+**What follows.** Run once, after the close of 29 December, so that both sessions before this weekly expiry are in.
+- A pick that holds and trades expiry day or the day before: the paper engine gets it as a paper model of its own, one lot
+  sold 5 seconds after the open, judged on its own live fills after 60 sessions with a sale (net > 0, one-sided p < 0.05).
+  Nothing goes to real money on this backtest.
+- Otherwise nothing changes. Either way OI Live keeps addendum 3's ideas: nobody sells by hand in 5 seconds.
+
+Reported, not tested: the loss 1, 2, 10, 20, 30 and 60 seconds in, how often the bid was for a whole lot, and the holdout
+with the near-expiry slip one and two standard errors worse.

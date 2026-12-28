@@ -106,6 +106,14 @@ def fyers_days(m: st.Market, mins: st.Minutes, structure: str) -> list[dict]:
     return out
 
 
+def spreads() -> pd.DataFrame:
+    """The recorder's half-spreads at 09:16, with their group."""
+    b = pd.read_csv(SPREADS)
+    b = b[(b.hm == "09:16") & (b.day <= UNTIL)]
+    left = [int(np.busday_count(np.datetime64(x), np.datetime64(y))) for x, y in zip(b.day, b.expiry)]
+    return b.assign(group=[GROUPS[x > st.NEAR] for x in left])
+
+
 def spread(sym: str, structure: str, book: pd.DataFrame) -> list[float]:
     """Per group: the median half-spread over the mid at 09:16, less what the costs already take."""
     base = "strangle" if structure.startswith(("strangle", "walls")) else "straddle"
@@ -147,7 +155,7 @@ def times(x: list[float], k: float) -> tuple[float, float]:
 
 
 def pick_again(m: st.Market, slip: dict) -> tuple[list[dict], dict | None]:
-    """Every rule at twice its own slips: the best dev Sharpe, judged on the holdout."""
+    """Every rule at twice its own slips (or at `charged`): the best dev Sharpe, judged on the holdout."""
     rows = []
     for hold in tr.HOLDS:
         for min_left in (0, FAR) if hold == "1" else (0,):
@@ -157,7 +165,7 @@ def pick_again(m: st.Market, slip: dict) -> tuple[list[dict], dict | None]:
                     r = {"structure": s, "stop": stop, "hold": hold, "min_left": min_left}
                     zero = [0.0, 0.0] if tr.STOPS[stop] is None else x["stop"]
                     one = st.judged(m, r, times(x["cut"], 1), times(zero, 1))
-                    two = st.judged(m, r, times(x["cut"], st.FACTOR), times(zero, st.FACTOR))
+                    two = st.judged(m, r, x.get("charged", times(x["cut"], st.FACTOR)), times(zero, st.FACTOR))
                     plain = st.judged(m, r, times(x["plain"], 1), times(zero, 1))
                     raw = st.judged(m, r, 0.0, 0.0)
                     rows.append({**two, "one": one, "raw": raw, "plain": plain, "eligible": s != "ema"})
@@ -196,10 +204,7 @@ def main() -> int:
 
 
 def run(markets: dict, mins: dict, days: pd.DataFrame) -> int:
-    book = pd.read_csv(SPREADS)
-    book = book[(book.hm == "09:16") & (book.day <= UNTIL)]
-    left = [int(np.busday_count(np.datetime64(a), np.datetime64(b))) for a, b in zip(book.day, book.expiry)]
-    book = book.assign(group=[GROUPS[x > st.NEAR] for x in left])
+    book = spreads()
     slip = {s: {k: slips(s, k, days, book) for k in tr.STRUCTURES} for s in st.SYMS}
     rows, best, real = {}, {}, {}
     for s in st.SYMS:
@@ -218,10 +223,22 @@ def run(markets: dict, mins: dict, days: pd.DataFrame) -> int:
     path.write_text(json.dumps(js, indent=1, default=lambda v: v.item()) + "\n")
     days.sort_values(["index", "structure", "day"]).to_csv(HERE / "results" / "trade_fills.csv", index=False, float_format="%.6g",
                                                           lineterminator="\n")
+    write_rules(HERE / "results" / "trades_left.csv", rows)
+    (HERE / "RESULTS_TRADES_LEFT.md").write_text(report(markets, days, slip, rows, best, real, js))
+    for s in st.SYMS:
+        b = best[s]
+        print(s, "no rule makes money in dev" if b is None else
+              f"{'SHOWN' if b['pass'] else 'NOT SHOWN'}: {b['rule']} | dev {b['net_dev']:,.0f} holdout x2 {b['net_holdout']:,.0f} (t {b['t']:.2f}, p "
+              f"{b['p']:.4f}) x1 {b['one']['net_holdout']:,.0f} (t {b['one']['t']:.2f}) no slips {b['raw']['net_holdout']:,.0f}")
+    return 0
+
+
+def write_rules(path: Path, rows: dict) -> None:
+    """Every rule of a study, one row each."""
     cols = ["index", "structure", "stop", "hold", "min_left", "trades_dev", "trades_holdout", "net_dev_raw", "net_holdout_raw",
             "net_dev_plain", "net_holdout_plain", "net_dev_measured", "net_holdout_measured", "t_measured", "net_dev", "sharpe_dev",
             "net_holdout", "won", "worst", "max_dd", "t", "p", "cut_near", "cut_far", "slip_near", "slip_far"]
-    with open(HERE / "results" / "trades_left.csv", "w", newline="") as f:
+    with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         for r in (r for s in st.SYMS for r in rows[s]):
@@ -230,13 +247,6 @@ def run(markets: dict, mins: dict, days: pd.DataFrame) -> int:
                  "net_dev_measured": r["one"]["net_dev"], "net_holdout_measured": r["one"]["net_holdout"], "t_measured": r["one"]["t"],
                  "cut_near": r["cut"][0], "cut_far": r["cut"][1], "slip_near": r["slip"][0], "slip_far": r["slip"][1]}
             w.writerow({k: (f"{x[k]:.6g}" if isinstance(x[k], float) else x[k]) for k in cols})
-    (HERE / "RESULTS_TRADES_LEFT.md").write_text(report(markets, days, slip, rows, best, real, js))
-    for s in st.SYMS:
-        b = best[s]
-        print(s, "no rule makes money in dev" if b is None else
-              f"{'SHOWN' if b['pass'] else 'NOT SHOWN'}: {b['rule']} | dev {b['net_dev']:,.0f} holdout x2 {b['net_holdout']:,.0f} (t {b['t']:.2f}, p "
-              f"{b['p']:.4f}) x1 {b['one']['net_holdout']:,.0f} (t {b['one']['t']:.2f}) no slips {b['raw']['net_holdout']:,.0f}")
-    return 0
 
 
 def report(markets, days, slip, rows, best, real, js) -> str:
