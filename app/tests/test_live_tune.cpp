@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -280,6 +281,58 @@ int main() {
         const auto t = tn::find_tapes(root);
         check(t.size() == 2 && t[0].filename() == "2026-10-06-091000.tape" && t[1].filename() == "2026-10-07-091000.tape",
               "the engine's tapes and the recorder's are both found, oldest first");
+        // The same day in both: the engine's copy of the bus is the same market, counted once.
+        fs::create_directories(root / "data/store/tapes/2026-10-08");
+        std::ofstream(root / "data/store/tapes/2026-10-08/2026-10-08-085000.tape") << "recorder, full day";
+        std::ofstream(root / "data/live/tapes/2026-10-08-091500.tape") << "eng";
+        std::ofstream(root / "data/live/tapes/2026-10-09-091500.tape") << "engine, full day";
+        std::ofstream(root / "data/store/tapes/2026-10-09/2026-10-09-120000.tape") << "rec";
+        std::ofstream(root / "data/live/tapes/2026-10-09-130000.tape") << "engine again";
+        const auto u = tn::find_tapes(root);
+        check(u.size() == 5 && u[2].filename() == "2026-10-08-085000.tape" && u[3].filename() == "2026-10-09-091500.tape"
+                  && u[4].filename() == "2026-10-09-130000.tape",
+              "a day in both sources counts once: the fuller source, all of its pieces");
+    }
+    {
+        // The per-tape cache: a replay read back is the replay, and any change to what it depends on misses.
+        tn::Grid g;
+        g.key = "arbitrage";
+        g.model = "m";
+        g.points = {{{"a", 1.0}}, {{"a", 2.0}}};
+        std::vector<tn::DayRun> runs(1);
+        auto& d = runs[0];
+        d.day = "2026-10-08";
+        d.open_at_end = 1;
+        d.net = {12.5, std::numeric_limits<double>::quiet_NaN()};
+        d.gross = {20.0, 0.1};
+        d.trips = {3, 0};
+        d.rec.resize(2);
+        d.rec[0].trade_net = {10.0, -2.5, 5.0};
+        d.rec[0].hold_s = {1.0, 2.0, 3.25};
+        d.rec[0].gross = 20.0;
+        d.rec[0].expenses = 7.5;
+        d.rec[0].markout_sum = {1.0, -2.0, 0.125};
+        d.rec[0].markout_n = {3, 3, 2};
+        const fs::path tape = root / "data/store/tapes/2026-10-08/2026-10-08-085000.tape";
+        const std::string fp = tn::run_fingerprint(tape, {&g}, -1, "code=x");
+        const fs::path f = tn::cache_path(root, tape, -1);
+        std::vector<tn::DayRun> back;
+        check(tn::save_runs(f, fp, runs) && tn::load_runs(f, fp, 1, tape, back) && back.size() == 1, "a tape's results are kept and read back");
+        const auto& b = back[0];
+        check(b.day == d.day && b.open_at_end == 1 && b.net[0] == 12.5 && std::isnan(b.net[1]) && b.gross == d.gross && b.trips == d.trips
+                  && b.rec[0].trade_net == d.rec[0].trade_net && b.rec[0].hold_s == d.rec[0].hold_s && b.rec[0].expenses == 7.5
+                  && b.rec[0].markout_sum == d.rec[0].markout_sum && b.rec[0].markout_n == d.rec[0].markout_n && b.rec[1].trade_net.empty()
+                  && b.tape == tape.string(),
+              "every number comes back exactly, NaN included");
+        tn::Grid g2 = g;
+        g2.points[1] = {{"a", 3.0}};
+        check(tn::run_fingerprint(tape, {&g2}, -1, "code=x") != fp && tn::run_fingerprint(tape, {&g}, 250'000'000, "code=x") != fp
+                  && tn::run_fingerprint(tape, {&g}, -1, "code=y") != fp,
+              "a new grid point, latency or code hash is a new fingerprint");
+        check(!tn::load_runs(f, tn::run_fingerprint(tape, {&g}, -1, "code=y"), 1, tape, back) && !tn::load_runs(f, fp, 2, tape, back),
+              "a stale or mismatched cache is never used");
+        std::ofstream(tape, std::ios::app) << " more";
+        check(tn::run_fingerprint(tape, {&g}, -1, "code=x") != fp, "a tape that grew is replayed again");
     }
 
     // ---- the stats sheet ----------------------------------------------------------------

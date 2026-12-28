@@ -17,11 +17,12 @@ time limit, each to its own folder under data/store/runs/<day>/train_all/:
   tune          altair_tune: every event-driven strategy on the session tapes;
                 a setting passes its guard -> config/model_params/<key>.toml,
                 which the engine loads at its next start (--no-tune-write: dry run).
-                HEAVY: skipped unless --heavy or --only tune. On this 2-vCPU
-                server one day's tape takes over 30 minutes for the 552
-                settings and every recorded day is replayed each night, so it
-                never finished inside its 3 hours (no result since 2026-12-08);
-                heavy training goes on Smit's PC (S:\tick_data)
+                Each tape's results are kept (data/live/tune/cache/) and
+                replayed again only when the code, the settings grid or the
+                inputs change, so a night replays only the new day (~30 min
+                here); a run cut off by its 3 hours keeps every tape it
+                finished and the next night carries on. A day both the engine
+                and the recorder kept is counted once.
   obi_select    altair_obi_select: today's OBI ranking (no --write); skipped
                 while config/obi_underlyings.csv lists no stock
   paper_report  altair_paper_report: what the paper book earned, per model
@@ -105,7 +106,7 @@ def jobs(day: str, run: Path, snap: Path | None, tune_write: bool, ticks: Path) 
              args=["--dataset", s, "--out", str(out)]),
         dict(name="vol_premium", tool="altair_vol_premium", minutes=30, needs=[STORE / "fyers_chain", snap],
              args=["--dataset", s, "--out", str(out / "vol_premium")]),
-        dict(name="tune", tool="altair_tune", minutes=180, needs=[STORE / "tapes"], heavy=True,
+        dict(name="tune", tool="altair_tune", minutes=180, needs=[STORE / "tapes"],
              args=["--strategy", "all"] + ([] if tune_write else ["--dry-run"])),
         dict(name="obi_select", tool="altair_obi_select", minutes=20, needs=[STORE / "tapes" / day],
              args=["--day", day], skip=no_obi_stocks()),
@@ -128,7 +129,7 @@ def main() -> int:
     ap.add_argument("--only", default="", help="comma-separated job names (prefix match)")
     ap.add_argument("--force", action="store_true", help="run even in market hours")
     ap.add_argument("--heavy", action="store_true",
-                    help="also run the heavy jobs (tune), which the nightly leaves to the PC; naming one in --only runs it too")
+                    help="also run jobs marked heavy (none at present); naming one in --only runs it too")
     ap.add_argument("--no-tune-write", action="store_true", help="altair_tune --dry-run: write no model_params")
     ap.add_argument("--ticks-dir", default=str(ROOT / "data" / "drive-ticks"), help="Drive tick CSVs (NOT FYERS)")
     ap.add_argument("--stop-at", default="05:30", help="IST, next morning: every job ends by this")
@@ -147,8 +148,7 @@ def main() -> int:
 
     def missing(t: dict) -> str:
         if t.get("heavy") and not a.heavy and not any(t["name"].startswith(k) for k in named):
-            return ("heavy: train it on the PC (2 vCPUs here; one day's tape takes over 30 min for its "
-                    "552 settings); --heavy or --only " + t["name"] + " runs it here")
+            return "heavy: --heavy or --only " + t["name"] + " runs it"
         if t.get("skip"):
             return t["skip"]
         if not tool(t["tool"]).is_file():

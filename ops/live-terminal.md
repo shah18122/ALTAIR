@@ -693,8 +693,15 @@ the tapes instead:
 - **Tapes:** the engine's (`data/live/tapes/`) and the recorder's
   (`data/store/tapes/<date>/`), oldest first. `--strategy` takes a key or a
   prefix (`obi`, `obi_banknifty`, `obi_nykaa_C`).
+  The engine records the same bus the recorder does, so a day both kept is
+  counted once: the source with more bytes that day, all of its pieces.
 - **One pass a tape:** every grid point gets its own engine, so a tape is read
   once however large the grid.
+- **Kept per tape:** each tape's results go to `data/live/tune/cache/` under a
+  fingerprint of the code (hashed at configure time), every grid point, the
+  latency, the tape's size and `config/charges.toml`, `obi_underlyings.csv`
+  and `nse_holidays.csv`. A later run reads them back instead of replaying, so
+  a night replays only the new day; `--fresh` replays everything.
 - **Walk-forward over the days:** each test day takes the setting that was
   best on the days before it, net of expenses.
 - **When a setting is written.** It goes to `config/model_params/<key>.toml`

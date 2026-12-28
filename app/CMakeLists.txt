@@ -366,6 +366,30 @@ if(TARGET altair_charges_toml AND Boost_FOUND)
     target_link_libraries(altair_tune PRIVATE altair_live altair_analytics altair_charges_toml altair_flags)
     target_include_directories(altair_tune PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
     target_compile_definitions(altair_tune PRIVATE ALTAIR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    # A hash of the code a replay runs through: altair_tune keeps each tape's
+    # results (data/live/tune/cache/) and replays a tape again only when this,
+    # the settings grid, the latency or the runtime inputs changed. Editing any
+    # of these files re-runs configure, so the hash never goes stale.
+    file(GLOB_RECURSE altair_tune_src CONFIGURE_DEPENDS
+         ${CMAKE_SOURCE_DIR}/live/*.hpp ${CMAKE_SOURCE_DIR}/live/*.cpp
+         ${CMAKE_SOURCE_DIR}/book/*.hpp ${CMAKE_SOURCE_DIR}/book/*.cpp
+         ${CMAKE_SOURCE_DIR}/analytics/*.hpp ${CMAKE_SOURCE_DIR}/analytics/*.cpp
+         ${CMAKE_SOURCE_DIR}/risk/*.hpp ${CMAKE_SOURCE_DIR}/risk/*.cpp
+         ${CMAKE_SOURCE_DIR}/server/*.hpp ${CMAKE_SOURCE_DIR}/server/*.cpp
+         ${CMAKE_SOURCE_DIR}/strategies/*.hpp ${CMAKE_SOURCE_DIR}/strategies/*.cpp)
+    list(FILTER altair_tune_src EXCLUDE REGEX "/tests/")
+    list(APPEND altair_tune_src ${CMAKE_CURRENT_SOURCE_DIR}/tune_main.cpp ${CMAKE_CURRENT_SOURCE_DIR}/live_tune.hpp
+         ${CMAKE_CURRENT_SOURCE_DIR}/vol_history.hpp ${CMAKE_CURRENT_SOURCE_DIR}/demo_costs.hpp)
+    list(SORT altair_tune_src)
+    set(altair_tune_text "")
+    foreach(f IN LISTS altair_tune_src)
+        file(SHA256 ${f} h)
+        string(APPEND altair_tune_text "${h}\n")
+    endforeach()
+    string(SHA256 altair_tune_hash "${altair_tune_text}")
+    string(SUBSTRING "${altair_tune_hash}" 0 16 altair_tune_hash)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${altair_tune_src})
+    target_compile_definitions(altair_tune PRIVATE ALTAIR_TUNE_CODE="${altair_tune_hash}")
     # The OBI trader's stocks for the next session, scored on a recorded one.
     add_executable(altair_obi_select obi_select_main.cpp)
     target_link_libraries(altair_obi_select PRIVATE altair_live altair_flags)

@@ -2,7 +2,7 @@
 // session tapes altair_live_engine recorded (app/live_tune.hpp).
 //
 //   altair_tune [--root DIR] [--strategy KEY|PREFIX|all] [--latency-ms LIST]
-//               [--unverified-costs] [--allow-sim] [--dry-run]
+//               [--unverified-costs] [--allow-sim] [--dry-run] [--fresh]
 //
 // For each strategy (the arbitrage, OHL, option arbitrage, every OBI trader:
 // obi_<under>_<A-D>_<fut|opt>, and the option quoter: obiq_<under>): every
@@ -30,6 +30,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,7 @@ void usage(const char* exe) {
         "    --unverified-costs  price expenses from config/charges.toml although it is UNVERIFIED\n"
         "                        (without expenses nothing is tuned: the verdict is net of them)\n"
         "    --allow-sim         use SIM tapes too (for trying the tuner out: not evidence)\n"
+        "    --fresh             replay every tape again, ignoring data/live/tune/cache\n"
         "    --dry-run           report, but write no config/model_params file\n\n"
         "  A setting replaces the defaults only after %zu recorded days, when out of sample it beat them\n"
         "  and made money net of expenses, and its daily net survives the Romano-Wolf adjustment for the\n"
@@ -70,7 +72,7 @@ int main(int argc, char** argv) {
     fs::path root = ALTAIR_SOURCE_DIR;
     std::string which = "all";
     std::vector<std::int64_t> latencies;   // ns; empty = each tape's own
-    bool unverified = false, allow_sim = false, dry_run = false;
+    bool unverified = false, allow_sim = false, dry_run = false, fresh = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has = i + 1 < argc;
@@ -94,6 +96,7 @@ int main(int argc, char** argv) {
         if (a == "--unverified-costs") { unverified = true; continue; }
         if (a == "--allow-sim") { allow_sim = true; continue; }
         if (a == "--dry-run") { dry_run = true; continue; }
+        if (a == "--fresh") { fresh = true; continue; }
         std::printf("unknown argument %s\n", a.c_str());
         usage(argv[0]);
         return 2;
@@ -177,6 +180,24 @@ int main(int argc, char** argv) {
         lat_csv.open(root / "data/live/tune/latency.csv", std::ios::trunc);
         lat_csv << "latency_ms,key,setting,params,oos_net,defaults_oos_net,total_net_defaults\n";
     }
+    // What a tape's replay depends on besides the tape and the grids: the code
+    // (hashed at configure time) and the runtime files it reads.
+    std::string inputs;
+    {
+        const auto slurp = [&root](const char* rel) {
+            std::ifstream f(root / rel, std::ios::binary);
+            std::ostringstream o;
+            o << f.rdbuf();
+            return std::string(rel) + "=" + tn::fnv_hex(o.str());
+        };
+#ifdef ALTAIR_TUNE_CODE
+        inputs = std::string("code=") + ALTAIR_TUNE_CODE;
+#else
+        inputs = "code=unknown";
+#endif
+        inputs += "|" + slurp("config/charges.toml") + "|" + slurp("config/obi_underlyings.csv") + "|" + slurp("config/nse_holidays.csv")
+                + "|unverified=" + (unverified ? "1" : "0");
+    }
     int written = 0;
     for (std::size_t li = 0; li < latencies.size(); ++li) {
         const std::int64_t lat = latencies[li];
@@ -185,18 +206,27 @@ int main(int argc, char** argv) {
         // One pass a tape for every chosen grid; tapes of the same day (an
         // engine restarted) add up.
         std::vector<std::map<std::string, tn::DayRun>> by_day(chosen.size());
-        tn::FeedLag lag;
+        tn::FeedLag lag;   // off the tapes replayed this run (none for cached ones)
+        std::size_t from_cache = 0;
         for (const auto& t : tapes) {
             std::vector<tn::DayRun> runs;
             std::string err;
             const auto t0 = std::chrono::steady_clock::now();
-            if (!tn::run_tape_group(t, chosen, cost, runs, err, lat, verdict ? &lag : nullptr)) {
-                std::printf("  skipped: %s\n", err.c_str());
-                continue;
+            const std::string fp = tn::run_fingerprint(t, chosen, lat, inputs);
+            const fs::path cfile = tn::cache_path(root, t, lat);
+            const bool cached = !fresh && tn::load_runs(cfile, fp, chosen.size(), t, runs);
+            if (cached) {
+                ++from_cache;
+            } else {
+                if (!tn::run_tape_group(t, chosen, cost, runs, err, lat, verdict ? &lag : nullptr)) {
+                    std::printf("  skipped: %s\n", err.c_str());
+                    continue;
+                }
+                if (!tn::save_runs(cfile, fp, runs)) std::printf("  could not keep %s's results in %s\n", t.filename().string().c_str(), cfile.string().c_str());
             }
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (runs.front().simulated && !allow_sim) { std::printf("  %s: SIM, left out (%.1f s)\n", t.filename().string().c_str(), secs); continue; }
-            std::printf("  %s: %s replayed (%.1f s)\n", t.filename().string().c_str(), runs.front().day.c_str(), secs);
+            std::printf("  %s: %s %s (%.1f s)\n", t.filename().string().c_str(), runs.front().day.c_str(), cached ? "from the cache" : "replayed", secs);
             for (std::size_t gi = 0; gi < chosen.size(); ++gi) {
                 auto& d = runs[gi];
                 auto it = by_day[gi].find(d.day);
@@ -216,6 +246,8 @@ int main(int argc, char** argv) {
                 it->second.open_at_end = std::max(it->second.open_at_end, d.open_at_end);
             }
         }
+        if (from_cache > 0)
+            std::printf("  %zu tape(s) read from data/live/tune/cache (same code, settings, latency and inputs; --fresh replays all)\n", from_cache);
         if (verdict && lag.hist.count() > 0)
             std::printf("  feed lag (receive minus exchange time, trade prints; FYERS stamps to the second): %s%s\n",
                         lag.hist.text(1e6, "ms").c_str(),
