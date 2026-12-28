@@ -145,3 +145,48 @@ The pick = the best dev Sharpe among the index's 32 rules with net > 0 and 40+ d
 doubled slips. Shown on the tab only if its holdout, after the same slips, has net > 0 and a one-sided
 Newey-West p < 0.05. Weaker evidence than the first pick, because the plain holdout nets of these rules
 have been seen; the forward log decides.
+
+## Addendum 3, 2026-12-28 morning: slips by days to expiry (written before its numbers)
+Why: research/costs/RESULTS.md (27 December) found that near expiry the official open, the first print and the
+price this backtest sells at, is far above what can be sold at 09:16, and on other days it is not. Addendum 2
+charged each rule one entry slip, weighted by price over all days, and that hid it: 0.00% for NIFTY's ATM straddle,
+the idea the tab shows ("+5.52 L at the measured fills").
+
+**Seen before this was written:** everything above; research/costs/RESULTS.md; and a scratch run this morning on
+the FYERS days to 24 December (23 NIFTY and 29 BANKNIFTY days with a rule's legs):
+- The first minute of NIFTY's ATM straddle. Strikes fixed at the open, 09:16 price against the official open: 4.0%
+  lower on average with 0-1 sessions left (7 days, s.e. 4.6), 0.8% higher with 2 or more (16 days, s.e. 1.5). The
+  at-the-money premium itself (ATM at the open against ATM at 09:16): 9.1% lower (s.e. 3.5) and 0.3% lower (1.5).
+- A fair ATM straddle loses 4-5% of its price in that minute on expiry day and 1.5-2% the day before: the first minute
+  carries 7-10% of a session's variance (index minutes 2019-26). The backtest pays for that with the index's moves in
+  the minute; a sale at 09:16 does not.
+- The same-day straddle and 1-sd strangle with the 2x stop, before any slip, split by sessions left (dev / 2023 on,
+  Rs lakh). NIFTY straddle: 0-1 left +2.89 / +4.52, 2+ left +0.78 / +1.73; NIFTY strangle: +1.80 / +1.67 and +1.35 /
+  +1.22; BANKNIFTY strangle: +0.71 / +0.71 and +0.49 / +1.85.
+
+So the choice below is not blind, and this holdout has been looked at many times. It corrects the tab; it is not new
+evidence. The forward log is.
+
+**Slips**, per index and structure, in two groups of sessions left to expiry after the entry day: near = 0 or 1, far =
+2 or more; measured on the FYERS days to 2026-12-24 on which every leg traded by 09:20.
+- *Entry* = mean over the days of 1 - (sum of P) / (sum of the official opens). P is the leg's 09:16 price put back to
+  the index level of the opening prints: Black-76 at the leg's own 09:16 implied vol and the opening forward. Forwards
+  by put-call parity: the official opens at the strike nearest the index open; the 09:16 prices at the strike where call
+  and put are closest. No vol solves it: the plain 09:16 price. This takes the minute's index move out, so a few days
+  say more, and it errs on the strict side by the fair decay above. The plain 09:16 price is reported next to it.
+- *Spread* = the median half-spread over the mid at 09:16 in the recorder's book
+  (research/costs/results/spread_by_minute.csv.gz) less the 0.25% a side the costs already take. Single legs take the
+  straddle's, the OI walls the strangle's, BANKNIFTY's strangle (its strikes are not recorded) BANKNIFTY's straddle's; a
+  group without days takes the other group's.
+- *Stop* = sum of late fills / sum of stop prices - 1 over the rule's own stops in the group; with fewer than 5, over all
+  rules of the index in the group; still fewer than 5, over both indices.
+- A group with fewer than 5 days takes the entry slip of the other index's same structure and group.
+- Each part is floored at 0. A position takes the slips of the group of its entry day.
+
+**Rules:** the 32 of each index as before, and the 16 same-day ones once more with "only when 2 or more sessions are left"
+(no entry on expiry day and the day before): 48 an index. EMA rules cannot be picked (decided above).
+
+**Bar, as in addendum 2:** every rule is charged twice its own slips, and both indices are picked again: the best dev
+Sharpe among the rules with net > 0 and 40+ trades in dev. It is shown on the tab only if its holdout after the same
+slips has net > 0 and a one-sided Newey-West p < 0.05. An index whose pick fails shows no trade; on a day the shown rule
+does not trade, the tab says so.
