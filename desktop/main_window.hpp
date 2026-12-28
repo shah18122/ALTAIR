@@ -33,6 +33,7 @@
 #include <feed/replay.hpp>
 
 #include "theme.hpp"
+#include "alert_box.hpp"
 #include "news_ticker.hpp"
 #include "backtests_page.hpp"
 #include "trade_log_tabs.hpp"
@@ -953,7 +954,11 @@ private:
         });
         titles->addWidget(screen_tabs_, 0, Qt::AlignLeft);
         titles->addSpacing(8);
-        hh->addLayout(titles, 1);
+        hh->addLayout(titles);
+        // A market alert sits in the bar's empty middle while it runs: the tabs keep their width, no page moves.
+        auto* alert = new AlertBox(source_root(), header_);
+        alert->open = [this] { show_page(48); };
+        hh->addWidget(alert, 1, Qt::AlignTop);
         auto* actions = new QHBoxLayout;
         actions->setContentsMargins(0, 0, 0, 10);
         actions->setSpacing(6);

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "quant")]
@@ -25,12 +26,10 @@ FROM, UNTIL = "2026-11-04", "2026-12-24"
 NOT_WHOLE = {"2026-11-10", "2026-12-01"}         # no session on tape
 FYERS_DAYS = ("2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
 INDEX = {"NIFTY": "NSE:NIFTY50-INDEX", "BANKNIFTY": "NSE:NIFTYBANK-INDEX"}
-CLOSE = 369                                      # the minute that ends at 15:25
 HORIZONS = {"30 min": 30, "60 min": 60, "15:25": io.SESSION}
 SHOWN = {"15 min": 15} | HORIZONS
 READINGS = {"any": "A, any", "bought": "B, more bought than sold"}
 DRAWS = 10_000
-STALE = 5                                        # minutes: an option without a trade for longer has no price
 
 
 def recorded(root: Path, day: str) -> dict:
@@ -60,41 +59,16 @@ def from_fyers(root: Path, day: str) -> dict:
     return {"BANKNIFTY": (o, b[b.ticker == INDEX["BANKNIFTY"]].drop_duplicates("n", keep="last").set_index("n").close)}
 
 
-class Day:
-    """One index and session: closes by minute, option prices by minute, events."""
+class Day(io.Day):
+    """One index and session of the test; side: the recording has the trade side."""
 
     def __init__(self, s: str, day: str, opt: pd.DataFrame, spot: pd.Series, side: bool):
-        opt = opt[(opt.n >= 0) & (opt.n < io.SESSION)]
-        self.s, self.day, self.side = s, day, side
-        self.spot = spot.reindex(range(io.SESSION)).ffill().to_numpy(float)
-        self.events = io.events(opt, spot, s, tf.LOT[s])
-        self.last = {c: g for c, g in ((c, io.grid(opt, c, c == "close")) for c in ("close", "high"))}
-        traded = io.grid(opt[opt.volume > 0].assign(at=lambda x: x.n), "at", True)
-        self.age = pd.DataFrame(np.arange(io.SESSION)[:, None] - traded.to_numpy(float), columns=traded.columns)
-        self.meta = opt.drop_duplicates("fyers").set_index("fyers")[["kind", "strike"]]
+        super().__init__(s, opt, spot)
+        self.day, self.side, self.raw = day, side, (opt, spot)
 
-    def move(self, n: int, h: int) -> float:
-        """The index's move in % from the close of minute n over h minutes, to 15:25 at the latest."""
-        a, b = self.spot[n], self.spot[min(n + h, CLOSE)]
-        return 100 * (b / a - 1) if n < CLOSE else math.nan
-
-    def sale(self, n: int, h: int, kind: str) -> float:
-        """Rupees for one lot of the at-the-money `kind` sold at the close of minute n, bought back h minutes later, at 15:25 or
-        at twice its price; all charges and 0.25 % slippage a side. NaN without a price."""
-        k = self.meta[self.meta.kind == kind]
-        if n >= CLOSE or not math.isfinite(self.spot[n]) or not len(k):
-            return math.nan
-        c = (k.strike - self.spot[n]).abs().idxmin()
-        px, end = self.last["close"][c], min(n + h, CLOSE)
-        if c not in self.age or not self.age[c].iloc[n] <= STALE:
-            return math.nan
-        o = float(px.iloc[n])
-        x = float(px.iloc[end])
-        hit = np.flatnonzero(self.last["high"][c].iloc[n + 1:end + 1].to_numpy(float) >= 2 * o)
-        if len(hit):                                     # seen at that minute's end: its close, and never better than the stop
-            x = max(2 * o, float(px.iloc[n + 1 + hit[0]]))
-        lot = tf.LOT[self.s]
-        return (o - x - tf.charges(o, x, lot, False)) * lot
+    def net(self, n: int, h: int, kind: str) -> float:
+        r = self.sale(n, h, kind)
+        return r["net"] if r else math.nan
 
 
 def measure(days: list[Day]) -> pd.DataFrame:
@@ -104,7 +78,7 @@ def measure(days: list[Day]) -> pd.DataFrame:
         others = [x for x in days if x is not d]
         for e in d.events:
             n, sg, kind = e["n"] + 1, e["says"], "put" if e["says"] > 0 else "call"
-            r = {"index": d.s, "day": d.day, "time": f"{(556 + e['n']) // 60:02d}:{(556 + e['n']) % 60:02d}", **e,
+            r = {"index": d.s, "day": d.day, "time": io.clock(e["n"]), **e,
                  "side": bool(d.side), "is_bought": bool(d.side and e["bought"] > e["sold"])}
             for name, h in SHOWN.items():
                 base = np.array([x.move(n, h) for x in others])
@@ -112,8 +86,8 @@ def measure(days: list[Day]) -> pd.DataFrame:
                 r[f"base {name}"] = sg * np.nanmean(base)
                 r[f"base hit {name}"] = float(np.nanmean(np.where(np.isfinite(base), sg * base > 0, np.nan)))
                 if name in HORIZONS:
-                    r[f"sale {name}"] = d.sale(n, h, kind)
-                    r[f"sale base {name}"] = float(np.nanmean([x.sale(n, h, kind) for x in others]))
+                    r[f"sale {name}"] = d.net(n, h, kind)
+                    r[f"sale base {name}"] = float(np.nanmean([x.net(n, h, kind) for x in others]))
             rows.append(r)
     return pd.DataFrame(rows)
 
@@ -183,6 +157,36 @@ def report(ev: pd.DataFrame, t: pd.DataFrame, n_days: dict) -> str:
     return "\n".join(L + [""])
 
 
+def p_by_day(x: pd.Series, day: pd.Series) -> float:
+    """One-sided p of a mean above zero by a t-test on the days' sums: with few days the bootstrap is too kind."""
+    g = (x - x.mean()).groupby(day).sum()
+    return float(stats.t.sf(x.sum() / math.sqrt(len(g) / (len(g) - 1) * (g ** 2).sum()), len(g) - 1))
+
+
+def after(ev: pd.DataFrame, days: dict[str, list[Day]]) -> str:
+    """Looked at after the run: the reading that held with a stricter test, and with other sizes and windows."""
+    b = ev[ev.is_bought]
+    p = {s: p_by_day(x["move 30 min"] - x["base 30 min"], x.day) for s, x in b.groupby("index")}
+    L = ["## After the run (not registered)", "",
+         "**A lead, not proof.** The bootstrap flatters so few days: a t-test on the days' sums gives reading B at 30 minutes "
+         f"p {p['BANKNIFTY']:.3f} in BANKNIFTY and {p['NIFTY']:.3f} in NIFTY, before any correction for 12 tries. And the extra move fades when the "
+         "order is counted over another window or size (registered: 3 minutes, 700 lots BANKNIFTY, 15,000 NIFTY):", "",
+         "| index | window | smallest size | | | largest size |", "|---|---|---|---|---|---|"]
+    for s, sizes in (("BANKNIFTY", (300, 500, 700, 900)), ("NIFTY", (6000, 10000, 15000, 20000))):
+        for w in (2, 3, 5):
+            cells = []
+            for lots in sizes:
+                x = []
+                for d in (d for d in days[s] if d.side):
+                    for e in io.events(*d.raw, s, tf.LOT[s], w, lots):
+                        if e["bought"] > e["sold"] and e["n"] + 1 < io.CLOSE:
+                            n = e["n"] + 1
+                            x.append(e["says"] * (d.move(n, 30) - np.nanmean([o.move(n, 30) for o in days[s] if o is not d])))
+                cells.append(f"{lots:,} lots: {np.nanmean(x):+.3f}% ({len(x)})" if x else "-")
+            L.append(f"| {s} | {w} min | " + " | ".join(cells) + " |")
+    return "\n".join(["", *L, ""])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", type=Path, default=Path(os.environ.get("ALTAIR_DATA", "/srv/altair-data")))
@@ -206,7 +210,7 @@ def main() -> int:
     ev = pd.concat([measure(sorted(d, key=lambda x: x.day)) for d in days.values()], ignore_index=True)
     t = score(ev)
     ev.drop(columns=["fyers", "says"]).to_csv(HERE / "results" / "itm_events.csv", index=False, float_format="%.5g", lineterminator="\n")
-    (HERE / "RESULTS_ITM.md").write_text(report(ev, t, {s: len(d) for s, d in days.items()}))
+    (HERE / "RESULTS_ITM.md").write_text(report(ev, t, {s: len(d) for s, d in days.items()}) + after(ev, days))
     print({s: len(d) for s, d in days.items()}, "sessions;", len(ev), "events")
     print(t.to_string(index=False, float_format=lambda x: f"{x:.3g}"))
     return 0

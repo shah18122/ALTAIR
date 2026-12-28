@@ -1,12 +1,14 @@
-// Acceptance tests for desktop/oi_live_panel.hpp and desktop/oi_trade_card.hpp: the OI live tab reads
-// ops/linux/oi_live.py's live.json (written here by hand into a temporary root).
+// Acceptance tests for desktop/oi_live_panel.hpp, desktop/oi_trade_card.hpp and desktop/alert_box.hpp: the OI live
+// tab and the app bar's alert read ops/linux/oi_live.py's live.json (written here by hand into a temporary root).
 //
 // No check description here may contain the substring "F" "AIL" joined.
 
+#include "../alert_box.hpp"
 #include "../oi_live_panel.hpp"
 
 #include <QApplication>
 #include <QDir>
+#include <QMouseEvent>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -326,6 +328,46 @@ int main(int argc, char** argv) {
         now = as_of + 70000;
         t.refresh();
         check(!t.ticking() && t.stamp().startsWith(QStringLiteral("2026-12-21 · updated")), "no ticks: the file's age again");
+    }
+    // The app bar's alert: a big order in an in-the-money option, while its half hour runs.
+    {
+        QTemporaryDir root;
+        QDir(root.path()).mkpath(QStringLiteral("data/live/oi_monitor"));
+        const auto write = [&root](const QByteArray& alerts) {
+            QFile g(root.path() + QStringLiteral("/data/live/oi_monitor/live.json"));
+            if (g.open(QIODevice::WriteOnly)) g.write("{\"day\":\"2026-12-29\",\"alerts\":[" + alerts + "]}");
+        };
+        const QByteArray up = R"({"id":"a","says":1,"title":"BANKNIFTY: big buying in 62400 CE","text":"Index +212 since","until":"2026-12-29T09:51:00+05:30"})";
+        const QByteArray down = R"({"id":"b","says":-1,"title":"NIFTY: big buying in 25800 PE","text":"Index -31 since","until":"2026-12-29T10:05:00+05:30"})";
+        QWidget bar;
+        altair::ui::AlertBox box(root.path(), &bar);
+        int rings = 0, opened = 0;
+        QDateTime now = QDateTime::fromString(QStringLiteral("2026-12-29T09:30:00+05:30"), Qt::ISODate);
+        box.ring = [&rings] { ++rings; };
+        box.open = [&opened] { ++opened; };
+        box.now = [&now] { return now; };
+        box.refresh();
+        check(box.isHidden() && rings == 0, "alert: no file, nothing shown");
+        write(up);
+        box.refresh();
+        check(!box.isHidden() && box.title() == QStringLiteral("\u25B2 BANKNIFTY: big buying in 62400 CE") && box.text() == QStringLiteral("Index +212 since"),
+              "alert: shown with its words");
+        QByteArray later = up;
+        write(later.replace("+212", "+2,400"));
+        box.refresh();
+        check(rings == 1 && box.text().contains(QStringLiteral("+2,400")), "alert: a new pass changes its words and does not ring again");
+        const int height = box.height();
+        write(up + "," + down);
+        box.refresh();
+        check(rings == 2 && box.title().startsWith(QStringLiteral("\u25BC NIFTY")) && box.height() == height, "alert: a second one rings and takes its place, no taller");
+        box.close_button()->click();
+        check(!box.isHidden() && box.title().contains(QStringLiteral("BANKNIFTY")) && rings == 2, "alert: closed, the one still running is back, without a sound");
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(5, 5), QPointF(5, 5), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&box, &press);
+        check(opened == 1, "alert: a click opens OI Live");
+        now = now.addSecs(21 * 60);
+        box.refresh();
+        check(box.isHidden(), "alert: gone when its half hour is over, whether or not the file changed");
     }
     std::printf("%s\n", failures == 0 ? "all oi live checks passed" : "oi live checks did not pass");
     return failures == 0 ? 0 : 1;

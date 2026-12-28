@@ -22,6 +22,9 @@ market may move.
 | `trades.py`, `trade_idea.py` | The option-selling trade ideas: the rules' maths, and today's idea per index with its live result (run by `oi_live.py`) |
 | `HYPOTHESES_TRADES.md`, `study_trades.py` -> `RESULTS_TRADES.md`, `results/trades_trials.csv` | 64 option-selling rules on 2019-26, real fills on FYERS minutes, and whether the EMA pays |
 | `study_trades_left.py` -> `RESULTS_TRADES_LEFT.md`, `results/trades_left.csv`, `results/trade_fills.csv`, `results/trade_picks.json` | The same rules by days to expiry: which one each index shows, and on which days |
+| `first_quotes.py`, `study_trades_first.py` -> `RESULTS_TRADES_FIRST.md` (after 2026-12-29) | HYPOTHESES_TRADES.md, addendum 4: does a sale 5 seconds after the open get the rich price near expiry |
+| `itm_orders.py` | Big new positions in an in-the-money option and the 30-minute paper sale after one: shared by the study and `oi_live.py`, which alerts on every page (`../../desktop/alert_box.hpp`) |
+| `HYPOTHESES_ITM.md`, `study_itm.py` -> `RESULTS_ITM.md`, `results/itm_events.csv` | What the index did after each such order on the recorded sessions, and the live log's own test |
 | `engine.py`, `../../config/market_engine.json` | The unified market engine inside each live pass: integrity, trend per timeframe, dynamic levels, OI classes with evidence and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, parity check, order flow, weighted score (descriptive) |
 | `HYPOTHESES_ENGINE.md`, `study_engine.py` -> `RESULTS_ENGINE.md`, `results/engine_replay.csv`, `results/engine_tests.csv` | The engine's score as a direction call, replayed every 15 minutes on the recorded sessions with no look-ahead (re-run to add new sessions) |
 | `study_engine.py --flow` -> `RESULTS_ENGINE_FLOW.md`, `results/engine_flow_*.csv` | Order flow's own test (HYPOTHESES_ENGINE.md, addendum): only counts its sessions until the 40th, then runs once (17 on 2026-12-22) |
@@ -263,6 +266,26 @@ Paper only: nothing is ordered.
 
     python3 research/oi/study_trades.py        # needs the NSE cache; -> RESULTS_TRADES.md and results/
     python3 research/oi/study_trades_left.py   # by days to expiry; -> RESULTS_TRADES_LEFT.md, results/trade_picks.json
+
+## Big orders in in-the-money options (2026-12-28, RESULTS_ITM.md)
+
+Smit: "I saw large order in ITM ce option that was I guess 62400ce. After that market gave a rally. I wanted to
+capture one such moment also." An order counts when the OI of a call at least one strike in the money, or of a
+put, grows by 700 lots in three minutes (NIFTY 15,000). When more of it was bought at the ask than sold at the
+bid, a call says up and a put down; with more sold it says nothing.
+
+| 21 sessions to 2026-12-24 | Orders | Right after 30 min | Selling the other side for 30 min, one lot after costs |
+|---|---|---|---|
+| BANKNIFTY | 19 | 13 | +16,233 |
+| NIFTY | 15 | 11 | +14,311 |
+
+A lead, not proof: few days, gone by 60 minutes, and it fades when the order is counted over 2 or 5 minutes. On
+28 December itself the same rule fired 9 times and 5 were right; the 62400 CE at 09:20 was followed by +138
+points in half an hour. So: an alert in the app bar of every page while the half hour runs, a line on OI Live, the
+sale on paper, and a log that decides (HYPOTHESES_ITM.md, last part).
+
+    ALTAIR_DATA=<altair-data> python3 research/oi/study_itm.py                          # -> RESULTS_ITM.md
+    ALTAIR_DATA=<altair-data> python3 research/oi/study_itm.py --example 2026-12-28     # one day's orders, outside the test
 
 ## What the OI is used for (2026-12-23, RESULTS_USES.md)
 

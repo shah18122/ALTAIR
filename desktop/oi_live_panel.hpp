@@ -57,8 +57,6 @@
 
 namespace altair::ui {
 
-inline constexpr const char* kOiLiveJson = "data/live/oi_monitor/live.json";
-
 namespace oi_live_detail {
 /// "+13.4 cr", "-2.1 L": rupees in crore from 1 cr, else lakh.
 inline QString rupees(const QJsonValue& v) {

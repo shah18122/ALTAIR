@@ -40,3 +40,17 @@ money. Nothing of that is computed here, and its rules stay as they are.
 
 **What follows either way.** OI Live shows such an event the minute it is there, with the record of this test next to it, and logs
 each one with what the index did. That log is the fresh evidence.
+
+## The live log's test (registered 2026-12-28, before its first day)
+
+The run gave a lead (RESULTS_ITM.md): reading B, 30 minutes, +0.10% over the usual move in both indices, on 19 and 15 events. 28
+December by the same rule: 9 events, 5 right, the sales -825 rupees. From 29 December on OI Live writes every event down when it is
+first seen (altair-data `research/oi/live/itm_orders.csv`), before what follows is known.
+
+- **One look**, when both indices have 30 events of reading B in that log, or after the close of 31 March 2027, whichever is first.
+- The event, the entry, the 30 minutes and the sale as above; nothing about them changes until then. An event first seen after
+  minute t+1 had ended (`made`) is entered at the close of the minute in which it was seen.
+- Two tests, one an index: the mean signed move less the usual one from the same minute of the log's other sessions, one-sided t-test
+  on the days' sums, Holm over the two.
+- **Holds**, and the sales' net is above zero and above the usual sales': a trade idea on OI Live for that index, still on paper.
+  **Fails:** the alert goes off for that index; the line on OI Live and the log stay.

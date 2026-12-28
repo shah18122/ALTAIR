@@ -125,3 +125,16 @@ Lots; bought / sold = traded at the ask / at the bid in the three minutes. Moves
 | NIFTY | 2026-12-22 | 14:35 | 25450 PE | 24,367 | 100,087 | 105,119 / 90,823 | -0.04% | +0.07% | -0.01% | -0.01% |
 | NIFTY | 2026-12-23 | 09:19 | 25450 PE | 17,493 | 20,249 | 25,024 / 28,805 | +0.08% | -0.14% | +0.13% | -0.15% |
 | NIFTY | 2026-12-24 | 09:19 | 25500 PE | 22,149 | 180,810 | 34,870 / 40,659 | -0.03% | +0.18% | +0.44% | +0.66% |
+
+## After the run (not registered)
+
+**A lead, not proof.** The bootstrap flatters so few days: a t-test on the days' sums gives reading B at 30 minutes p 0.019 in BANKNIFTY and 0.031 in NIFTY, before any correction for 12 tries. And the extra move fades when the order is counted over another window or size (registered: 3 minutes, 700 lots BANKNIFTY, 15,000 NIFTY):
+
+| index | window | smallest size | | | largest size |
+|---|---|---|---|---|---|
+| BANKNIFTY | 2 min | 300 lots: +0.018% (62) | 500 lots: +0.014% (26) | 700 lots: +0.097% (10) | 900 lots: +0.041% (5) |
+| BANKNIFTY | 3 min | 300 lots: +0.015% (68) | 500 lots: +0.062% (45) | 700 lots: +0.103% (19) | 900 lots: +0.139% (9) |
+| BANKNIFTY | 5 min | 300 lots: -0.008% (93) | 500 lots: -0.033% (54) | 700 lots: +0.024% (28) | 900 lots: +0.068% (16) |
+| NIFTY | 2 min | 6,000 lots: -0.010% (43) | 10,000 lots: +0.006% (22) | 15,000 lots: +0.083% (5) | 20,000 lots: -0.131% (2) |
+| NIFTY | 3 min | 6,000 lots: -0.037% (52) | 10,000 lots: -0.022% (25) | 15,000 lots: +0.099% (15) | 20,000 lots: +0.083% (6) |
+| NIFTY | 5 min | 6,000 lots: -0.027% (51) | 10,000 lots: -0.091% (28) | 15,000 lots: +0.024% (16) | 20,000 lots: +0.034% (9) |
