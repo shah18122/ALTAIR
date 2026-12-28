@@ -161,6 +161,12 @@ class Monitor(unittest.TestCase):
         self.assertEqual([r["follow"] for r in io.read_log(self.log)], ["1", "0"])
         self.assertEqual(self.run_at(m, 40)[1], [])                     # its half hour is over
 
+    def test_a_busy_day_stays_short(self):
+        orders = [(3 + 31 * i, "call", 62300, 900, 600, 400) for i in range(5)]
+        views, _ = self.run_at(minutes(375, orders), 200)
+        self.assertEqual([x.split(" ")[0] for x in views[1]["reading"].split("; ")], ["11:23", "10:52", "10:21", "2", "futures"])
+        self.assertEqual(len(io.read_log(self.log)), 5)
+
     def test_a_replay_leaves_the_log_alone(self):
         self.assertEqual(len(self.run_at(minutes(60), 12, log=False)[1]), 1)
         self.assertFalse(self.log.exists())

@@ -288,8 +288,8 @@ def trade_ideas(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timest
 
 
 def big_orders(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timestamp | None, made: str, log: bool) -> list[dict]:
-    """The session's big new positions in in-the-money options (research/oi/itm_orders.py): each index's in front of its "reading"
-    line, newest first, and written to ORDER_LOG when log. Returns the alerts for every page: more bought than sold, their half hour still
+    """The session's big new positions in in-the-money options (research/oi/itm_orders.py): each index's newest three in front of
+    its "reading" line, and all written to ORDER_LOG when log. Returns the alerts for every page: more bought than sold, their half hour still
     running. Its failure must not cost the pass."""
     out = []
     try:
@@ -302,7 +302,8 @@ def big_orders(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timesta
         try:
             orders = itm_orders.today(day, u, m, now)
             rows = itm_orders.log_orders(ORDER_LOG, day, u, orders, made) if log else itm_orders.read_log(ORDER_LOG)
-            v["reading"] = "; ".join([itm_orders.said(e) for e in reversed(orders)] + [v["reading"]] * bool(v.get("reading")))
+            lines = [itm_orders.said(e) for e in orders[:-4:-1]] + [f"{len(orders) - 3} earlier"] * (len(orders) > 3)
+            v["reading"] = "; ".join(lines + [v["reading"]] * bool(v.get("reading")))
             out += [itm_orders.alert(day, u, e, proof.get(u), itm_orders.record(rows, u)) for e in orders if e["follow"] and not e["done"]]
         except Exception as e:  # noqa: BLE001
             log_line(f"big orders {u}", e)
