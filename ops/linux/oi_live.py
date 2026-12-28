@@ -274,7 +274,7 @@ def trade_ideas(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timest
             t = trade_idea.idea(day, u, m, rows, eday, picks.get(u), hol, now, fetch)
             if log and t.get("state") == "done":
                 trade_idea.log_done(TRADE_LOG, day, u, t, made)
-            t["record"] = trade_idea.record(TRADE_LOG, u, day)
+            t["record"] = trade_idea.record(TRADE_LOG, u, day, t.get("rule"))
             v["trade"] = t
         except Exception as e:  # noqa: BLE001
             log_line(f"trade idea {u}", e)

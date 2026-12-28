@@ -2,6 +2,8 @@
 
 Pre-registered in HYPOTHESES_TRADES.md (pushed before the first run). NIFTY weekly, BANKNIFTY monthly, decided on the evening of t, sold at the open of t+1 with strikes picked at that open, one lot (NIFTY 65, BANKNIFTY 30); evenings 2019-02-01 .. 2026-12-18 (files to 2026-12-22); dev to 2022-12-31, holdout after. Rs lakh per lot unless said; gross = before costs, net = after costs. Hold 1 = out at the same day's close, E = to expiry; 2x = each leg bought back at twice its entry price.
 
+**Read RESULTS_TRADES_LEFT.md first.** Near expiry the official open cannot be sold at 09:16; this page charges one slip over all days and so shows too much for every rule that trades then.
+
 PBO (64 trials) 0.00.
 
 ## The pick per index (chosen on 2019-22 only)
@@ -76,7 +78,7 @@ The EMA rules are in the table but cannot be picked: the EMA test below takes th
 | ATM call | none | 1 | 9.84% | 0.00% | -4.06 | -1.41 | -3.08 | 56% | -2.02 |
 | ATM call | 2x | 1 | 9.84% | 4.98% | -3.88 | -1.61 | -3.77 | 53% | -2.81 |
 
-**On the OI live tab:** NIFTY: Sell the ATM straddle at the open, buy back at the close; stop each leg at 2x its price (holdout net +6.23 L on the daily files, +5.52 L at the measured fills, +4.81 L at twice them); BANKNIFTY: Sell the 1-sd strangle at the open, buy back at the close; stop each leg at 2x its price (holdout net +2.52 L on the daily files, +1.13 L at the measured fills, -0.18 L at twice them: thin). These use the price-weighted slips of addendum 2 for both indices.
+**On the OI live tab until 28 December 2026** (since then RESULTS_TRADES_LEFT.md): NIFTY: Sell the ATM straddle at the open, buy back at the close; stop each leg at 2x its price (holdout net +6.23 L on the daily files, +5.52 L at the measured fills, +4.81 L at twice them); BANKNIFTY: Sell the 1-sd strangle at the open, buy back at the close; stop each leg at 2x its price (holdout net +2.52 L on the daily files, +1.13 L at the measured fills, -0.18 L at twice them: thin). These use the price-weighted slips of addendum 2 for both indices.
 
 ## Does the EMA earn its place
 

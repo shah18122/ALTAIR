@@ -1,5 +1,5 @@
-"""Tests for research/oi/trades.py, research/oi/trade_idea.py and the trade idea in ops/linux/oi_live.py,
-on a hand-made NSE file and hand-made minutes."""
+"""Tests for research/oi/trades.py, research/oi/trade_idea.py, the trade idea in ops/linux/oi_live.py and the
+first-minute measure of research/oi/study_trades_left.py, on a hand-made NSE file and hand-made minutes."""
 from __future__ import annotations
 
 import datetime as dt
@@ -20,7 +20,8 @@ try:
     import numpy as np
     import pandas as pd
 
-    import trade_idea as ti  # needs scipy
+    import study_trades_left as sl  # needs scipy
+    import trade_idea as ti
 except ImportError:           # pragma: no cover
     raise unittest.SkipTest("needs pandas, numpy and scipy")
 import timeframes as tf  # noqa: E402
@@ -95,11 +96,42 @@ class Rules(unittest.TestCase):
         for x in p.values():
             if x["suggest"]:
                 self.assertIn(x["structure"], tr.STRUCTURES)
+                self.assertEqual(x["rule"], tr.rule_text(x["structure"], x["stop"], x["hold"], x["min_left"]))
                 self.assertNotEqual(x["structure"], "ema")            # the EMA did not earn its place
                 self.assertIn(x["stop"], tr.STOPS)
                 self.assertEqual(x["hold"], "1")                      # idea() is out the same day
                 self.assertGreater(x["net_measured"], 0)
                 self.assertEqual(x["thin"], x["net_double"] <= 0)
+
+
+class FirstMinute(unittest.TestCase):
+    """study_trades_left.py: the 09:16 price at the index level of the opening prints."""
+
+    def test_put_back_takes_the_index_move_out(self):
+        k, sd = 25500.0, 0.012
+        for right in ("CE", "PE"):
+            seen = sl.b76(25580.0, k, sd, right)                        # the index ran 80 points in the minute
+            self.assertAlmostEqual(sl.put_back(seen, 25580.0, 25500.0, k, right), sl.b76(25500.0, k, sd, right), places=6)
+        self.assertEqual(sl.put_back(50.0, 25600.0, 25500.0, k, "CE"), 50.0)     # below its intrinsic value: as it is
+
+    def test_forward_by_parity(self):
+        px = {(k, r): sl.b76(25520.0, k, 0.012, r) for k in (25450.0, 25500.0, 25550.0) for r in ("CE", "PE")}
+        self.assertAlmostEqual(sl.forward(px, 25460.0), 25520.0, places=6)
+        self.assertAlmostEqual(sl.forward(px, math.nan), 25520.0, places=6)
+        self.assertTrue(math.isnan(sl.forward({(25500.0, "CE"): 100.0}, 25500.0)))
+
+    def test_slips_by_days_left_and_what_a_thin_group_borrows(self):
+        row = lambda s, g, i, back, stops=0: {"index": s, "structure": "straddle", "day": f"d{i}", "group": g, "open": 100.0,  # noqa: E731
+                                              "put_back": back, "at_0916": 100.0, "stops": stops, "stop_sum": 50.0 * stops,
+                                              "late_sum": 55.0 * stops}
+        days = pd.DataFrame([row("NIFTY", "0-1", i, 90.0, 1) for i in range(5)] + [row("NIFTY", "2+", i, 104.0) for i in range(6)]
+                            + [row("BANKNIFTY", "2+", i, 98.0) for i in range(6)] + [row("BANKNIFTY", "0-1", 0, 50.0)])
+        book = pd.DataFrame([{"index": s, "structure": "straddle", "group": "2+", "half_pct": h} for s, h in (("NIFTY", 0.17), ("BANKNIFTY", 0.81))])
+        n, b = sl.slips("NIFTY", "straddle", days, book), sl.slips("BANKNIFTY", "straddle", days, book)
+        self.assertEqual([round(x, 6) for x in n["cut"]], [0.1, 0.0])          # dearer at 09:16 is not credited
+        self.assertEqual([round(x, 6) for x in b["cut"]], [0.1056, 0.0256])    # one near day: NIFTY's, plus its own spread
+        self.assertEqual(b["from"], ["NIFTY", "BANKNIFTY"])
+        self.assertAlmostEqual(n["stop"][0], 0.1)
 
 
 class Evening(unittest.TestCase):
@@ -192,6 +224,20 @@ class Idea(unittest.TestCase):
         self.assertEqual(x["state"], "no price")
         self.assertIn(f"{ce:g} CE", x["why"])
 
+    def test_no_sale_on_expiry_day_or_the_day_before(self):
+        far = STRADDLE | {"min_left": 2}
+        x = idea(self.day(), "10:00", far)                              # the hand-made chain expires that day
+        self.assertEqual((x["state"], x["why"], x["legs"]), ("none", "not on expiry day", []))
+        self.assertEqual(x["expiry"], DAY.isoformat())
+        rows = lambda e: eod(expiries=(e,))  # noqa: E731
+        m = Minutes(expiry="2026-12-23").index("09:09", 25570.9)
+        self.assertEqual(idea(m, "09:14", far, rows=rows("2026-12-23"))["why"], "not the day before expiry")
+        m = Minutes(expiry="2026-12-24").index("09:09", 25570.9)
+        self.assertEqual(idea(m, "09:14", far, rows=rows("2026-12-24"))["state"], "planned")
+        # a holiday in between: one session left, not two
+        shut = [np.datetime64("2026-12-23")]
+        self.assertEqual(idea(m, "09:14", far, rows=rows("2026-12-24"), hol=shut)["why"], "not the day before expiry")
+
     def test_nothing_to_suggest(self):
         self.assertEqual(idea(self.day(), "10:00", {"suggest": False})["state"], "none")
         self.assertEqual(idea(self.day(), "10:00", None)["legs"], [])
@@ -213,6 +259,7 @@ class Log(unittest.TestCase):
             self.assertEqual([(r["day"], r["net"]) for r in ti.read_log(p)], [("2026-12-21", "20.00"), ("2026-12-22", "7.00")])
             self.assertEqual(ti.record(p, "NIFTY", DAY), {"days": 1, "net": 20.0, "won": 1, "since": "2026-12-21"})
             self.assertEqual(ti.record(p, "BANKNIFTY", DAY)["days"], 0)
+            self.assertEqual((ti.record(p, "NIFTY", DAY, "r")["days"], ti.record(p, "NIFTY", DAY, "a new rule")["days"]), (1, 0))
 
 
 class Monitor(unittest.TestCase):
@@ -238,7 +285,9 @@ class Monitor(unittest.TestCase):
                            low=x, close=x, volume="", oi="") for u, s, x in
                       (("NIFTY", "NSE:NIFTY50-INDEX", 25570.9), ("BANKNIFTY", "NSE:NIFTYBANK-INDEX", 62877.5))]).to_csv(bars, index=False)
         now = dt.datetime(2026, 12, 22, 9, 14, 5, tzinfo=self.ol.IST)
-        with mock.patch.object(self.ol, "decode", lambda day, root: (bars, None)), mock.patch.object(self.ol, "ist_now", lambda: now):
+        every_day = {"picks": {"NIFTY": STRADDLE, "BANKNIFTY": STRANGLE}}        # not the shipped picks: they change with the studies
+        with mock.patch.object(self.ol, "decode", lambda day, root: (bars, None)), mock.patch.object(self.ol, "ist_now", lambda: now), \
+                mock.patch.object(ti, "picks", lambda: every_day):
             self.ol.pre_open(DAY)
         d = json.loads((self.dir / "live.json").read_text())
         self.assertTrue(d["pre_open"])
