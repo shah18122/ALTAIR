@@ -1,8 +1,9 @@
 """research/oi/trade_idea.py -- today's option-selling trade idea for the OI live tab (ops/linux/oi_live.py).
 
-Which rule, and whether an index gets an idea at all, come from results/trade_picks.json
-(study_trades.py, HYPOTHESES_TRADES.md: the backtest at the fills measured on FYERS minutes); the strikes
-from trades.py, the definition the backtest ran. Sell only, on paper: nothing here places an order.
+Which rule, on which days, and whether an index gets an idea at all, come from results/trade_picks.json
+(study_trades_left.py, HYPOTHESES_TRADES.md addendum 3: the backtest at what a 09:16 sale gets, by days to
+expiry); the strikes from trades.py, the definition the backtest ran. Sell only, on paper: nothing here
+places an order.
 
 Timing, as a person can trade it: strikes picked at the index's official open, which the tape has as the
 last pre-open price (09:08-09:09; equal to it on 28 of 28 recorded index days), so they are known before
@@ -158,6 +159,10 @@ def idea(day: dt.date, underlying: str, m: pd.DataFrame, eod_rows: pd.DataFrame 
         out.update(state="no data", why=f"no usable option chain in the NSE file of {eod_day}")
         return out
     out.update(expiry=ev["expiry"], iv=ev["iv"], eod_day=eod_day.isoformat())
+    left = ev["sessions"] - 1                             # sessions left to expiry after today
+    if left < pick.get("min_left", 0):
+        out["why"] = "not on expiry day" if left == 0 else "not the day before expiry"
+        return out
     d0 = pd.Timestamp(day) + pd.Timedelta(hours=9, minutes=15)
     now = now if now is not None else (m.t.max() + MIN if len(m) else pd.Timestamp(day))
     now = min(now, pd.Timestamp(day) + pd.Timedelta(hours=23, minutes=59))   # a pass for a past day knows all of it
@@ -234,9 +239,9 @@ def log_done(path: Path, day: dt.date, underlying: str, x: dict, made: str) -> N
     tmp.replace(path)
 
 
-def record(path: Path, underlying: str, day: dt.date) -> dict:
-    """The forward record before `day`: finished ideas, total net, days won."""
-    r = [x for x in read_log(path) if x["symbol"] == underlying and x["day"] < day.isoformat()]
+def record(path: Path, underlying: str, day: dt.date, rule: str | None = None) -> dict:
+    """The forward record of the rule before `day`: finished ideas, total net, days won."""
+    r = [x for x in read_log(path) if x["symbol"] == underlying and x["day"] < day.isoformat() and rule in (None, x["rule"])]
     nets = [float(x["net"]) for x in r]
     return {"days": len(nets), "net": sum(nets), "won": sum(n > 0 for n in nets),
             "since": min((x["day"] for x in r), default=None)}

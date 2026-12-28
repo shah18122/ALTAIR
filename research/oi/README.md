@@ -20,7 +20,8 @@ market may move.
 | `live.py`, `../../ops/linux/oi_live.py` | The monitor LIVE: every minute in market hours from the recorder's tape, every group marked to market (user timer: `ops/linux/oi_live_setup.sh`) |
 | `../../desktop/oi_live_panel.hpp`, `oi_trade_card.hpp`, `oi_engine_view.hpp` | Market > **OI Live** screen: one page, tick by tick between the monitor's passes |
 | `trades.py`, `trade_idea.py` | The option-selling trade ideas: the rules' maths, and today's idea per index with its live result (run by `oi_live.py`) |
-| `HYPOTHESES_TRADES.md`, `study_trades.py` -> `RESULTS_TRADES.md`, `results/trades_trials.csv`, `results/trade_picks.json` | Which option-selling rule each index shows: 64 rules on 2019-26, real fills on FYERS minutes, and whether the EMA pays |
+| `HYPOTHESES_TRADES.md`, `study_trades.py` -> `RESULTS_TRADES.md`, `results/trades_trials.csv` | 64 option-selling rules on 2019-26, real fills on FYERS minutes, and whether the EMA pays |
+| `study_trades_left.py` -> `RESULTS_TRADES_LEFT.md`, `results/trades_left.csv`, `results/trade_fills.csv`, `results/trade_picks.json` | The same rules by days to expiry: which one each index shows, and on which days |
 | `engine.py`, `../../config/market_engine.json` | The unified market engine inside each live pass: integrity, trend per timeframe, dynamic levels, OI classes with evidence and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, parity check, order flow, weighted score (descriptive) |
 | `HYPOTHESES_ENGINE.md`, `study_engine.py` -> `RESULTS_ENGINE.md`, `results/engine_replay.csv`, `results/engine_tests.csv` | The engine's score as a direction call, replayed every 15 minutes on the recorded sessions with no look-ahead (re-run to add new sessions) |
 | `study_engine.py --flow` -> `RESULTS_ENGINE_FLOW.md`, `results/engine_flow_*.csv` | Order flow's own test (HYPOTHESES_ENGINE.md, addendum): only counts its sessions until the 40th, then runs once (17 on 2026-12-22) |
@@ -226,33 +227,42 @@ loses after costs (NIFTY -62,360, BANKNIFTY -16,153 a lot over Aug-Dec), so it i
 shows it with the longer test's numbers and keeps a live record of every call
 (`data/research/oi/live/forecasts.csv`, pushed to altair-data).
 
-## Trade ideas: what to sell today (2026-12-22, RESULTS_TRADES.md)
+## Trade ideas: what to sell today (RESULTS_TRADES_LEFT.md)
 
 Smit: "can you suggest trade too, only option trading, do backtest also", and "use this ema only
-if its profitable". Sell only. 64 rules (straddle, 1-sd strangle, OI walls, EMA side, put, call,
-IV >= RV; with and without a stop; same day or to expiry), pre-registered, picked on 2019-22 and
-judged on 2023-26, then checked at FYERS one-minute prices on 35 sessions:
+if its profitable". Sell only. The rules (straddle, 1-sd strangle, OI walls, EMA side, put, call,
+IV >= RV; with and without a stop; same day or to expiry) are pre-registered in
+`HYPOTHESES_TRADES.md`, picked on 2019-22 and judged on 2023-26.
 
-| Index | One lot, sold at the open, out the same day, each leg bought back at 2x its price | 2023-26 net at the measured fills | Days won | Worst day |
+The daily files sell at the official open, the first print. On expiry day and the day before, that
+print is far above what a sale at 09:16 gets (NIFTY: ATM straddle 7 %, 1-sd strangle 25 %); with 2 or
+more sessions left it is not. So since 2026-12-28 every rule is charged twice its own first-minute
+loss, spread and stop slip, measured on FYERS one-minute prices apart for the two groups:
+
+| Index | On the tab | 2023-26 net for one lot at the measured fills | Days won | Worst day |
 |---|---|---|---|---|
-| NIFTY weekly | ATM straddle | +5.5 lakh | 61 % | -26,109 |
-| BANKNIFTY monthly | 1-sd strangle (**thin**: -0.2 lakh if fills are twice as bad) | +1.1 lakh | 61 % | -10,708 |
+| NIFTY weekly | 1-sd strangle, same day, each leg bought back at 2x its price; not on expiry day or the day before | +1.1 lakh (563 trades) | 65 % | -13,826 |
+| BANKNIFTY monthly | no trade: the best rule on 2019-22 fails on 2023-26 | | | |
 
-- NIFTY's first pick, the 1-sd strangle, loses its profit at twice its measured slips, so NIFTY
-  was picked again with every rule charged its own slips (addendum 2).
-- The EMA side beat plain selling in 0 of 8 comparisons: no EMA in any idea or on the screen.
-- OI walls and IV >= RV add nothing that holds either.
+- It is a small edge: entries 5 % lower than measured take all of it, and the first minute's mean is
+  only known to about 3.5 % (16 days). The live log decides.
+- Until 2026-12-28 the tab showed NIFTY's ATM straddle and BANKNIFTY's 1-sd strangle every day, on
+  one slip for all days (`study_trades.py`, RESULTS_TRADES.md). By days to expiry they make +2.0 and
+  -0.5 lakh, and -2.2 and -3.8 at twice the slips.
+- The EMA side beat plain selling in 0 of 8 comparisons: no EMA in any idea or on the screen. OI walls
+  and IV >= RV add nothing that holds either.
 
 Live, `trade_idea.py` picks the strikes from the index's official open (the tape's last pre-open
 price, equal to it on 28 of 28 recorded index-days), so they show from 09:14, prices the sale at
 09:16, watches the stops every minute and closes at 15:25. Strikes outside the recorder's 100
-symbols are priced from FYERS minute history, once a pass. On the 35 FYERS sessions it picks the
+symbols are priced from FYERS minute history, once a pass. On the saved FYERS sessions it picks the
 same strikes as the backtest every day and gives the same net on every finished trade. Each
-finished day goes to `data/research/oi/live/trade_ideas.csv` (pushed to altair-data): from
-2026-12-23 that log is the only evidence the years above have not already seen. Paper only:
-nothing is ordered.
+finished day goes to `data/research/oi/live/trade_ideas.csv` (pushed to altair-data), the only
+evidence the years above have not already seen; the card counts the days of the rule it shows.
+Paper only: nothing is ordered.
 
     python3 research/oi/study_trades.py        # needs the NSE cache; -> RESULTS_TRADES.md and results/
+    python3 research/oi/study_trades_left.py   # by days to expiry; -> RESULTS_TRADES_LEFT.md, results/trade_picks.json
 
 ## What the OI is used for (2026-12-23, RESULTS_USES.md)
 

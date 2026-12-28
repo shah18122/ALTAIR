@@ -11,8 +11,10 @@ profitable on the holdout at twice the measured slips (`bar`, `repick`).
 
     research/oi/fetch_nse.py --from 2019-01-01     # the git-ignored NSE daily F&O cache
     ALTAIR_DATA=<altair-data> research/oi/study_trades.py
-        -> results/trades_trials.csv, results/trade_picks.json, RESULTS_TRADES.md,
+        -> results/trades_trials.csv, RESULTS_TRADES.md,
            data/research/oi/trade_ideas_every.csv.gz (every trade of every trial)
+
+What the tab shows comes from study_trades_left.py (addendum 3), which judges these rules again by days to expiry.
 """
 from __future__ import annotations
 
@@ -20,7 +22,6 @@ import argparse
 import csv
 import glob
 import gzip
-import json
 import math
 import sys
 from pathlib import Path
@@ -44,6 +45,7 @@ SYMS = ("NIFTY", "BANKNIFTY")
 FROM, SPLIT = pd.Timestamp("2019-02-01"), pd.Timestamp("2022-12-31")
 MIN_DEV_TRADES = 40
 KEEP_DAYS = 45                       # option rows with an expiry within this many days are kept
+NEAR = 1                             # sessions left to expiry after the entry day: 0-1 = near, 2 or more = far
 COLS = ["day", "instrument", "symbol", "expiry", "strike", "right", "open", "high", "low", "close", "settle",
         "contracts", "oi"]
 
@@ -165,11 +167,12 @@ class Market:
         return None
 
 
-def positions(m: Market, structure: str, stop: str, hold: str, haircut: float = 0.0,
-              stop_slip: float = 0.0) -> tuple[list[dict], int]:
+def positions(m: Market, structure: str, stop: str, hold: str, haircut=0.0, stop_slip=0.0,
+              min_left: int = 0) -> tuple[list[dict], int]:
     """Every position of one trial, one at a time, and how many evenings it could not price.
     haircut / stop_slip (stress only): the entry at (1 - haircut) x the open, a stop filled at
-    (1 + stop_slip) x its price."""
+    (1 + stop_slip) x its price; a pair = (0-1 sessions left to expiry after the entry day, 2 or more).
+    min_left: no entry with fewer sessions left than this (addendum 3)."""
     lot = tf.LOT[m.sym]
     out: list[dict] = []
     unpriced = 0
@@ -180,6 +183,10 @@ def positions(m: Market, structure: str, stop: str, hold: str, haircut: float = 
             continue
         if hold == "E" and e["n_exp"] is None:
             continue                                        # expires after the last file
+        left = e["n_t"] - 1                                 # sessions left after the entry day; 0 = expiry day
+        if left < min_left:
+            continue
+        cut, slip = (x[left > NEAR] if isinstance(x, tuple) else x for x in (haircut, stop_slip))
         sessions = 1 if hold == "1" else e["n_exp"]
         lg = tr.legs(structure, e["so"], e["strikes"], e["mv"], e["call_oi"], e["put_oi"], e["ema"], e["iv"],
                      e["rv1"] if hold == "1" else e["rvE"])
@@ -192,14 +199,14 @@ def positions(m: Market, structure: str, stop: str, hold: str, haircut: float = 
             if row is None or not (row[4] > 0 and row[0] > 0):
                 done = None
                 break
-            o = float(row[0]) * (1 - haircut)
+            o = float(row[0]) * (1 - cut)
             x = m.leg_exit(e, right, k, o, sessions, tr.STOPS[stop])
             if x is None:
                 done = None
                 break
             px, day, how, settled = x
             if how == "stop":
-                px *= 1 + stop_slip
+                px *= 1 + slip
             c = tf.charges(o, px, lot, settled) * lot
             c2 = tf.charges(o, px, lot, settled, 2.0) * lot
             done.append({"right": right, "strike": k, "entry": o, "exit": px, "exit_day": day, "how": how,
@@ -209,7 +216,8 @@ def positions(m: Market, structure: str, stop: str, hold: str, haircut: float = 
             unpriced += 1
             continue
         last_exit = max(x["exit_day"] for x in done)
-        out.append({"day": e["day"], "label": e["label"], "entry_day": entry_day, "exit_day": last_exit, "expiry": e["E"], "legs": done,
+        out.append({"day": e["day"], "label": e["label"], "entry_day": entry_day, "exit_day": last_exit, "expiry": e["E"],
+                    "left": left, "legs": done,
                     "gross": sum(x["gross"] for x in done), "costs": sum(x["costs"] for x in done),
                     "net": sum(x["net"] for x in done), "net_2x": sum(x["net_2x"] for x in done)})
     return out, unpriced
@@ -452,15 +460,16 @@ def slips(sym_fills: dict, structure: str, stop: str) -> tuple[float, float]:
     return cut, pos_part(a / b - 1) if b else 0.0
 
 
-def judged(m: Market, r: dict, cut: float, slip: float) -> dict:
+def judged(m: Market, r: dict, cut, slip) -> dict:
     """One rule with every entry lower by cut and every stop filled slip above its price: dev and holdout."""
-    pos, _ = positions(m, r["structure"], r["stop"], r["hold"], cut, slip)
+    min_left = r.get("min_left", 0)
+    pos, _ = positions(m, r["structure"], r["stop"], r["hold"], cut, slip, min_left)
     dev, hol = [p for p in pos if p["day"] <= SPLIT], [p for p in pos if p["day"] > SPLIT]
     dev_days = m.days[(m.days > FROM) & (m.days <= max([SPLIT] + [p["exit_day"] for p in dev]))]
     t, p2 = newey_west_t(series(hol, m.days[m.days > SPLIT]), lags=5) if len(hol) > 1 else (math.nan, 1.0)
     nets = [p["net"] for p in hol]
     return {"index": m.sym, "structure": r["structure"], "stop": r["stop"], "hold": r["hold"],
-            "rule": tr.rule_text(r["structure"], r["stop"], r["hold"]), "cut": cut, "slip": slip,
+            "min_left": min_left, "rule": tr.rule_text(r["structure"], r["stop"], r["hold"], min_left), "cut": cut, "slip": slip,
             "trades_dev": len(dev), "net_dev": sum(p["net"] for p in dev), "sharpe_dev": sharpe(series(dev, dev_days)),
             "trades_holdout": len(hol), "net_holdout": sum(nets), "t": t,
             "p": (p2 / 2 if t > 0 else 1 - p2 / 2) if math.isfinite(t) else 1.0,
@@ -556,7 +565,7 @@ def fills_report(chosen: list[dict], real: dict, js: dict) -> list[str]:
         for q in sorted(x["repick"]["rows"], key=lambda q: -(q["sharpe_dev"] if math.isfinite(q["sharpe_dev"]) else -9)):
             L.append(f"| {tr.NAMES[q['structure']]}{'' if q['eligible'] else ' (out)'} | {q['stop']} | {q['hold']} | {pc(q['cut'])} | {pc(q['slip'])} | {lk(q['net_dev'])} | "
                      f"{q['sharpe_dev'] * math.sqrt(252):.2f} | {lk(q['net_holdout'])} | {q['won']:.0f}% | {q['t']:.2f} |")
-    L += ["", "**On the OI live tab:** " + "; ".join(
+    L += ["", "**On the OI live tab until 28 December 2026** (since then RESULTS_TRADES_LEFT.md): " + "; ".join(
         f"{s}: {p['rule']} (holdout net {lk(p['net_holdout'])} L on the daily files, {lk(p['net_measured'])} L at the measured "
         f"fills, {lk(p['net_double'])} L at twice them{': thin' if p['thin'] else ''})" if p["suggest"] else f"{s}: no trade"
         for s, p in js["picks"].items()) + ". These use the price-weighted slips of addendum 2 for both indices."]
@@ -572,6 +581,8 @@ def report(rows, comp, chosen, pbo, markets, stressed, real, js) -> str:
          f"BANKNIFTY 30); evenings {FROM.date()} .. {last} (files to {n_last}); dev to {SPLIT.date()}, holdout after. "
          "Rs lakh per lot unless said; gross = before costs, net = after costs. Hold 1 = out at the same day's close, "
          "E = to expiry; 2x = each leg bought back at twice its entry price.", "",
+         "**Read RESULTS_TRADES_LEFT.md first.** Near expiry the official open cannot be sold at 09:16; this page charges one "
+         "slip over all days and so shows too much for every rule that trades then.", "",
          f"PBO (64 trials) {pbo:.2f}.", "", "## The pick per index (chosen on 2019-22 only)", ""]
     for r in chosen:
         if r.get("none"):
@@ -699,7 +710,6 @@ def main() -> int:
             w.writerow({k: (f"{v:.6g}" if isinstance(v, float) else v) for k, v in r.items() if k in TRIAL_COLS})
     last = str(max(m.days[-1] for m in markets.values()).date())
     js = picks_json(rows, chosen, real, pbo, ema_ok, last)
-    (HERE / "results" / "trade_picks.json").write_text(json.dumps(js, indent=1, default=lambda v: v.item()) + "\n")
     (HERE / "RESULTS_TRADES.md").write_text(report(rows, comp, chosen, pbo, markets, stressed, real, js))
     a.trades.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(a.trades, "wt", newline="") as f:

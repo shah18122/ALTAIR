@@ -95,8 +95,10 @@ def stop_fill(stop: float, o: float, h: float, entry_session: bool) -> float | N
     return float(stop) if h >= stop else None
 
 
-def rule_text(structure: str, stop: str, hold: str) -> str:
-    """The rule in words, as the OI live tab shows it."""
+def rule_text(structure: str, stop: str, hold: str, min_left: int = 0) -> str:
+    """The rule in words, as the OI live tab shows it. min_left: how many sessions must be left to expiry
+    after the entry day (0 = trades every day)."""
     s = f"Sell the {NAMES[structure]} at the open"
     s += ", buy back at the close" if hold == "1" else ", hold to expiry"
-    return s + ("" if STOPS[stop] is None else f"; stop each leg at {STOPS[stop]:g}x its price")
+    s += "" if STOPS[stop] is None else f"; stop each leg at {STOPS[stop]:g}x its price"
+    return s + {0: "", 2: "; not on expiry day or the day before"}[min_left]
