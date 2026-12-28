@@ -57,6 +57,7 @@
 #include <server/protocol.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -745,19 +746,159 @@ struct Pending {
 }
 
 /// Every session tape under `root`, oldest first: the engine's
-/// (data/live/tapes/*.tape) and the recorder's
+/// (data/live/tapes/*.tape) or the recorder's
 /// (data/store/tapes/<YYYY-MM-DD>/*.tape). Both start with the session's date.
+/// The engine records every byte off the same bus the recorder writes, so a
+/// day both kept is the same market twice: only one source is used a day,
+/// the one with more bytes (the fuller session). Tapes of one source on one
+/// day (restarts) are consecutive pieces and all stay.
 [[nodiscard]] inline std::vector<fs::path> find_tapes(const fs::path& root) {
-    std::vector<fs::path> tapes;
+    struct Src { std::vector<fs::path> tapes; std::uintmax_t bytes = 0; };
+    std::map<std::string, std::array<Src, 2>> by_day;   // [0] engine, [1] recorder
     std::error_code ec;
+    const auto add = [&](const fs::path& p, std::size_t src) {
+        const std::string n = p.filename().string();
+        const std::string day = n.size() >= 10 ? n.substr(0, 10) : n;
+        auto& s = by_day[day][src];
+        s.tapes.push_back(p);
+        std::error_code e2;
+        const auto sz = fs::file_size(p, e2);
+        if (!e2) s.bytes += sz;
+    };
     for (const auto& de : fs::directory_iterator(root / "data/live/tapes", ec))
-        if (de.path().extension() == ".tape") tapes.push_back(de.path());
+        if (de.path().extension() == ".tape") add(de.path(), 0u);
     for (const auto& de : fs::recursive_directory_iterator(root / "data/store/tapes", ec))
-        if (de.is_regular_file(ec) && de.path().extension() == ".tape") tapes.push_back(de.path());
+        if (de.is_regular_file(ec) && de.path().extension() == ".tape") add(de.path(), 1u);
+    std::vector<fs::path> tapes;
+    for (auto& [day, srcs] : by_day) {
+        auto& keep = srcs[1].tapes.empty() || (!srcs[0].tapes.empty() && srcs[0].bytes > srcs[1].bytes) ? srcs[0] : srcs[1];
+        tapes.insert(tapes.end(), keep.tapes.begin(), keep.tapes.end());
+    }
     std::sort(tapes.begin(), tapes.end(), [](const fs::path& a, const fs::path& b) {
         return a.filename().string() < b.filename().string();
     });
     return tapes;
+}
+
+// ---- the per-tape cache -------------------------------------------------------------
+//
+// A tape is replayed once: its DayRuns go to data/live/tune/cache/ under a
+// fingerprint of everything the replay depends on (the code, every grid point,
+// the latency, the runtime inputs, the tape's size). A later run with the same
+// fingerprint reads them back instead of replaying, so a night replays only the
+// new day, and a run cut off by its time limit keeps every tape it finished.
+
+/// FNV-1a 64, as hex: a cache key, not a security hash.
+[[nodiscard]] inline std::string fnv_hex(const std::string& s) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
+    char b[17];
+    std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(h));
+    return b;
+}
+
+/// What a replay of `tape` through `grids` at `latency_ns` depends on; `inputs`
+/// carries the code hash and the runtime files (charges, underlyings, holidays).
+[[nodiscard]] inline std::string run_fingerprint(const fs::path& tape, const std::vector<const Grid*>& grids,
+                                                 std::int64_t latency_ns, const std::string& inputs) {
+    std::error_code ec;
+    const auto size = fs::file_size(tape, ec);
+    std::string t = "v1|" + inputs + "|lat=" + std::to_string(latency_ns) + "|size=" + std::to_string(ec ? 0 : size);
+    for (const Grid* g : grids) {
+        t += "|" + g->key + "/" + g->model + "/d" + std::to_string(g->defaults);
+        for (const auto& p : g->points) t += ";" + params_text(p);
+    }
+    return fnv_hex(t);
+}
+
+[[nodiscard]] inline fs::path cache_path(const fs::path& root, const fs::path& tape, std::int64_t latency_ns) {
+    return root / "data/live/tune/cache" / (tape.stem().string() + "_lat" + std::to_string(latency_ns) + ".run");
+}
+
+namespace detail {
+inline void put_vec(std::ostream& o, const std::vector<double>& v) {
+    o << v.size();
+    char b[32];
+    for (const double x : v) { std::snprintf(b, sizeof b, " %.17g", x); o << b; }
+    o << "\n";
+}
+inline bool get_vec(std::istream& i, std::vector<double>& v) {
+    std::size_t n = 0;
+    if (!(i >> n) || n > 100'000'000) return false;
+    v.resize(n);
+    std::string w;
+    for (auto& x : v) {
+        if (!(i >> w)) return false;
+        x = std::strtod(w.c_str(), nullptr);   // reads nan and inf too
+    }
+    return true;
+}
+} // namespace detail
+
+/// Writes `runs` (one per grid, in order) under `fingerprint`; atomic (temp file, then rename).
+inline bool save_runs(const fs::path& file, const std::string& fingerprint, const std::vector<DayRun>& runs) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    const fs::path tmp = file.string() + ".part";
+    {
+        std::ofstream o(tmp, std::ios::trunc);
+        if (!o) return false;
+        o << "altair_tune_cache " << fingerprint << " " << runs.size() << "\n";
+        for (const auto& d : runs) {
+            o << (d.day.empty() ? std::string("-") : d.day) << " " << (d.simulated ? 1 : 0) << " " << d.open_at_end << " " << d.net.size() << "\n";
+            detail::put_vec(o, d.net);
+            detail::put_vec(o, d.gross);
+            o << d.trips.size();
+            for (const int k : d.trips) o << " " << k;
+            o << "\n";
+            for (const auto& r : d.rec) {
+                detail::put_vec(o, {r.gross, r.expenses, r.markout_sum[0], r.markout_sum[1], r.markout_sum[2]});
+                o << r.markout_n[0] << " " << r.markout_n[1] << " " << r.markout_n[2] << "\n";
+                detail::put_vec(o, r.trade_net);
+                detail::put_vec(o, r.hold_s);
+            }
+        }
+        o << "end\n";
+        if (!o.good()) return false;
+    }
+    fs::rename(tmp, file, ec);
+    return !ec;
+}
+
+/// Reads what save_runs wrote, only if its fingerprint and grid count match; else false (replay it).
+[[nodiscard]] inline bool load_runs(const fs::path& file, const std::string& fingerprint, std::size_t grids,
+                                    const fs::path& tape, std::vector<DayRun>& out) {
+    std::ifstream i(file);
+    std::string magic, fp, end;
+    std::size_t n = 0;
+    if (!(i >> magic >> fp >> n) || magic != "altair_tune_cache" || fp != fingerprint || n != grids) return false;
+    std::vector<DayRun> runs(n);
+    for (auto& d : runs) {
+        int sim = 0;
+        std::size_t points = 0;
+        if (!(i >> d.day >> sim >> d.open_at_end >> points)) return false;
+        if (d.day == "-") d.day.clear();
+        d.simulated = sim != 0;
+        d.tape = tape.string();
+        if (!detail::get_vec(i, d.net) || !detail::get_vec(i, d.gross) || d.net.size() != points || d.gross.size() != points) return false;
+        std::size_t nt = 0;
+        if (!(i >> nt) || nt != points) return false;
+        d.trips.resize(nt);
+        for (auto& k : d.trips) if (!(i >> k)) return false;
+        d.rec.resize(points);
+        for (auto& r : d.rec) {
+            std::vector<double> head;
+            if (!detail::get_vec(i, head) || head.size() != 5) return false;
+            r.gross = head[0];
+            r.expenses = head[1];
+            r.markout_sum = {head[2], head[3], head[4]};
+            if (!(i >> r.markout_n[0] >> r.markout_n[1] >> r.markout_n[2])) return false;
+            if (!detail::get_vec(i, r.trade_net) || !detail::get_vec(i, r.hold_s)) return false;
+        }
+    }
+    if (!(i >> end) || end != "end") return false;
+    out = std::move(runs);
+    return true;
 }
 
 // ---- walk-forward --------------------------------------------------------------------
