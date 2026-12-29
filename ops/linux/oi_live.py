@@ -15,9 +15,11 @@ and confidence, ITM/ATM/OTM buckets, delta-weighted OI, PCR family, put-call par
 weighted score with every part shown, under each index's "engine" key. Then today's option-selling
 trade idea (research/oi/trade_idea.py: the rule that passed research/oi/HYPOTHESES_TRADES.md), its
 stops and its live result, under "trade"; before 09:15 the idea alone, so its strikes are on screen
-ahead of the 09:16 sale. And what the OI is used for (research/oi/uses.py: straddles, strangles, hedges with
-futures, naked; opened today or carried), under "uses", on every strike: the feed carries the ones near the
-money, FYERS's option chain the rest (one request an index and pass).
+ahead of the 09:16 sale. Big new positions in an in-the-money option (research/oi/itm_orders.py): each in the
+index's "reading" line, and for the half hour after one with more bought than sold under "alerts", which the
+desktop shows on every page (desktop/alert_box.hpp). And what the OI is used for (research/oi/uses.py:
+straddles, strangles, hedges with futures, naked; opened today or carried), under "uses", on every strike: the
+feed carries the ones near the money, FYERS's option chain the rest (one request an index and pass).
 
     ops/linux/oi_live.py                      # dry run: what it would read and write
     ops/linux/oi_live.py --go                 # loop 09:15-15:31 IST, then exit (the user timer)
@@ -34,6 +36,8 @@ WRITES
                                                 engine's 60-session percentiles), added at the close
     data/research/oi/live/trade_ideas.csv       each day's finished trade idea and its result, one lot
                                                 after costs (the forward record of the backtest)
+    data/research/oi/live/itm_orders.csv        each big in-the-money order when first seen, then what the index did and
+                                                its paper sale (the forward record of RESULTS_ITM.md)
     data/research/oi/live/uses.json             the split of the open OI at the last close, rolled each morning
                                                 over the days altair_fyers_chain has saved since
 
@@ -71,6 +75,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import engine  # noqa: E402
+import itm_orders  # noqa: E402
 import live  # noqa: E402
 import positioning as pz  # noqa: E402
 import trade_idea  # noqa: E402
@@ -84,6 +89,7 @@ TESTED_FYERS = TESTED.with_name("live_fyers_test.csv")     # the longer one, on 
 FC_COLS = ["day", "symbol", "t", "made", "F", "W", "D", "spot", "spot_after", "move", "hit"]
 ENGINE_HISTORY = OUT / "engine_history.csv"
 TRADE_LOG = OUT / "trade_ideas.csv"
+ORDER_LOG = OUT / "itm_orders.csv"
 MASTER = ROOT / "data" / "live" / "fyers_masters" / "NSE_FO.csv"
 USES = OUT / "uses.json"
 # FYERS minutes with OI, a folder a day: the daily save, and the history fetched on 2026-12-22.
@@ -279,6 +285,29 @@ def trade_ideas(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timest
         except Exception as e:  # noqa: BLE001
             log_line(f"trade idea {u}", e)
             v["trade"] = None
+
+
+def big_orders(views: list[dict], day: dt.date, m: pd.DataFrame, now: pd.Timestamp | None, made: str, log: bool) -> list[dict]:
+    """The session's big new positions in in-the-money options (research/oi/itm_orders.py): each index's newest three in front of
+    its "reading" line, and all written to ORDER_LOG when log. Returns the alerts for every page: more bought than sold, their half hour still
+    running. Its failure must not cost the pass."""
+    out = []
+    try:
+        proof = itm_orders.tested()
+    except Exception as e:  # noqa: BLE001
+        log_line("big orders: the test's record", e)
+        proof = {}
+    for v in views:
+        u = v["symbol"]
+        try:
+            orders = itm_orders.today(day, u, m, now)
+            rows = itm_orders.log_orders(ORDER_LOG, day, u, orders, made) if log else itm_orders.read_log(ORDER_LOG)
+            lines = [itm_orders.said(e) for e in orders[:-4:-1]] + [f"{len(orders) - 3} earlier"] * (len(orders) > 3)
+            v["reading"] = "; ".join(lines + [v["reading"]] * bool(v.get("reading")))
+            out += [itm_orders.alert(day, u, e, proof.get(u), itm_orders.record(rows, u)) for e in orders if e["follow"] and not e["done"]]
+        except Exception as e:  # noqa: BLE001
+            log_line(f"big orders {u}", e)
+    return sorted(out, key=lambda a: a["until"])
 
 
 def carried_split(day: dt.date) -> dict[str, dict[str, uses.State]] | None:
@@ -538,6 +567,7 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
             v["engine"] = None
     trade_ideas(views, day, m, wall, made, log=go and not replay,
                 fetch=None if replay else functools.partial(fyers_minutes, day))
+    alerts = big_orders(views, day, m, wall, made, log=go and not replay)
     minute = int((ld.now - pd.Timestamp(day)) / live.MIN) - (9 * 60 + 15)
     oi_uses(views, ld, split, far_strikes(day, minute) if go and not replay else None)
     if go and hrows:
@@ -546,7 +576,7 @@ def one_pass(day: dt.date, book, bars: Path | None, chain: Path | None, go: bool
                  "as_of": as_of.replace(tzinfo=None).isoformat(timespec="seconds") if as_of is not None else None,
                  "source": "tape",
                  "nse_book": book is not None, "status": "Inferred from tick OI, trades and IV; information only.",
-                 "indices": views})
+                 "alerts": alerts, "indices": views})
     if go and replay:
         dst = OUT / "replay" / f"{day.isoformat()}.json"
         dst.parent.mkdir(parents=True, exist_ok=True)

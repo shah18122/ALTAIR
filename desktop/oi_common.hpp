@@ -12,6 +12,10 @@
 
 #include <cmath>
 
+namespace altair::ui {
+inline constexpr const char* kOiLiveJson = "data/live/oi_monitor/live.json";   ///< written by ops/linux/oi_live.py every pass
+}
+
 namespace altair::ui::oi_detail {
 
 inline QString num(const QJsonValue& v, int dp = 0) {

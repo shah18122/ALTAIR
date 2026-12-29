@@ -200,7 +200,7 @@ def main() -> int:
     # any more.)
     oi_dir = ROOT / "data" / "research" / "oi"
     lv = oi_dir / "live"
-    for name in ("forecasts.csv", "trade_ideas.csv", "engine_history.csv"):
+    for name in ("forecasts.csv", "trade_ideas.csv", "itm_orders.csv", "engine_history.csv"):
         if (lv / name).is_file():
             plain(lv / name, f"research/oi/live/{name}")
     for f in sorted(lv.glob("[0-9][0-9][0-9][0-9]/*.json")):
