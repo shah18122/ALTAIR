@@ -69,6 +69,9 @@ std::string today_text() {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Line by line even into a file: the nightly stops a run at its time limit,
+    // and a block-buffered log would lose every line written so far.
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 16);
     fs::path root = ALTAIR_SOURCE_DIR;
     std::string which = "all";
     std::vector<std::int64_t> latencies;   // ns; empty = each tape's own
